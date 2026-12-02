@@ -201,12 +201,15 @@ func (d *deps) v1MigrateKeyRoom(key v1KeyRecord) (*hub.Room, int, string) {
 	if d.Store != nil {
 		stored, _ = d.Store.GetRoom(oldCode)
 	}
-	// Node reopens interrupted shifts but never a shift finished from the desk.
+	// Node reopens interrupted shifts but never a shift finished from the desk,
+	// and only when a snapshot exists (server/rooms.mjs reopened()).
 	if oldCode != "" && stored != nil && stored.ClosedAt != nil && stored.CloseReason != "closed_by_desk" {
-		if room, err := d.Rooms.Reopen(oldCode, d.Store, d.Snapshot); err == nil {
-			d.v1MarkRoomReopened(room.Code)
-			d.v1MoveKeyRoom(key, room.Code)
-			return room, 0, ""
+		if latest, err := d.Store.LatestSnapshot(oldCode); err == nil && latest != nil && len(latest.Data) > 0 {
+			if room, err := d.Rooms.Reopen(oldCode, d.Store, d.Snapshot); err == nil {
+				d.v1MarkRoomReopened(room.Code)
+				d.v1MoveKeyRoom(key, room.Code)
+				return room, 0, ""
+			}
 		}
 	}
 	for _, code := range d.Rooms.ListOpenCodes() {
@@ -245,6 +248,11 @@ func (d *deps) v1MarkRoomReopened(code string) {
 	if err != nil || stored == nil {
 		return
 	}
+	data := map[string]any{"reason": stored.CloseReason}
+	if stored.ClosedAt != nil {
+		data["closedAt"] = *stored.ClosedAt
+	}
+	d.addEvent("system", "room_reopened", data, code)
 	stored.ClosedAt = nil
 	stored.CloseReason = ""
 	if err := d.Store.UpsertRoom(*stored); err != nil {
@@ -2286,116 +2294,495 @@ var v1WeatherRU = map[string]string{
 	"CLEAR": "ясно", "RAIN": "дождь", "BLIZZARD": "метель", "ICE": "гололёд", "FOG": "туман",
 }
 
+var v1MccFindingRU = map[string]string{
+	"CONFIRMED": "дефект подтверждён", "AOG": "вылет невозможен (AOG)", "NOT_CONFIRMED": "дефект не подтвердился",
+}
+
+var v1MccDecisionRU = map[string]string{
+	"RECTIFY": "устранить", "DEFER": "отложить по MEL", "AOG": "AOG — борт на земле", "NO_FAULT": "дефект не подтвердился",
+}
+
+var v1EmergencyKindRU = map[string]string{
+	"AIR": "воздушная опасность", "FIRE": "пожар или разлив", "BOMB": "подозрительный предмет", "STORM": "гроза, шквал",
+}
+
+var v1EmergencyZoneRU = map[string]string{
+	"ALL": "весь аэродром", "NORTH": "северный комплекс", "SOUTH": "южный комплекс",
+}
+
+var v1SeatRU = map[string]string{"SHIFT_LEAD": "начальник смены", "DISPATCHER": "диспетчер"}
+
+func v1AnyMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func v1AnyList(v any) []any {
+	list, _ := v.([]any)
+	return list
+}
+
+func v1Str(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	default:
+		return fmt.Sprint(x)
+	}
+}
+
+func v1Or(v any, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	return v1Str(v)
+}
+
+func v1FirstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func v1AnyStringList(v any) []string {
+	raw := v1AnyList(v)
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		out = append(out, v1Str(item))
+	}
+	return out
+}
+
+// v1CommandText ports COMMAND_TEXT from server/timeline.mjs:12-68.
 func v1CommandText(typ string, payload map[string]any) string {
 	switch typ {
 	case "CREATE_CALL":
-		stand, priority, defect := "?", "", ""
-		if task, ok := payload["task"].(map[string]any); ok {
-			if v, ok := task["standLabel"].(string); ok && v != "" {
-				stand = v
-			} else if v, ok := task["standId"].(string); ok && v != "" {
-				stand = v
-			}
-			if v, ok := task["priority"].(string); ok {
-				priority = v
-			}
-			if v, ok := task["defectLabel"].(string); ok && v != "" {
-				defect = v
-			} else if v, ok := task["categoryCode"].(string); ok {
-				defect = v
-			}
-		}
-		text := "Вызов: " + stand
-		if priority != "" {
-			text += " · " + priority
-		}
-		if defect != "" {
-			text += " · " + defect
-		}
+		task := v1AnyMap(payload["task"])
+		stand := v1Or(task["standLabel"], v1Or(task["standId"], "?"))
+		text := "Вызов: " + stand + " · " + v1Str(task["priority"]) + " · " + v1Or(task["defectLabel"], v1Str(task["categoryCode"]))
 		return strings.TrimSuffix(text, " · ")
-	case "SET_WEATHER":
-		mode := fmt.Sprint(payload["mode"])
-		if label, ok := v1WeatherRU[mode]; ok {
-			mode = label
-		}
-		text := "Погода: " + mode
-		if src, ok := payload["source"].(string); ok && src != "" {
-			text += " (" + src + ")"
+	case "SUBMIT_REQUEST":
+		req := v1AnyMap(payload["request"])
+		return fmt.Sprintf("Заявка (%s): %s · %s",
+			v1Or(req["source"], "?"), v1Or(req["standLabel"], "?"), v1Str(req["text"]))
+	case "REJECT_REQUEST":
+		return fmt.Sprintf("Заявка %s отклонена: %s", v1Str(payload["requestId"]), v1Str(payload["reason"]))
+	case "CANCEL_CALL":
+		text := "Отмена вызова " + v1Str(payload["taskId"])
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += ": " + reason
 		}
 		return text
+	case "SET_PRIORITY":
+		suffix := ""
+		switch v1Str(payload["by"]) {
+		case "ENGINEER":
+			suffix = " (инженер)"
+		case "MCC":
+			suffix = " (MCC)"
+		}
+		return fmt.Sprintf("Приоритет вызова %s: %s%s", v1Str(payload["taskId"]), v1Str(payload["priority"]), suffix)
+	case "MCC_FINDING":
+		finding := v1Or(payload["finding"], "?")
+		if label, ok := v1MccFindingRU[finding]; ok {
+			finding = label
+		}
+		text := fmt.Sprintf("Осмотр %s: %s", v1Str(payload["taskId"]), finding)
+		if note := v1Str(payload["note"]); note != "" {
+			text += " — " + note
+		}
+		return text
+	case "MCC_DECISION":
+		decision := v1Or(payload["decision"], "?")
+		label := decision
+		if ru, ok := v1MccDecisionRU[decision]; ok {
+			label = ru
+		}
+		text := fmt.Sprintf("Решение MCC по %s: %s", v1Str(payload["taskId"]), label)
+		if decision == "DEFER" {
+			if ref := v1Str(payload["melRef"]); ref != "" {
+				text += ", " + ref
+			}
+			if due := v1Str(payload["dueDays"]); due != "" {
+				text += ", срок " + due + " сут"
+			}
+			if placard, _ := payload["placard"].(bool); placard {
+				text += ", плакард"
+			}
+		}
+		if comment := v1Str(payload["comment"]); comment != "" {
+			text += " (" + comment + ")"
+		}
+		return text
+	case "PROMOTE_AOG":
+		return "Вызов " + v1Str(payload["taskId"]) + " повышен до AOG"
+	case "RESPOND":
+		accept, _ := payload["accept"].(bool)
+		if accept {
+			return "Принял вызов " + v1Str(payload["notificationId"])
+		}
+		return "Отказался от вызова " + v1Str(payload["notificationId"])
+	case "WITHDRAW":
+		text := "Снялся с вызова " + v1Str(payload["notificationId"])
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += ": " + reason
+		}
+		return text
+	case "MANUAL_ASSIGN":
+		return fmt.Sprintf("Ручное назначение %s на %s", v1Str(payload["workerId"]), v1Str(payload["taskId"]))
+	case "APPROVE_CREW":
+		ids := v1AnyStringList(payload["workerIds"])
+		if len(ids) > 0 {
+			text := fmt.Sprintf("Бригада на %s одобрена", v1Str(payload["taskId"]))
+			if edited, _ := payload["edited"].(bool); edited {
+				text += " с правками"
+			}
+			return text + ": " + strings.Join(ids, ", ")
+		}
+		return "Вызов " + v1Str(payload["taskId"]) + " отдан системе"
+	case "UNASSIGN":
+		text := fmt.Sprintf("Снят %s с %s", v1Str(payload["workerId"]), v1Str(payload["taskId"]))
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += ": " + reason
+		}
+		return text
+	case "ADD_CLOSURE":
+		kind := ""
+		switch v1Str(payload["for"]) {
+		case "VEHICLE":
+			kind = " для транспорта"
+		case "WALK":
+			kind = " для пеших"
+		}
+		text := fmt.Sprintf("Закрыто%s: %s (%s)", kind, v1Str(payload["label"]), v1Str(payload["reason"]))
+		if duration := v1Str(payload["durationMin"]); duration != "" {
+			text += ", на " + duration + " мин"
+		}
+		return text
+	case "CLEAR_CLOSURE":
+		return "Открыто закрытие " + v1Str(payload["id"])
+	case "DECLARE_EMERGENCY":
+		kind := v1Or(payload["kind"], "?")
+		if ru, ok := v1EmergencyKindRU[kind]; ok {
+			kind = ru
+		}
+		zoneRaw := v1AnyMap(payload["zone"])
+		zoneKind := v1Str(zoneRaw["kind"])
+		zone := zoneKind
+		if ru, ok := v1EmergencyZoneRU[zoneKind]; ok {
+			zone = ru
+		} else {
+			radius := 0.0
+			if v, ok := zoneRaw["radiusM"].(float64); ok {
+				radius = v
+			}
+			zone = fmt.Sprintf("радиус %d м", int(math.Round(radius)))
+		}
+		text := fmt.Sprintf("ЧС объявлена: %s, %s", kind, zone)
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += " (" + reason + ")"
+		}
+		return text
+	case "CLEAR_EMERGENCY":
+		return "Отбой ЧС"
+	case "EMERGENCY_ACK":
+		if sheltered, _ := payload["sheltered"].(bool); sheltered {
+			return "Отметился: в укрытии"
+		}
+		return "Получил сигнал ЧС, идёт в укрытие"
+	case "CASCADE_DECISION":
+		verb := "Отклонено"
+		if approve, _ := payload["approve"].(bool); approve {
+			verb = "Подтверждено"
+		}
+		return fmt.Sprintf("%s снятие %s ради вызова %s", verb, v1Str(payload["workerId"]), v1Str(payload["taskId"]))
+	case "UPDATE_WORKER":
+		return "Изменён сотрудник " + v1Str(payload["workerId"])
+	case "MOVE_WORKER":
+		return "Сотрудник " + v1Str(payload["workerId"]) + " перемещён"
+	case "ADD_WORKER":
+		worker := v1AnyMap(payload["worker"])
+		name := strings.Join([]string{
+			v1Str(worker["lastName"]), v1Str(worker["firstName"]), v1Str(worker["middleName"]),
+		}, " ")
+		name = strings.Join(strings.Fields(name), " ")
+		cat := v1Or(worker["categoryCode"], "?")
+		if pos := v1Str(worker["position"]); pos != "" {
+			cat += ", " + pos
+		}
+		return fmt.Sprintf("Принят на смену: %s (%s)", name, cat)
+	case "REMOVE_WORKER":
+		return "Снят со смены " + v1Str(payload["workerId"])
 	case "SET_REGULATION":
-		if reg, ok := payload["regulation"].(map[string]any); ok && len(reg) > 0 {
+		reg := v1AnyMap(payload["regulation"])
+		if len(reg) > 0 {
 			parts := make([]string, 0, len(reg))
 			for k, v := range reg {
-				parts = append(parts, fmt.Sprintf("%s = %v", k, v))
+				parts = append(parts, fmt.Sprintf("%s = %s", k, v1Str(v)))
 			}
 			sort.Strings(parts)
 			return "Регламент: " + strings.Join(parts, ", ")
 		}
 		return "Регламент"
-	case "SET_VEHICLE_PARK":
-		if parkings, ok := payload["parkings"].([]any); ok && len(parkings) > 0 {
-			parts := make([]string, 0, len(parkings))
-			for _, raw := range parkings {
-				p, _ := raw.(map[string]any)
-				text := fmt.Sprint(p["id"])
-				if cap, ok := p["capacity"]; ok {
-					text += fmt.Sprintf(": машин %v", cap)
+	case "SET_FAULT_CATALOG":
+		patch := v1AnyMap(payload["patch"])
+		parts := make([]string, 0, len(patch))
+		for k, v := range patch {
+			var shown string
+			if list, ok := v.([]any); ok {
+				items := make([]string, 0, len(list))
+				for _, raw := range list {
+					row := v1AnyMap(raw)
+					items = append(items, v1Str(row["categoryCode"])+"×"+v1Str(row["count"]))
 				}
-				parts = append(parts, text)
+				shown = strings.Join(items, "+")
+			} else if v == nil {
+				shown = "нет"
+			} else if m, ok := v.(map[string]any); ok {
+				if name := v1Str(m["name"]); name != "" {
+					shown = name
+				} else if raw, err := json.Marshal(m); err == nil {
+					shown = string(raw)
+				} else {
+					shown = "{}"
+				}
+			} else {
+				shown = v1Str(v)
 			}
-			return "Парк смены: " + strings.Join(parts, "; ")
+			parts = append(parts, k+" = "+shown)
 		}
-		return "Парк смены"
-	case "CANCEL_CALL":
-		if reason, ok := payload["reason"].(string); ok && reason != "" {
-			return "Отмена вызова " + fmt.Sprint(payload["taskId"]) + ": " + reason
+		sort.Strings(parts)
+		return fmt.Sprintf("Каталог, позиция %s: %s", v1Str(payload["faultId"]), strings.Join(parts, ", "))
+	case "ADD_FAULT":
+		fault := v1AnyMap(payload["fault"])
+		return fmt.Sprintf("Добавлен тип неисправности: %s (ATA %s)", v1Or(fault["name"], v1Or(fault["id"], "?")), v1Or(fault["ata"], "?"))
+	case "REMOVE_FAULT":
+		return "Убрана позиция каталога " + v1Str(payload["faultId"])
+	case "RESET_FAULT_CATALOG":
+		if id := v1Str(payload["faultId"]); id != "" {
+			return "Сброшена позиция каталога " + id
 		}
-		return "Отмена вызова " + fmt.Sprint(payload["taskId"])
-	case "APPROVE_CREW":
-		return "Бригада на " + fmt.Sprint(payload["taskId"]) + " одобрена"
+		return "Каталог сброшен к исходному"
+	case "SET_TASK_REQUIRED_CREW":
+		items := make([]string, 0)
+		for _, raw := range v1AnyList(payload["requiredCrew"]) {
+			row := v1AnyMap(raw)
+			items = append(items, v1Str(row["categoryCode"])+"×"+v1Str(row["count"]))
+		}
+		text := fmt.Sprintf("Состав вызова %s: %s", v1Str(payload["taskId"]), strings.Join(items, " + "))
+		if rebuild, _ := payload["rebuild"].(bool); rebuild {
+			text += ", бригада пересобрана"
+		}
+		return text
+	case "PLACE_PHANTOM":
+		x, _ := payload["x"].(float64)
+		y, _ := payload["y"].(float64)
+		return fmt.Sprintf("Борт вне стоянки: точка %s, %s (%s)",
+			v1Str(math.Round(x*10)/10), v1Str(math.Round(y*10)/10), v1Or(payload["aircraftType"], "?"))
+	case "REMOVE_PHANTOM":
+		return "Убрана точка борта вне стоянки " + v1Str(payload["id"])
+	case "CONFIGURE_SHIFT":
+		return fmt.Sprintf("Состав смены: B1 %s, B2 %s, A %s, машин %s",
+			v1Str(payload["b1"]), v1Str(payload["b2"]), v1Str(payload["catA"]), v1Str(payload["vehicles"]))
+	case "SET_VEHICLE_PARK":
+		items := make([]string, 0)
+		for _, raw := range v1AnyList(payload["parkings"]) {
+			p := v1AnyMap(raw)
+			text := v1Str(p["id"]) + ": машин " + v1Or(p["capacity"], "—")
+			if kinds, ok := p["kinds"].(map[string]any); ok && kinds != nil {
+				pairs := make([]string, 0, len(kinds))
+				keys := make([]string, 0, len(kinds))
+				for k := range kinds {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					pairs = append(pairs, k+" "+v1Str(kinds[k]))
+				}
+				text += ", спецтехника " + strings.Join(pairs, ", ")
+			}
+			items = append(items, text)
+		}
+		return "Парк смены: " + strings.Join(items, "; ")
+	case "RUN_SCENARIO":
+		return "Сценарий " + v1Str(payload["scenarioId"])
+	case "SET_WEATHER":
+		mode := v1Str(payload["mode"])
+		if label, ok := v1WeatherRU[mode]; ok {
+			mode = label
+		}
+		text := "Погода: " + mode
+		if src := v1Str(payload["source"]); src != "" {
+			text += " (" + src + ")"
+		}
+		return text
+	case "FINISH_WORK":
+		return "Бригада доложила об окончании работ по " + v1Str(payload["taskId"])
+	case "APPROVE_COMPLETION":
+		return fmt.Sprintf("Закрытие вызова %s одобрено (%s), оформлен CRS", v1Str(payload["taskId"]), v1Or(payload["by"], "диспетчер"))
+	case "REJECT_COMPLETION":
+		return fmt.Sprintf("Закрытие вызова %s отклонено: %s", v1Str(payload["taskId"]), v1Str(payload["reason"]))
 	case "SET_SPEED":
-		return fmt.Sprintf("Скорость ×%v", payload["speed"])
+		return "Скорость ×" + v1Str(payload["speed"])
 	case "SET_PAUSED":
 		if paused, _ := payload["paused"].(bool); paused {
 			return "Пауза"
 		}
 		return "Продолжить"
 	case "SET_AIRFIELD":
-		return fmt.Sprintf("Схема аэродрома: %v", payload["mode"])
+		return "Схема аэродрома: " + v1Str(payload["mode"])
 	default:
 		return typ
 	}
 }
 
-var v1EventTextMap = map[string]string{
-	"room_opened":      "Смена открыта",
-	"room_closed":      "Смена закрыта",
-	"shift_started":    "Смена запущена",
-	"shift_resumed":    "Смена продолжена",
-	"login":            "Вход",
-	"logout":           "Выход",
-	"login_failed":     "Неудачный вход",
-	"role_switched":    "Рабочее место",
-	"connect":          "Подключился",
-	"disconnect":       "Отключился",
-	"command_rejected": "Команда отклонена",
-	"command_failed":   "Сбой выполнения команды",
-	"sla_risk_warning": "Предупреждение риска SLA",
-	"sla_breached":     "Нарушение норматива SLA",
-	"gps_lost":         "Потеря сигнала GPS",
-	"gps_recovered":    "Восстановление сигнала GPS",
-	"priority_changed": "Смена приоритета",
-	"room_reopened":    "Смена поднята",
-	"shift_restored":   "Смена восстановлена со снимка",
-	"track_fix":        "Приём геопозиции",
+// v1EventText ports EVENT_TEXT from server/timeline.mjs:70-81.
+func v1EventText(typ string, payload map[string]any) string {
+	switch typ {
+	case "login":
+		text := "Вход (" + v1Str(payload["role"]) + ")"
+		if device := v1Str(payload["device"]); device != "" {
+			text += " с устройства #" + device
+			if name := v1Str(payload["deviceName"]); name != "" {
+				text += " · " + name
+			}
+		}
+		return text
+	case "login_failed":
+		text := "Неудачный вход"
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += ": " + reason
+		}
+		return text
+	case "role_switched":
+		return fmt.Sprintf("Рабочее место: %s → %s", v1Seat(v1Str(payload["from"])), v1Seat(v1Str(payload["to"])))
+	case "connect":
+		return "Подключился (" + v1Str(payload["role"]) + ")"
+	case "disconnect":
+		return "Отключился (" + v1Str(payload["role"]) + ")"
+	case "command_rejected":
+		return fmt.Sprintf("Команда %s отклонена: %s", v1Or(payload["type"], "?"), v1Str(payload["code"]))
+	case "command_failed":
+		return fmt.Sprintf("Команда %s не выполнена ядром", v1Or(payload["type"], "?"))
+	case "aog_no_reply":
+		return "AOG: нет ответа инженера"
+	case "track_error":
+		return fmt.Sprintf("Ошибка приёма данных: %s (%s)", v1Or(payload["obj"], ""), v1Or(payload["reason"], "некорректная точка"))
+	case "track_fix":
+		applied, _ := payload["applied"].(bool)
+		if applied {
+			return "Геопозиция " + v1Str(payload["obj"]) + ": принята"
+		}
+		return "Геопозиция " + v1Str(payload["obj"]) + ": отклонена"
+	case "route_recalculated":
+		worker := v1FirstNonEmpty(v1Str(payload["workerName"]), v1Str(payload["workerId"]), "сотрудник")
+		stand := v1FirstNonEmpty(v1Str(payload["standLabel"]), v1Str(payload["standId"]), "стоянка")
+		text := fmt.Sprintf("Пересчёт маршрута: %s → %s", worker, stand)
+		if reason := v1Str(payload["reason"]); reason != "" {
+			text += " (" + reason + ")"
+		}
+		return text
+	case "candidates_computed":
+		durationSec := ""
+		if v, ok := payload["durationSec"]; ok {
+			durationSec = v1Str(v)
+		} else if ms, ok := payload["durationMs"].(float64); ok {
+			durationSec = v1Str(math.Round(ms/1000*10000) / 10000)
+		} else {
+			durationSec = "0"
+		}
+		return fmt.Sprintf("Формирование списка кандидатов по вызову %s (%s): %s канд., затраченное время %s с (%s мс)",
+			v1Str(payload["taskId"]), v1Str(payload["stand"]), v1Or(payload["candidatesCount"], "?"),
+			durationSec, v1Or(payload["durationMs"], "?"))
+	case "sla_risk_warning":
+		text := fmt.Sprintf("Предупреждение риска SLA: вызов %s на %s (осталось %s мин)",
+			v1Str(payload["taskId"]), v1FirstNonEmpty(v1Str(payload["standLabel"]), v1Str(payload["standId"])), v1FmtNum(payload["slaLeftMin"]))
+		if alt := v1Str(payload["alternativeWorkerName"]); alt != "" {
+			text += ", успевает резерв: " + alt
+		}
+		return text
+	case "sla_breached":
+		return fmt.Sprintf("Нарушение норматива SLA: вызов %s на %s превысил 15 мин",
+			v1Str(payload["taskId"]), v1FirstNonEmpty(v1Str(payload["standLabel"]), v1Str(payload["standId"])))
+	case "gps_lost":
+		return fmt.Sprintf("Потеря сигнала GPS: %s (%s)",
+			v1FirstNonEmpty(v1Str(payload["workerName"]), v1Str(payload["workerId"]), "сотрудник"),
+			v1FirstNonEmpty(v1Str(payload["reason"]), "нет отсчетов"))
+	case "gps_recovered":
+		return fmt.Sprintf("Восстановление сигнала GPS: %s (точность %s м)",
+			v1FirstNonEmpty(v1Str(payload["workerName"]), v1Str(payload["workerId"]), "сотрудник"),
+			v1Or(payload["accuracyM"], "10"))
+	case "fsm_transition_blocked":
+		return fmt.Sprintf("Блокировка перехода FSM: вызов %s (%s → %s): %s",
+			v1Str(payload["taskId"]), v1Str(payload["from"]), v1Str(payload["to"]),
+			v1FirstNonEmpty(v1Str(payload["reason"]), "запрещено"))
+	case "priority_changed":
+		text := fmt.Sprintf("Приоритет вызова %s: %s → %s", v1Str(payload["taskId"]), v1Str(payload["from"]), v1Str(payload["to"]))
+		switch v1Str(payload["by"]) {
+		case "ENGINEER":
+			text += " (инженер"
+			if name := v1Str(payload["workerName"]); name != "" {
+				text += " " + name
+			}
+			text += ")"
+		case "MCC":
+			text += " (решение MCC)"
+		default:
+			text += " (диспетчер)"
+		}
+		return text
+	case "shift_resumed":
+		return "Смена продолжена с закрытой " + v1Str(payload["from"])
+	case "room_opened":
+		return "Смена открыта"
+	case "room_closed":
+		return "Смена закрыта: " + v1Or(payload["reason"], "")
+	case "shift_started":
+		return "Смена запущена"
+	case "shift_restored":
+		simSec := 0.0
+		if v, ok := payload["simSec"].(float64); ok {
+			simSec = v
+		}
+		return fmt.Sprintf("Смена восстановлена со снимка (%d с)", int(math.Round(simSec)))
+	case "shift_restore_failed":
+		return "Снимок смены не прочитан"
+	default:
+		return typ
+	}
 }
 
-func v1EventText(typ string, payload map[string]any) string {
-	if text, ok := v1EventTextMap[typ]; ok {
-		return text
+func v1Seat(role string) string {
+	if label, ok := v1SeatRU[role]; ok {
+		return label
 	}
-	return typ
+	return "диспетчер"
+}
+
+func v1FmtNum(v any) string {
+	if n, ok := v.(float64); ok {
+		return v1Str(math.Round(n*10) / 10)
+	}
+	if v == nil {
+		return "?"
+	}
+	return v1Str(v)
 }
 
 var v1AuditKindRU = map[string]string{

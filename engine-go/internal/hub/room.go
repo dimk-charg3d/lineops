@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -553,6 +554,15 @@ func (h *ShiftHost) ExecuteExternal(actor, role string, rawCmd []byte) (rejected
 		})
 		return code, nil
 	}
+	// Node #command runs #check (permissions) and #validate (payload shape)
+	// before the engine sees the command. Validation failures are rejected
+	// commands, not engine failures.
+	if code := validateExternalCommand(cmd); code != "" {
+		h.addEvent(nowMs, actor, "command_rejected", map[string]any{
+			"type": string(cmd.Type), "code": code, "role": role,
+		})
+		return code, nil
+	}
 	before := h.engine.Version()
 	if dispatchErr := h.engine.Dispatch(cmd); dispatchErr != nil {
 		h.addEvent(nowMs, actor, "command_failed", map[string]any{
@@ -582,6 +592,91 @@ func (h *ShiftHost) addEvent(ts int64, actor, typ string, data map[string]any) {
 		return
 	}
 	_ = h.store.AddEvent(store.Event{TS: ts, Actor: actor, Type: typ, Data: raw, Room: h.code})
+}
+
+var externalVehicleKinds = map[string]bool{
+	"FUEL_TRUCK": true, "OIL_TRUCK": true, "LIFT": true, "AVIONICS_TEST_SET": true,
+	"BORESCOPE_CART": true, "GPU": true, "NITROGEN_CART": true, "HYDRAULIC_CART": true,
+	"OXYGEN_CART": true, "WHEEL_CHANGE_TRUCK": true, "AIR_START_UNIT": true,
+}
+
+// validateExternalCommand ports the #validate cases that apply to integration
+// writes (server/host.mjs:1422-1707). Other commands are validated by their
+// own route handlers or by the engine, as before.
+func validateExternalCommand(cmd engine.Command) string {
+	switch cmd.Type {
+	case engine.CmdSetWeather:
+		var p struct {
+			Mode string `json:"mode"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil {
+			return "bad_weather"
+		}
+		switch p.Mode {
+		case "CLEAR", "RAIN", "BLIZZARD", "ICE", "FOG":
+			return ""
+		default:
+			return "bad_weather"
+		}
+	case engine.CmdSetVehiclePark:
+		var p struct {
+			Parkings []struct {
+				ID       string             `json:"id"`
+				Capacity *float64           `json:"capacity"`
+				Kinds    map[string]float64 `json:"kinds"`
+			} `json:"parkings"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil || len(p.Parkings) == 0 || len(p.Parkings) > 20 {
+			return "bad_shift"
+		}
+		for _, park := range p.Parkings {
+			if park.ID == "" || len(park.ID) > 40 {
+				return "bad_shift"
+			}
+			if park.Capacity != nil {
+				v := *park.Capacity
+				if math.Trunc(v) != v || v < 0 || v > 200 {
+					return "bad_shift"
+				}
+			}
+			for kind, v := range park.Kinds {
+				if !externalVehicleKinds[kind] || math.Trunc(v) != v || v < 0 || v > 100 {
+					return "bad_shift"
+				}
+			}
+		}
+		return ""
+	case engine.CmdSetRegulation:
+		var p struct {
+			Regulation map[string]any `json:"regulation"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil || len(p.Regulation) == 0 || len(p.Regulation) > 40 {
+			return "bad_regulation"
+		}
+		keyRe := regexp.MustCompile(`^[a-zA-Z]{1,40}$`)
+		choiceRe := regexp.MustCompile(`^[A-Z_]{1,20}$`)
+		for k, v := range p.Regulation {
+			if !keyRe.MatchString(k) {
+				return "bad_regulation"
+			}
+			switch x := v.(type) {
+			case float64:
+				if math.IsInf(x, 0) || math.IsNaN(x) {
+					return "bad_regulation"
+				}
+			case bool:
+			case string:
+				if !choiceRe.MatchString(x) {
+					return "bad_regulation"
+				}
+			default:
+				return "bad_regulation"
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 // SaveSnapshot persists the current engine snapshot. Node calls this every
