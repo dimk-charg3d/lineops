@@ -210,6 +210,7 @@ func NewRouter(d Deps) http.Handler {
 	r.registerV1Identity(mux)
 	r.registerV1Calls(mux)
 	r.registerV1Vehicles(mux)
+	r.registerV1Faults(mux)
 
 	// APK & idsig static paths with native Range support.
 	for _, apkPath := range []string{"/LineOps.apk", "/dist-apk/LineOps.apk", "/api/apk", "/LineOps.apk.idsig"} {
