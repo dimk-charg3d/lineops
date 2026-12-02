@@ -71,6 +71,15 @@ type deps struct {
 	eventFeeds map[string]*v1EventFeed
 	idemMu     sync.Mutex
 	idem       map[string]v1IdemEntry
+	// Integration admin state: key/webhook rate limits and the session registry
+	// behind GET /api/v1/sessions (server/app.mjs:419-454).
+	keyUseLimiter *loginLimiter
+	badKeyLimiter *loginLimiter
+	sessions      *v1SessionRegistry
+	// keyMu serialises integration key read-modify-write cycles (lastUsedAt,
+	// rotate, create, delete, room migration) so a concurrent lastUsedAt write
+	// cannot resurrect a rotated hash.
+	keyMu sync.Mutex
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
@@ -137,6 +146,9 @@ func NewRouter(d Deps) http.Handler {
 		r.Logger = log.Default()
 	}
 	r.limiter = &loginLimiter{limit: r.LoginLimit, window: r.LoginWindow, now: r.Now}
+	r.keyUseLimiter = &loginLimiter{limit: 600, window: time.Minute, now: r.Now}
+	r.badKeyLimiter = &loginLimiter{limit: 30, window: time.Minute, now: r.Now}
+	r.sessions = newV1SessionRegistry(r.Now)
 	r.metrics = newMetrics(r.Now)
 	r.log = r.Logger
 	r.trusted = parseTrustedProxies(r.TrustedProxies, r.Logger)
@@ -194,16 +206,7 @@ func NewRouter(d Deps) http.Handler {
 
 	// Minimal /api/v1 contract actually used by UI/EngineerApp.
 	mux.HandleFunc("POST /api/v1/track", r.v1Track)
-	mux.HandleFunc("GET /api/v1/keys", r.v1Keys)
-	mux.HandleFunc("POST /api/v1/keys", r.v1Keys)
-	mux.HandleFunc("POST /api/v1/keys/{id}/rotate", r.v1KeyRotate)
-	mux.HandleFunc("DELETE /api/v1/keys/{id}", r.v1KeyDelete)
-	mux.HandleFunc("GET /api/v1/webhooks", r.v1Webhooks)
-	mux.HandleFunc("POST /api/v1/webhooks", r.v1Webhooks)
-	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", r.v1WebhookTest)
-	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", r.v1WebhookDelete)
-	mux.HandleFunc("GET /api/v1/access", r.v1Access)
-	mux.HandleFunc("POST /api/v1/access", r.v1Access)
+	r.registerV1Admin(mux)
 	r.registerV1Identity(mux)
 	r.registerV1Calls(mux)
 	r.registerV1Vehicles(mux)
@@ -226,6 +229,8 @@ func NewRouter(d Deps) http.Handler {
 	})
 	wsOpts := hub.DefaultOptions()
 	wsOpts.IsRevoked = r.isRevoked
+	wsOpts.OnSessionOpen = r.v1SessionSocketOpen
+	wsOpts.OnSessionClose = r.v1SessionSocketClose
 	hub.RegisterWSWith(mux, r.Rooms, r.Secret, wsOpts)
 	mux.HandleFunc("/", r.static)
 

@@ -1,11 +1,9 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,13 +12,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
 
 type apiKeyRecord struct {
@@ -62,29 +61,102 @@ func (d *deps) saveMetaJSON(key string, src any) error {
 
 func (d *deps) v1Auth(w http.ResponseWriter, r *http.Request, allowAPIKey bool) (auth.Claims, bool) {
 	tok := tokenFromRequest(r)
+	if tok == "" {
+		// Node also accepts the key in X-API-Key (server/integration/api.mjs:323).
+		tok = strings.TrimSpace(r.Header.Get("x-api-key"))
+	}
 	if tok != "" && !strings.HasPrefix(tok, "lops_") {
 		claims, err := auth.ParseAccessToken(tok, d.Secret)
 		if err == nil && !d.isRevoked(claims.JTI, claims.SID) {
+			// Node's auth middleware refreshes the session registry on every
+			// authenticated desk call (server/app.mjs:900).
+			d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 			return claims, true
 		}
 	}
 	if allowAPIKey && strings.HasPrefix(tok, "lops_") {
 		parts := strings.SplitN(strings.TrimPrefix(tok, "lops_"), ".", 2)
 		if len(parts) == 2 {
-			sum := sha256.Sum256([]byte(parts[1]))
-			wantHash := hex.EncodeToString(sum[:])
-			var keys []apiKeyRecord
-			d.loadMetaJSON("integration_keys", &keys)
-			for _, k := range keys {
-				if k.ID == parts[0] && k.Hash == wantHash {
-					room := strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
-					return auth.Claims{Role: "INTEGRATION", Login: "key:" + k.ID, Room: room}, true
+			actual := sha256.Sum256([]byte(parts[1]))
+			d.keyMu.Lock()
+			defer d.keyMu.Unlock()
+			keys := d.v1LoadKeys()
+			for i := range keys {
+				k := &keys[i]
+				if k.ID != parts[0] {
+					continue
 				}
+				expected := make([]byte, 32) // Node DUMMY_HASH for a malformed stored hash
+				if raw, err := hex.DecodeString(k.Hash); err == nil && len(raw) == sha256.Size {
+					expected = raw
+				}
+				if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
+					d.v1KeyAuthFailure(w, r)
+					return auth.Claims{}, false
+				}
+				if k.Disabled || (k.ExpiresAt > 0 && d.Now().UnixMilli() >= k.ExpiresAt) {
+					writeError(w, r, http.StatusUnauthorized, "key_expired")
+					return auth.Claims{}, false
+				}
+				if d.keyUseLimiter != nil {
+					if retry, ok := d.keyUseLimiter.allow(k.ID); !ok {
+						w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+						writeError(w, r, http.StatusTooManyRequests, "too_many_requests")
+						return auth.Claims{}, false
+					}
+				}
+				// Node writes the use mark at most once a minute
+				// (server/integration/api.mjs:338-340).
+				nowMs := d.Now().UnixMilli()
+				if nowMs-k.LastUsed > 60_000 {
+					keys[i].LastUsed = nowMs
+					_ = d.saveMetaJSON("integration_keys", keys)
+				}
+				room := strings.ToUpper(strings.TrimSpace(k.Room))
+				if room == "" {
+					room = strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
+				}
+				return auth.Claims{Role: "INTEGRATION", Login: "key:" + k.ID, Room: room}, true
+			}
+			d.v1KeyAuthFailure(w, r)
+			return auth.Claims{}, false
+		}
+	}
+	// Node authorize() synthesises a SHIFT_LEAD identity for anonymous callers
+	// while open access is on (server/integration/api.mjs:365-371).
+	if d.v1LoadOpenAccess() {
+		code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
+		if code == "" {
+			code = strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
+		}
+		if code == "" {
+			codes := d.Rooms.ListOpenCodes()
+			sort.Strings(codes)
+			if len(codes) > 0 {
+				code = codes[0]
+			}
+		}
+		if code != "" {
+			if _, ok := d.Rooms.Get(code); ok {
+				return auth.Claims{Role: hub.RoleShiftLead, Login: "api:open-access", Room: code}, true
 			}
 		}
 	}
 	writeError(w, r, http.StatusUnauthorized, "unauthorized")
 	return auth.Claims{}, false
+}
+
+// v1KeyAuthFailure mirrors KeyFrom's bad-key limiter: repeated failures get a
+// 429 instead of another 401 (server/integration/api.mjs:320-335).
+func (d *deps) v1KeyAuthFailure(w http.ResponseWriter, r *http.Request) {
+	if d.badKeyLimiter != nil {
+		if retry, ok := d.badKeyLimiter.allow(clientIP(r, d.trusted)); !ok {
+			w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+			writeError(w, r, http.StatusTooManyRequests, "too_many_requests")
+			return
+		}
+	}
+	writeError(w, r, http.StatusUnauthorized, "unauthorized")
 }
 
 // POST /api/v1/track — strictly authenticated GPS batch endpoint; no silent
@@ -157,87 +229,6 @@ func (d *deps) v1Track(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "applied": applied})
-}
-
-func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	var keys []apiKeyRecord
-	d.loadMetaJSON("integration_keys", &keys)
-	if r.Method == http.MethodGet {
-		items := make([]map[string]any, 0, len(keys))
-		for _, k := range keys {
-			items = append(items, map[string]any{"id": k.ID, "label": k.Label, "scopes": k.Scopes, "createdAt": k.CreatedAt})
-		}
-		writeJSON(w, r, http.StatusOK, map[string]any{"items": items})
-		return
-	}
-	var in struct {
-		Label  string   `json:"label"`
-		Scopes []string `json:"scopes"`
-	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
-	id := hex.EncodeToString(randomBytes(6))
-	secret := base64.RawURLEncoding.EncodeToString(randomBytes(24))
-	sum := sha256.Sum256([]byte(secret))
-	rec := apiKeyRecord{
-		ID: id, Label: strings.TrimSpace(in.Label), Hash: hex.EncodeToString(sum[:]),
-		Scopes: in.Scopes, CreatedAt: d.Now().UnixMilli(),
-	}
-	keys = append(keys, rec)
-	if err := d.saveMetaJSON("integration_keys", keys); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "internal")
-		return
-	}
-	writeJSON(w, r, http.StatusOK, map[string]any{
-		"id": rec.ID, "label": rec.Label, "scopes": rec.Scopes, "createdAt": rec.CreatedAt,
-		"token": "lops_" + id + "." + secret,
-	})
-}
-
-func (d *deps) v1KeyRotate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	id := r.PathValue("id")
-	var keys []apiKeyRecord
-	d.loadMetaJSON("integration_keys", &keys)
-	for i := range keys {
-		if keys[i].ID == id {
-			secret := base64.RawURLEncoding.EncodeToString(randomBytes(24))
-			sum := sha256.Sum256([]byte(secret))
-			keys[i].Hash = hex.EncodeToString(sum[:])
-			_ = d.saveMetaJSON("integration_keys", keys)
-			writeJSON(w, r, http.StatusOK, map[string]any{"id": id, "token": "lops_" + id + "." + secret})
-			return
-		}
-	}
-	writeError(w, r, http.StatusNotFound, "not_found")
-}
-
-func (d *deps) v1KeyDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	id := r.PathValue("id")
-	var keys []apiKeyRecord
-	d.loadMetaJSON("integration_keys", &keys)
-	kept := keys[:0]
-	found := false
-	for _, k := range keys {
-		if k.ID == id {
-			found = true
-			continue
-		}
-		kept = append(kept, k)
-	}
-	if !found {
-		writeError(w, r, http.StatusNotFound, "not_found")
-		return
-	}
-	_ = d.saveMetaJSON("integration_keys", kept)
-	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
 type webhookIPResolver interface {
@@ -400,111 +391,6 @@ func webhookHTTPClient(target webhookTarget, dialer webhookDialer) *http.Client 
 	}
 }
 
-func (d *deps) v1Webhooks(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	var hooks []webhookRecord
-	d.loadMetaJSON("integration_webhooks", &hooks)
-	if r.Method == http.MethodGet {
-		items := make([]map[string]any, 0, len(hooks))
-		for _, h := range hooks {
-			items = append(items, map[string]any{"id": h.ID, "url": h.URL, "events": h.Events, "createdAt": h.CreatedAt})
-		}
-		writeJSON(w, r, http.StatusOK, map[string]any{"items": items})
-		return
-	}
-	var in struct {
-		URL    string   `json:"url"`
-		Events []string `json:"events"`
-	}
-	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
-		writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
-		return
-	}
-	allowPrivate := os.Getenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE") == "1"
-	if _, err := resolveWebhookTarget(r.Context(), in.URL, net.DefaultResolver, allowPrivate); err != nil {
-		writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
-		return
-	}
-	rec := webhookRecord{
-		ID:        hex.EncodeToString(randomBytes(6)),
-		URL:       in.URL,
-		Secret:    hex.EncodeToString(randomBytes(16)),
-		Events:    in.Events,
-		CreatedAt: d.Now().UnixMilli(),
-	}
-	hooks = append(hooks, rec)
-	_ = d.saveMetaJSON("integration_webhooks", hooks)
-	writeJSON(w, r, http.StatusOK, map[string]any{
-		"id": rec.ID, "url": rec.URL, "events": rec.Events, "secret": rec.Secret, "createdAt": rec.CreatedAt,
-	})
-}
-
-func (d *deps) v1WebhookTest(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	id := r.PathValue("id")
-	var hooks []webhookRecord
-	d.loadMetaJSON("integration_webhooks", &hooks)
-	for _, h := range hooks {
-		if h.ID != id {
-			continue
-		}
-		allowPrivate := os.Getenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE") == "1"
-		target, err := resolveWebhookTarget(r.Context(), h.URL, net.DefaultResolver, allowPrivate)
-		if err != nil {
-			writeError(w, r, http.StatusBadRequest, "bad_webhook_url")
-			return
-		}
-		ts := strconv.FormatInt(d.Now().UnixMilli(), 10)
-		body, _ := json.Marshal(map[string]any{"type": "webhook.test", "ts": d.Now().UnixMilli()})
-		mac := hmac.New(sha256.New, []byte(h.Secret))
-		mac.Write([]byte(ts + "." + string(body)))
-		sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target.URL.String(), bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-LineOps-Signature", sig)
-		req.Header.Set("X-LineOps-Timestamp", ts)
-		client := webhookHTTPClient(target, nil)
-		resp, err := client.Do(req)
-		status := 0
-		if resp != nil {
-			status = resp.StatusCode
-			resp.Body.Close()
-		}
-		client.CloseIdleConnections()
-		writeJSON(w, r, http.StatusOK, map[string]any{"ok": err == nil && status >= 200 && status < 300, "status": status})
-		return
-	}
-	writeError(w, r, http.StatusNotFound, "not_found")
-}
-
-func (d *deps) v1WebhookDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	id := r.PathValue("id")
-	var hooks []webhookRecord
-	d.loadMetaJSON("integration_webhooks", &hooks)
-	kept := hooks[:0]
-	found := false
-	for _, h := range hooks {
-		if h.ID == id {
-			found = true
-			continue
-		}
-		kept = append(kept, h)
-	}
-	if !found {
-		writeError(w, r, http.StatusNotFound, "not_found")
-		return
-	}
-	_ = d.saveMetaJSON("integration_webhooks", kept)
-	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
-}
-
 func (d *deps) v1Events(w http.ResponseWriter, r *http.Request) {
 	claims, ok := d.v1Auth(w, r, true)
 	if !ok {
@@ -521,32 +407,6 @@ func (d *deps) v1Events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, r, http.StatusOK, map[string]any{"items": evs})
-}
-
-func (d *deps) v1Access(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
-		return
-	}
-	var state struct {
-		OpenAccess bool `json:"openAccess"`
-	}
-	d.loadMetaJSON("integration_open_access", &state)
-	if r.Method == http.MethodPost {
-		var in struct {
-			OpenAccess bool `json:"openAccess"`
-		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
-			writeError(w, r, http.StatusBadRequest, "bad_json")
-			return
-		}
-		state.OpenAccess = in.OpenAccess
-		_ = d.saveMetaJSON("integration_open_access", state)
-	}
-	var keys []apiKeyRecord
-	d.loadMetaJSON("integration_keys", &keys)
-	writeJSON(w, r, http.StatusOK, map[string]any{
-		"openAccess": state.OpenAccess, "activeKeysCount": len(keys), "allowedScopes": []string{"read", "write", "track"},
-	})
 }
 
 func queryInt(r *http.Request, name string, fallback, minV, maxV int) int {

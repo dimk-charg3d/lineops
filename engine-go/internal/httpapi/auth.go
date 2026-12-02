@@ -279,6 +279,7 @@ func (d *deps) access(w http.ResponseWriter, r *http.Request) (auth.Claims, bool
 		writeError(w, r, http.StatusUnauthorized, "unauthorized")
 		return auth.Claims{}, false
 	}
+	d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 	return claims, true
 }
 
@@ -288,6 +289,7 @@ func (d *deps) anyAccess(w http.ResponseWriter, r *http.Request) (auth.Claims, b
 		writeError(w, r, http.StatusUnauthorized, "unauthorized")
 		return auth.Claims{}, false
 	}
+	d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 	return claims, true
 }
 
@@ -387,8 +389,9 @@ func (d *deps) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.revokeIDs(claims.JTI, claims.SID)
-	if room, ok := d.Rooms.Get(claims.Room); ok {
-		room.Host.ForceDisconnectSID(claims.SID)
+	d.v1CloseSessionSockets(claims.SID)
+	if d.sessions != nil {
+		d.sessions.revoke(claims.SID)
 	}
 	d.addEvent(claims.Login, "logout", map[string]any{"role": claims.Role}, claims.Room)
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
@@ -507,12 +510,21 @@ func (d *deps) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	revokedCount := 0
 	if body.SID != "" {
-		d.revokeIDs("", body.SID)
-		if room, ok := d.Rooms.Get(claims.Room); ok {
-			room.Host.ForceDisconnectSID(body.SID)
-		}
+		d.v1RevokeSession(body.SID)
 		d.addEvent(claims.Login, "session_revoked", map[string]any{"sid": body.SID, "by": claims.Login}, claims.Room)
 		revokedCount++
+	}
+	if body.Dev != "" {
+		// Node revokes every session of the device (app.mjs:1097-1105).
+		sids := []string{}
+		if d.sessions != nil {
+			sids = d.sessions.sidsForDev(body.Dev)
+		}
+		for _, sid := range sids {
+			d.v1RevokeSession(sid)
+			revokedCount++
+		}
+		d.addEvent(claims.Login, "device_revoked", map[string]any{"dev": body.Dev, "by": claims.Login}, claims.Room)
 	}
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "revokedCount": revokedCount, "sid": body.SID, "dev": body.Dev})
 }
@@ -526,7 +538,12 @@ func tokenFromRequest(r *http.Request) string {
 }
 
 func (d *deps) issue(c auth.Claims) (map[string]any, error) {
-	sid := hex.EncodeToString(randomBytes(8))
+	// Node carries the existing sid across refresh, role switch and room
+	// re-entry; only a genuinely new session mints one (app.mjs:385-387).
+	sid := c.SID
+	if sid == "" {
+		sid = hex.EncodeToString(randomBytes(8))
+	}
 	access := c
 	access.SID = sid
 	access.Sub = c.Login
@@ -561,6 +578,12 @@ func (d *deps) issue(c auth.Claims) (map[string]any, error) {
 	}
 	if c.DeviceID != "" {
 		out["deviceId"] = c.DeviceID
+	}
+	if d.sessions != nil {
+		// Node registers the session when tokens are issued (app.mjs:387).
+		session := c
+		session.SID = sid
+		d.v1RegisterSession(session, "", "", false)
 	}
 	if c.WorkerID != "" {
 		out["workerId"] = c.WorkerID

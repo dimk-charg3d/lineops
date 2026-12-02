@@ -54,33 +54,44 @@ func v1ErrorText(code string) string {
 // Only the codes used by this route group; the full Node map lives in
 // server/app.mjs and server/host.mjs.
 var v1NodeErrorText = map[string]string{
-	"bad_query":           "Неверный параметр запроса",
-	"insufficient_scope":  "У ключа нет права на это действие",
-	"shift_lead_only":     "Действие доступно только начальнику смены",
-	"dispatcher_only":     "Действие доступно только диспетчерской смены",
-	"forbidden":           "Эта смена принадлежит другому пользователю",
-	"key_expired":         "Срок действия ключа истёк",
-	"bad_json":            "Тело запроса — не JSON",
-	"bad_weather":         "Неизвестный вид погоды",
-	"unknown_parking":     "Такого автопарка нет",
-	"bad_regulation":      "Параметры регламента: имя параметра и число, да/нет или вариант из списка",
-	"not_found":           "Такого адреса в API нет",
-	"room_closed":         "Смена уже закрыта",
-	"unauthorized":        "Нужен вход: токен отсутствует, просрочен или не той роли",
-	"internal":            "Внутренняя ошибка сервера; сообщите requestId",
-	"bad_idempotency_key": "Idempotency-Key: 6–80 символов [A-Za-z0-9_.:-]",
-	"unknown_stand":       "Такой стоянки нет в этой смене",
-	"unknown_task":        "Такого вызова нет",
-	"aog_by_engineer":     "AOG объявляет инженер после осмотра борта: через API это доступно только ключу с правом override",
-	"fault_required":      "Укажите faultId из каталога или описание неисправности text",
-	"fault_unresolved":    "По описанию неисправность не определена: выберите позицию из suggestions или передайте ata и category",
-	"unknown_fault":       "Такой позиции нет в каталоге",
-	"bad_assignment":      "Нужны worker (id или табельный номер) и причина не короче 3 символов",
-	"bad_reported_at":     "reportedAt: время ISO 8601, не из будущего и не старше суток",
-	"crew_not_removable":  "Снять можно только того, кто в бригаде и ещё не начал работы у борта",
-	"bad_aog":             "aog: true объявляет AOG, false возвращает прежний приоритет",
-	"crs_not_issued":      "Сертификат ещё не оформлен: работы не закрыты",
-	"crs_not_found":       "Сертификат с таким кодом не найден",
+	"bad_query":               "Неверный параметр запроса",
+	"insufficient_scope":      "У ключа нет права на это действие",
+	"shift_lead_only":         "Действие доступно только начальнику смены",
+	"dispatcher_only":         "Действие доступно только диспетчерской смены",
+	"forbidden":               "Эта смена принадлежит другому пользователю",
+	"key_expired":             "Срок действия ключа истёк",
+	"bad_json":                "Тело запроса — не JSON",
+	"bad_weather":             "Неизвестный вид погоды",
+	"unknown_parking":         "Такого автопарка нет",
+	"bad_regulation":          "Параметры регламента: имя параметра и число, да/нет или вариант из списка",
+	"not_found":               "Такого адреса в API нет",
+	"room_closed":             "Смена уже закрыта",
+	"unauthorized":            "Нужен вход: токен отсутствует, просрочен или не той роли",
+	"internal":                "Внутренняя ошибка сервера; сообщите requestId",
+	"bad_idempotency_key":     "Idempotency-Key: 6–80 символов [A-Za-z0-9_.:-]",
+	"unknown_stand":           "Такой стоянки нет в этой смене",
+	"unknown_task":            "Такого вызова нет",
+	"aog_by_engineer":         "AOG объявляет инженер после осмотра борта: через API это доступно только ключу с правом override",
+	"fault_required":          "Укажите faultId из каталога или описание неисправности text",
+	"fault_unresolved":        "По описанию неисправность не определена: выберите позицию из suggestions или передайте ata и category",
+	"unknown_fault":           "Такой позиции нет в каталоге",
+	"bad_assignment":          "Нужны worker (id или табельный номер) и причина не короче 3 символов",
+	"bad_reported_at":         "reportedAt: время ISO 8601, не из будущего и не старше суток",
+	"crew_not_removable":      "Снять можно только того, кто в бригаде и ещё не начал работы у борта",
+	"bad_aog":                 "aog: true объявляет AOG, false возвращает прежний приоритет",
+	"crs_not_issued":          "Сертификат ещё не оформлен: работы не закрыты",
+	"crs_not_found":           "Сертификат с таким кодом не найден",
+	"unknown_webhook":         "Такого вебхука нет",
+	"unknown_key":             "Такого ключа нет",
+	"bad_key_expiry":          "expiresInDays: целое от 1 до 3650",
+	"bad_key_name":            "Имя ключа: не короче 2 символов",
+	"bad_scope":               "Неизвестное право доступа",
+	"too_many_keys":           "В смене уже максимум ключей",
+	"too_many_webhooks":       "В смене уже максимум вебхуков",
+	"bad_webhook_url":         "Адрес вебхука: http или https без логина и пароля",
+	"bad_webhook_events":      "Неизвестный тип события",
+	"webhook_private_address": "Адрес вебхука ведёт во внутреннюю сеть",
+	"webhook_unresolved":      "Имя адреса вебхука не найдено",
 }
 
 // v1KeyRecord is the integration key record shared by Node and Go. Node writes
@@ -207,6 +218,11 @@ func (d *deps) v1Room(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 	return room, claims, true
 }
 
+// v1SameOwner is Node's (owner ?? null) equality: absent and "" are the same.
+func v1SameOwner(a, b string) bool {
+	return strings.TrimSpace(a) == strings.TrimSpace(b)
+}
+
 // v1MigrateKeyRoom mirrors shiftForKey() in server/integration/api.mjs:384-399.
 func (d *deps) v1MigrateKeyRoom(key v1KeyRecord) (*hub.Room, int, string) {
 	oldCode := strings.ToUpper(strings.TrimSpace(key.Room))
@@ -236,7 +252,7 @@ func (d *deps) v1MigrateKeyRoom(key v1KeyRecord) (*hub.Room, int, string) {
 				owner = storedRoom.Owner
 			}
 		}
-		if owner == key.Owner && (key.Airport == "" || v1Airport(room.Host.State()) == key.Airport) {
+		if v1SameOwner(owner, key.Owner) && (key.Airport == "" || v1Airport(room.Host.State()) == key.Airport) {
 			d.v1MoveKeyRoom(key, room.Code)
 			return room, 0, ""
 		}
@@ -279,6 +295,7 @@ func (d *deps) v1MoveKeyRoom(key v1KeyRecord, newCode string) {
 	if oldCode == newCode {
 		return
 	}
+	d.keyMu.Lock()
 	keys := d.v1LoadKeys()
 	changed := false
 	for i := range keys {
@@ -290,15 +307,8 @@ func (d *deps) v1MoveKeyRoom(key v1KeyRecord, newCode string) {
 	if changed {
 		_ = d.saveMetaJSON("integration_keys", keys)
 	}
-	var hooks []struct {
-		ID        string   `json:"id"`
-		URL       string   `json:"url"`
-		Secret    string   `json:"secret"`
-		Events    []string `json:"events"`
-		CreatedAt int64    `json:"createdAt"`
-		Room      string   `json:"room,omitempty"`
-		Disabled  bool     `json:"disabled,omitempty"`
-	}
+	d.keyMu.Unlock()
+	var hooks []v1WebhookRecord
 	d.loadMetaJSON("integration_webhooks", &hooks)
 	hookChanged := false
 	for i := range hooks {
@@ -344,6 +354,11 @@ func (d *deps) v1RequireScope(w http.ResponseWriter, r *http.Request, claims aut
 	}
 	if claims.Role == hub.RoleDispatcher {
 		if v1DispatcherScopes[scope] {
+			return true
+		}
+		// Node lets a dispatcher manage integration access while openAccess is
+		// on (server/integration/api.mjs:359).
+		if scope == "manage" && d.v1LoadOpenAccess() {
 			return true
 		}
 		d.v1Error(w, r, http.StatusForbidden, "shift_lead_only", nil)

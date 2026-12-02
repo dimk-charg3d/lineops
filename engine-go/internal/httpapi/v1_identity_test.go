@@ -466,13 +466,13 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 
 	// A key sees the same room through x-room, and its scopes gate writes.
 	keyRec := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", token, map[string]any{
-		"label": "ЦУП", "scopes": []string{"read", "audit:read"},
+		"name": "ЦУП", "scopes": []string{"read", "audit:read"},
 	})
-	if keyRec.Code != http.StatusOK {
+	if keyRec.Code != http.StatusCreated {
 		t.Fatalf("create key = %d: %s", keyRec.Code, keyRec.Body.String())
 	}
 	keyBody := v1Body(t, keyRec)
-	key, _ := keyBody["token"].(string)
+	key, _ := keyBody["key"].(string)
 	if key == "" {
 		t.Fatalf("create key = %v", keyBody)
 	}
