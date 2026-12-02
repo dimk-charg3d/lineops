@@ -243,7 +243,30 @@ type PartPlan struct {
 	Delivered         bool     `json:"delivered"`
 	Explanation       string   `json:"explanation"`
 	PlannedAtSimSec   float64  `json:"plannedAtSimSec"`
-	Replanned         *bool    `json:"replanned,omitempty"`
+	// PlannedAtValid records whether plannedAtSimSec was present in the source
+	// JSON/plan. Node treats a missing timestamp as "no etaAt"; zero alone is a
+	// valid model time, so the integration view needs the separate flag.
+	PlannedAtValid bool  `json:"-"`
+	Replanned      *bool `json:"replanned,omitempty"`
+}
+
+// UnmarshalJSON keeps PlannedAtValid for restored snapshots without changing
+// the wire format of plannedAtSimSec.
+func (p *PartPlan) UnmarshalJSON(data []byte) error {
+	type alias PartPlan
+	var value alias
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	var probe struct {
+		PlannedAtSimSec *float64 `json:"plannedAtSimSec"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	*p = PartPlan(value)
+	p.PlannedAtValid = probe.PlannedAtSimSec != nil
+	return nil
 }
 
 // Closure mirrors Closure from src/types/index.ts.
@@ -362,20 +385,29 @@ type DeferredDefect struct {
 	DecidedBy     string        `json:"decidedBy"`
 }
 
+// CourierCargo mirrors Courier.cargo from src/services/partsLogistics.ts:
+// the position the shuttle is carrying and the stand it is heading to.
+type CourierCargo struct {
+	PartName   string `json:"partName"`
+	StandLabel string `json:"standLabel"`
+}
+
 // Courier mirrors Courier from src/services/partsLogistics.ts.
 type Courier struct {
-	ID                  string   `json:"id"`
-	Label               string   `json:"label"`
-	StoreID             string   `json:"storeId"`
-	X                   float64  `json:"x"`
-	Y                   float64  `json:"y"`
-	Status              string   `json:"status"`
-	TaskID              string   `json:"taskId,omitempty"`
-	PathWaypoints       []Point  `json:"pathWaypoints,omitempty"`
-	CurrentSegmentIndex *int     `json:"currentSegmentIndex,omitempty"`
-	SpeedPctPerSimSec   *float64 `json:"speedPctPerSimSec,omitempty"`
-	LoadSecRemaining    *float64 `json:"loadSecRemaining,omitempty"`
-	LoadTotalSec        *float64 `json:"loadTotalSec,omitempty"`
+	ID                  string        `json:"id"`
+	Label               string        `json:"label"`
+	StoreID             string        `json:"storeId"`
+	X                   float64       `json:"x"`
+	Y                   float64       `json:"y"`
+	Status              string        `json:"status"`
+	TaskID              string        `json:"taskId,omitempty"`
+	PathWaypoints       []Point       `json:"pathWaypoints,omitempty"`
+	CurrentSegmentIndex *int          `json:"currentSegmentIndex,omitempty"`
+	SpeedPctPerSimSec   *float64      `json:"speedPctPerSimSec,omitempty"`
+	LoadSecRemaining    *float64      `json:"loadSecRemaining,omitempty"`
+	LoadTotalSec        *float64      `json:"loadTotalSec,omitempty"`
+	LoadAtIndex         *int          `json:"loadAtIndex,omitempty"`
+	Cargo               *CourierCargo `json:"cargo,omitempty"`
 }
 
 // TaskApproval mirrors OtoTask.approval.
