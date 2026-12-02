@@ -74,6 +74,10 @@ type deps struct {
 	keyUseLimiter *loginLimiter
 	badKeyLimiter *loginLimiter
 	sessions      *v1SessionRegistry
+	// keyMu serialises integration key read-modify-write cycles (lastUsedAt,
+	// rotate, create, delete, room migration) so a concurrent lastUsedAt write
+	// cannot resurrect a rotated hash.
+	keyMu sync.Mutex
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing

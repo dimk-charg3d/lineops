@@ -295,6 +295,7 @@ func (d *deps) v1MoveKeyRoom(key v1KeyRecord, newCode string) {
 	if oldCode == newCode {
 		return
 	}
+	d.keyMu.Lock()
 	keys := d.v1LoadKeys()
 	changed := false
 	for i := range keys {
@@ -306,6 +307,7 @@ func (d *deps) v1MoveKeyRoom(key v1KeyRecord, newCode string) {
 	if changed {
 		_ = d.saveMetaJSON("integration_keys", keys)
 	}
+	d.keyMu.Unlock()
 	var hooks []v1WebhookRecord
 	d.loadMetaJSON("integration_webhooks", &hooks)
 	hookChanged := false

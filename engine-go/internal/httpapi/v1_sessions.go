@@ -327,6 +327,45 @@ func (d *deps) v1SessionSocketClose(sid string) {
 	d.sessions.socketClose(sid)
 }
 
+func (r *v1SessionRegistry) sidsForDev(dev string) []string {
+	if r == nil || dev == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for sid, s := range r.sessions {
+		if s.Dev == dev {
+			out = append(out, sid)
+		}
+	}
+	return out
+}
+
+// v1CloseSessionSockets closes every socket for sid across all open shifts,
+// like Node's process-wide socketsBySid map (server/app.mjs:404-417).
+func (d *deps) v1CloseSessionSockets(sid string) {
+	if sid == "" {
+		return
+	}
+	for _, code := range d.Rooms.ListOpenCodes() {
+		if room, ok := d.Rooms.Get(code); ok {
+			room.Host.ForceDisconnectSID(sid)
+		}
+	}
+}
+
+func (d *deps) v1RevokeSession(sid string) {
+	if sid == "" {
+		return
+	}
+	d.revokeIDs("", sid)
+	d.v1CloseSessionSockets(sid)
+	if d.sessions != nil {
+		d.sessions.revoke(sid)
+	}
+}
+
 // v1SessionWorkerNames collects worker names across every open room so an
 // aggregated session list can still resolve workerName.
 func (d *deps) v1SessionWorkerNames() map[string]string {
@@ -363,17 +402,7 @@ func (d *deps) v1SessionsRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := r.PathValue("id")
-	d.revokeIDs("", sid)
-	// Node's revokeSession closes sockets by sid across the whole process
-	// (server/app.mjs:404-417), not only the caller's shift.
-	for _, code := range d.Rooms.ListOpenCodes() {
-		if room, found := d.Rooms.Get(code); found {
-			room.Host.ForceDisconnectSID(sid)
-		}
-	}
-	if d.sessions != nil {
-		d.sessions.revoke(sid)
-	}
+	d.v1RevokeSession(sid)
 	d.addEvent(claims.Login, "session_revoked", map[string]any{"sid": sid, "via": "api"}, claims.Room)
 	d.v1JSON(w, http.StatusOK, map[string]any{"ok": true, "sid": sid})
 }
