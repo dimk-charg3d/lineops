@@ -126,6 +126,25 @@ func v1RouteParams(r *http.Request) string {
 	return strings.Join(parts, "/")
 }
 
+// v1QueryInt is intParam() from server/app.mjs:245-248: absent/empty means the
+// fallback, a non-integer or too-small value is 400 bad_query, and only the
+// upper bound is clamped.
+func (d *deps) v1QueryInt(w http.ResponseWriter, r *http.Request, name string, fallback, minV, maxV int) (int, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, true
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < float64(minV) {
+		d.v1Error(w, r, http.StatusBadRequest, "bad_query", name+": целое не меньше "+strconv.Itoa(minV))
+		return 0, false
+	}
+	if n > float64(maxV) {
+		return maxV, true
+	}
+	return int(n), true
+}
+
 // GET /api/v1/calls — the call register, open by default.
 func (d *deps) v1CallsList(w http.ResponseWriter, r *http.Request) {
 	room, claims, ok := d.v1Room(w, r, true)
@@ -204,8 +223,14 @@ func (d *deps) v1CallsList(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, t)
 	}
-	limit := queryInt(r, "limit", 200, 1, 1000)
-	offset := queryInt(r, "cursor", 0, 0, math.MaxInt32)
+	limit, ok := d.v1QueryInt(w, r, "limit", 200, 1, 1000)
+	if !ok {
+		return
+	}
+	offset, ok := d.v1QueryInt(w, r, "cursor", 0, 0, math.MaxInt32)
+	if !ok {
+		return
+	}
 	if offset > len(rows) {
 		offset = len(rows)
 	}
@@ -299,10 +324,10 @@ func (d *deps) v1CallsPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := room.Host.State()
-	crew, candidates, waiting := v1PreviewPlan(st, task)
-	crewOut := make([]map[string]any, 0, len(crew))
+	plan := v1PreviewDispatch(st, task)
+	crewOut := make([]map[string]any, 0, len(plan.Crew))
 	maxEta := 0.0
-	for _, m := range crew {
+	for _, m := range plan.Crew {
 		crewOut = append(crewOut, map[string]any{
 			"workerId": m.WorkerID, "name": m.WorkerName, "category": m.CategoryCode,
 			"etaMin": m.EtaMinutes, "transport": m.VehicleLabel,
@@ -312,7 +337,7 @@ func (d *deps) v1CallsPreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var eta any
-	if len(crew) > 0 {
+	if len(plan.Crew) > 0 {
 		eta = v1Round1(maxEta)
 	}
 	slaLeft := v1Round1(task.SlaLimitMinutes - math.Max(0, st.SimClockSec-derefFloat(task.CreatedAtSimSec, st.SimClockSec))/60)
@@ -326,10 +351,12 @@ func (d *deps) v1CallsPreview(w http.ResponseWriter, r *http.Request) {
 		"sla":    map[string]any{"limitMin": task.SlaLimitMinutes, "leftMin": slaLeft, "willMeet": willMeet},
 		"fault":  v1FaultView(task),
 	}
-	if waiting != "" {
-		out["waitingReason"] = waiting
+	if plan.WaitingReason != "" {
+		out["waitingReason"] = plan.WaitingReason
 	}
-	_ = candidates
+	if plan.PartPlan != nil {
+		out["part"] = plan.PartPlan
+	}
 	d.v1JSON(w, http.StatusOK, out)
 }
 
@@ -414,8 +441,8 @@ func (d *deps) v1CallDecision(w http.ResponseWriter, r *http.Request) {
 		draft := *t
 		draft.Crew = []engine.TaskCrewMember{}
 		draft.Status = "QUEUED"
-		_, cands, _ := v1PreviewPlan(st, draft)
-		for _, c := range cands {
+		plan := v1PreviewDispatch(st, draft)
+		for _, c := range plan.Candidates {
 			available = append(available, map[string]any{
 				"workerId": c.WorkerID, "name": c.WorkerName, "category": c.CategoryCode,
 				"etaMin": c.EtaMinutes, "transport": c.VehicleLabel,
@@ -521,6 +548,9 @@ func (d *deps) v1CallPriority(w http.ResponseWriter, r *http.Request) {
 		}
 		id := r.PathValue("id")
 		st := room.Host.State()
+		if t := v1CancelledTask(st, id); t != nil {
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
 		if t := v1FindTask(st, id); t != nil && t.Status == "COMPLETED" {
 			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
 		}
@@ -572,6 +602,9 @@ func (d *deps) v1CallAssign(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(map[string]any{
 			"type": string(engine.CmdManualAssign), "taskId": id, "workerId": workerID, "reason": reason,
 		})
+		if t := v1CancelledTask(st, id); t != nil {
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
 		actor, role := d.v1ActorRole(claims, true)
 		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
 		if rejected != "" {
@@ -609,6 +642,9 @@ func (d *deps) v1CallComplete(w http.ResponseWriter, r *http.Request) {
 		}
 		id := r.PathValue("id")
 		st := room.Host.State()
+		if t := v1CancelledTask(st, id); t != nil {
+			return http.StatusAccepted, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
 		t := v1FindTask(st, id)
 		if t == nil {
 			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
@@ -666,6 +702,10 @@ func (d *deps) v1CallFindingFor(w http.ResponseWriter, r *http.Request, workerID
 			return 0, nil, false
 		}
 		id := r.PathValue("id")
+		if t := v1CancelledTask(room.Host.State(), id); t != nil {
+			st := room.Host.State()
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
 		cmd := map[string]any{"type": string(engine.CmdMCCFinding), "taskId": id, "finding": finding}
 		if note := v1CleanText(v1Str(body["note"]), 200); note != "" {
 			cmd["note"] = note
@@ -720,6 +760,10 @@ func (d *deps) v1CallMcc(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, false
 		}
 		id := r.PathValue("id")
+		if t := v1CancelledTask(room.Host.State(), id); t != nil {
+			st := room.Host.State()
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
 		cmd := map[string]any{"type": string(engine.CmdMCCDecision), "taskId": id, "decision": decision}
 		if melRef := v1CleanText(v1Str(body["melRef"]), 40); melRef != "" {
 			cmd["melRef"] = melRef
@@ -773,6 +817,11 @@ func (d *deps) v1CallRequiredCrew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if t := v1CancelledTask(room.Host.State(), id); t != nil {
+		st := room.Host.State()
+		d.v1JSON(w, http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)))
+		return
+	}
 	cmd := map[string]any{
 		"type": string(engine.CmdSetTaskRequiredCrew), "taskId": id,
 		"requiredCrew": v1CrewIn(body["requiredCrew"]),
@@ -1127,9 +1176,8 @@ type v1DraftFault struct {
 	RequiredVehicle string                   `json:"requiredVehicle"`
 	RequiredCrew    []engine.CrewRequirement `json:"requiredCrew"`
 	WorkSec         float64                  `json:"workSec"`
-	Part            *struct {
-		Name string `json:"name"`
-	} `json:"part"`
+	Part            *engine.TaskPart         `json:"part"`
+	Tool            *engine.TaskPart         `json:"tool"`
 }
 
 func (d *deps) v1DraftCall(room *hub.Room, body map[string]any, id string) (engine.OtoTask, int, string, any) {
@@ -1226,6 +1274,7 @@ func (d *deps) v1DraftCall(room *hub.Room, body map[string]any, id string) (engi
 			crew = []engine.CrewRequirement{{CategoryCode: found.Category, Count: 1}}
 		}
 		task.RequiredCrew = &crew
+		task.Tool = found.Tool
 		wantPart := needPart && needPartSet
 		if !needPartSet {
 			wantPart = found.Part != nil
@@ -1284,11 +1333,18 @@ func (d *deps) v1DraftCall(room *hub.Room, body map[string]any, id string) (engi
 	return zero, http.StatusUnprocessableEntity, "fault_unresolved", map[string]any{"suggestions": suggestions}
 }
 
-// v1FaultCatalog reads the shift's custom catalog entries and overrides. The
-// built-in Node catalog is not stored in engine state; custom entries are the
-// ones the shift actually added.
+// v1FaultCatalog merges the built-in catalog with the shift's overrides and
+// custom entries, like faultsOf(catalog) in src/constants/faultCatalog.ts.
 func v1FaultCatalog(st engine.State) []v1DraftFault {
-	out := make([]v1DraftFault, 0, len(st.FaultCatalog.Custom))
+	builtin := engine.BuiltinFaults()
+	out := make([]v1DraftFault, 0, len(builtin)+len(st.FaultCatalog.Custom))
+	for _, f := range builtin {
+		out = append(out, v1DraftFault{
+			ID: f.ID, Name: f.Name, ATA: f.ATA, Category: f.Category, Mel: f.Mel,
+			Specialization: f.Specialization, RequiredVehicle: f.RequiredVehicle,
+			RequiredCrew: f.RequiredCrew, WorkSec: f.WorkSec, Part: f.Part, Tool: f.Tool,
+		})
+	}
 	for _, raw := range st.FaultCatalog.Custom {
 		var f v1DraftFault
 		if json.Unmarshal(raw, &f) == nil {
@@ -1344,6 +1400,9 @@ func v1ApplyFaultPatch(dst *v1DraftFault, patch v1DraftFault) {
 	if patch.Part != nil {
 		dst.Part = patch.Part
 	}
+	if patch.Tool != nil {
+		dst.Tool = patch.Tool
+	}
 }
 
 func v1FaultView(t engine.OtoTask) map[string]any {
@@ -1365,11 +1424,27 @@ type v1Candidate struct {
 	VehicleLabel string
 }
 
-// v1PreviewPlan is a state-only approximation of previewDispatch(): eligible
-// free workers are ranked by straight-line ETA and one is chosen per required
-// slot. It never mutates the shift.
-func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMember, []v1Candidate, string) {
+type v1PreviewResult struct {
+	Crew          []engine.TaskCrewMember
+	Candidates    []v1Candidate
+	WaitingReason string
+	NoRoute       bool
+	PartPlan      map[string]any
+}
+
+// v1PreviewDispatch mirrors previewDispatch() in src/engine/ShiftEngine.ts:496-545:
+// a closed stand stops the plan, every required slot must be filled or the whole
+// crew is empty, and a part adds a delivery plan. The Go engine has no graph
+// dispatcher yet, so ETA is straight-line and eligibility uses the shared
+// category/rating check.
+func v1PreviewDispatch(st engine.State, task engine.OtoTask) v1PreviewResult {
+	out := v1PreviewResult{Crew: []engine.TaskCrewMember{}, Candidates: []v1Candidate{}}
 	stand, hasStand := v1StandOf(st, task.StandID)
+	if reason := v1ClosedStandReason(st, task.StandID); reason != "" {
+		out.WaitingReason = reason
+		out.NoRoute = strings.Contains(reason, "нет маршрута") || strings.Contains(reason, "заблокирован")
+		return out
+	}
 	requirements := []engine.CrewRequirement{}
 	if task.RequiredCrew != nil && len(*task.RequiredCrew) > 0 {
 		requirements = *task.RequiredCrew
@@ -1385,8 +1460,12 @@ func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMembe
 	if slots == 0 {
 		slots = 1
 	}
+	aircraft := task.AircraftType
+	if aircraft == "" && hasStand {
+		aircraft = stand.AircraftType
+	}
 
-	eligible := make([]v1Candidate, 0)
+	all := make([]v1Candidate, 0)
 	for _, wk := range st.Workers {
 		if wk.OffShift != nil && *wk.OffShift {
 			continue
@@ -1394,7 +1473,7 @@ func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMembe
 		if wk.Status != "FREE_STATIONARY" && wk.Status != "FREE_PATROLLING" && wk.Status != "RETURNING_TO_BASE" {
 			continue
 		}
-		if !v1CategoryAllows(task.CategoryCode, wk.CategoryCode) {
+		if wk.EmergencyShelter != "" {
 			continue
 		}
 		eta := 0.2
@@ -1416,21 +1495,47 @@ func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMembe
 				eta = 0.2
 			}
 		}
-		eligible = append(eligible, v1Candidate{
+		all = append(all, v1Candidate{
 			WorkerID: wk.ID, WorkerName: wk.Name, CategoryCode: wk.CategoryCode,
 			EtaMinutes: eta, VehicleLabel: label,
 		})
 	}
-	sort.SliceStable(eligible, func(i, j int) bool { return eligible[i].EtaMinutes < eligible[j].EtaMinutes })
+	sort.SliceStable(all, func(i, j int) bool { return all[i].EtaMinutes < all[j].EtaMinutes })
+
+	// Node candidatesFor(): only single-slot calls expose a candidate list, and
+	// it is filtered by the call's own category/ratings.
+	if slots == 1 {
+		for _, c := range all {
+			for _, wk := range st.Workers {
+				if wk.ID == c.WorkerID {
+					if v1EvaluateWorker(wk, task.CategoryCode, aircraft) {
+						out.Candidates = append(out.Candidates, c)
+					}
+					break
+				}
+			}
+		}
+	}
 
 	used := map[string]bool{}
 	crew := make([]engine.TaskCrewMember, 0, slots)
+	filled := 0
 	for _, req := range requirements {
 		for n := 0; n < req.Count; n++ {
 			picked := -1
-			for i := range eligible {
-				c := eligible[i]
-				if used[c.WorkerID] || !v1CategoryAllows(req.CategoryCode, c.CategoryCode) {
+			for i := range all {
+				c := all[i]
+				if used[c.WorkerID] {
+					continue
+				}
+				ok := false
+				for _, wk := range st.Workers {
+					if wk.ID == c.WorkerID {
+						ok = v1EvaluateWorker(wk, req.CategoryCode, aircraft)
+						break
+					}
+				}
+				if !ok {
 					continue
 				}
 				picked = i
@@ -1439,8 +1544,9 @@ func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMembe
 			if picked < 0 {
 				continue
 			}
-			c := eligible[picked]
+			c := all[picked]
 			used[c.WorkerID] = true
+			filled++
 			crew = append(crew, engine.TaskCrewMember{
 				WorkerID: c.WorkerID, WorkerName: c.WorkerName, CategoryCode: c.CategoryCode,
 				EtaMinutes: c.EtaMinutes, VehicleLabel: c.VehicleLabel,
@@ -1448,15 +1554,61 @@ func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMembe
 			})
 		}
 	}
-	waiting := ""
-	if len(crew) == 0 {
-		waiting = "Нет свободных сотрудников нужной категории"
+	if filled < slots {
+		out.WaitingReason = "Нет свободных сотрудников нужной категории"
+		return out
 	}
-	var candidates []v1Candidate
-	if slots == 1 {
-		candidates = eligible
+	out.Crew = crew
+	out.PartPlan = v1PartPlan(st, task, crew)
+	return out
+}
+
+func v1ClosedStandReason(st engine.State, standID string) string {
+	for _, c := range st.Closures {
+		if c.Kind != "STAND" {
+			continue
+		}
+		if c.UntilSimSec != nil && *c.UntilSimSec <= st.SimClockSec {
+			continue
+		}
+		for _, target := range c.Targets {
+			if target == standID {
+				if strings.TrimSpace(c.Reason) != "" {
+					return c.Reason
+				}
+				return "Стоянка закрыта"
+			}
+		}
 	}
-	return crew, candidates, waiting
+	return ""
+}
+
+func v1PartPlan(st engine.State, task engine.OtoTask, crew []engine.TaskCrewMember) map[string]any {
+	name := ""
+	if task.Part != nil {
+		name = task.Part.Name
+	} else if task.Tool != nil {
+		name = task.Tool.Name
+	}
+	if name == "" {
+		return nil
+	}
+	crewEta := 0.0
+	for _, m := range crew {
+		if m.EtaMinutes > crewEta {
+			crewEta = m.EtaMinutes
+		}
+	}
+	orderMin := st.Regulation.PartOrderMin
+	if orderMin <= 0 {
+		orderMin = 60
+	}
+	plan := map[string]any{
+		"name": name, "delivery": "ORDER",
+		"etaMin":      v1Round1(orderMin),
+		"explanation": "«" + name + "» нет на складах ЗИП: нужна поставка, ориентир " + strconv.FormatFloat(orderMin, 'f', -1, 64) + " мин. Бригада идёт к борту и проводит диагностику; работы начнутся с приходом детали.",
+	}
+	return plan
 }
 
 func vehicleTypeOfLabel(label string) string {
@@ -1524,7 +1676,7 @@ func v1CertifierOf(t engine.OtoTask, crew []engine.TaskCrewMember) *v1CrsCertifi
 }
 
 func v1BuildCrs(t engine.OtoTask, st engine.State, clock v1Clock) map[string]any {
-	if t.Status != "COMPLETED" {
+	if t.Status != "COMPLETED" || t.CancelledAtSimSec != nil {
 		return nil
 	}
 	cert := v1CertifierOf(t, t.Crew)
@@ -1695,9 +1847,17 @@ func v1FindTask(st engine.State, id string) *engine.OtoTask {
 			return &st.Tasks[i]
 		}
 	}
-	for i := range st.AllHistoricalTasks {
+	// History can contain several snapshots of the same call (created, then
+	// cancelled/completed). Node's allCalls map keeps the last value; return
+	// the newest snapshot.
+	for i := len(st.AllHistoricalTasks) - 1; i >= 0; i-- {
 		if st.AllHistoricalTasks[i].ID == id {
 			return &st.AllHistoricalTasks[i]
+		}
+	}
+	for i := len(st.ArchivedTasks) - 1; i >= 0; i-- {
+		if st.ArchivedTasks[i].ID == id {
+			return &st.ArchivedTasks[i]
 		}
 	}
 	return nil
@@ -1710,6 +1870,17 @@ func v1FindOpenTask(st engine.State, id string) *engine.OtoTask {
 		if st.Tasks[i].ID == id && st.Tasks[i].CancelledAtSimSec == nil {
 			return &st.Tasks[i]
 		}
+	}
+	return nil
+}
+
+// v1CancelledTask returns a historical call only when it was cancelled. Node
+// removes cancelled calls from the live list, and its command handlers treat
+// the missing task as a no-op; the route then returns the historical view.
+func v1CancelledTask(st engine.State, id string) *engine.OtoTask {
+	t := v1FindTask(st, id)
+	if t != nil && t.CancelledAtSimSec != nil {
+		return t
 	}
 	return nil
 }
@@ -1746,6 +1917,7 @@ func v1StandOf(st engine.State, raw string) (engine.Stand, bool) {
 		}
 	}
 	stands = append(stands, st.Phantoms...)
+	stands = append(stands, engine.BuiltinStands(st.AirfieldMode)...)
 	for _, s := range stands {
 		if s.ID == text || s.Label == text || shortStandLabel(s.Label) == text || s.ID == "STAND_"+text {
 			return s, true

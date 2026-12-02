@@ -65,6 +65,11 @@ func (e *Engine) rebuildStandIndex() {
 	for _, p := range e.snapshot.State.Phantoms {
 		e.standByID[p.ID] = p
 	}
+	for _, s := range BuiltinStands(e.snapshot.State.AirfieldMode) {
+		if _, exists := e.standByID[s.ID]; !exists {
+			e.standByID[s.ID] = s
+		}
+	}
 }
 
 func (e *Engine) findStand(id string) (Stand, bool) {
@@ -82,6 +87,11 @@ func (e *Engine) findStand(id string) (Stand, bool) {
 				ID: el.ID, Label: el.Label, Complex: el.Complex,
 				X: el.X, Y: el.Y, AircraftType: el.AircraftType,
 			}, true
+		}
+	}
+	for _, s := range BuiltinStands(e.snapshot.State.AirfieldMode) {
+		if s.ID == id || s.Label == id {
+			return s, true
 		}
 	}
 	return Stand{}, false

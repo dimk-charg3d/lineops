@@ -458,13 +458,13 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		id := v1CallID(t, rec)
 
-		if rec = v1Assign(t, h, token, id, "AT-0001"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, token, id, "AT-0006"); rec.Code != http.StatusOK {
 			t.Fatalf("assign crs = %d: %s", rec.Code, rec.Body.String())
 		}
-		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0001/accept", token, nil); rec.Code != http.StatusOK {
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0006/accept", token, nil); rec.Code != http.StatusOK {
 			t.Fatalf("accept crs = %d: %s", rec.Code, rec.Body.String())
 		}
-		v1Dispatch(t, roomObj, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b1-01"}`)
+		v1Dispatch(t, roomObj, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b2-01"}`)
 		v1Ticks(t, roomObj, 2)
 
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/complete", token, map[string]any{})
@@ -490,7 +490,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("crs.code = %v", crs["code"])
 		}
 		certifier, _ := crs["certifier"].(map[string]any)
-		if certifier["workerId"] != "w-b1-01" || certifier["employeeNumber"] != "AT-0001" {
+		if certifier["workerId"] != "w-b2-01" || certifier["employeeNumber"] != "AT-0006" {
 			t.Fatalf("crs.certifier = %v", certifier)
 		}
 		if lead, _ := crs["shiftLead"].(map[string]any); lead["tabNo"] == "" {
@@ -626,5 +626,322 @@ func TestV1CallsContract(t *testing.T) {
 			"requiredCrew": []map[string]any{{"category": "B1", "count": 1}},
 		})
 		v1WantError(t, rec, http.StatusNotFound, "unknown_task")
+	})
+
+	// ── fix-round regressions ──────────────────────────────────────────────
+
+	regRoom, err := d.Rooms.Create("REG1", []byte(DefaultSnapshot), d.Store)
+	if err != nil {
+		t.Fatalf("create regression room: %v", err)
+	}
+	regToken, err := auth.IssueJWT(auth.Claims{
+		Login: "reg", Role: hub.RoleShiftLead, Room: "REG1", SID: "reg-sid", Typ: "access",
+	}, d.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("reportedAt drives SLA", func(t *testing.T) {
+		// The default snapshot runs at 5x, so 2 real minutes ago is 10 model
+		// minutes: SLA 15 leaves about 5 minutes and the deadline is 3 real
+		// minutes after the report.
+		reported := time.Now().Add(-2 * time.Minute).Truncate(time.Second).UTC()
+		body := v1CallBody("МС-01", "Течь гидросистемы", "REPORTED-AT-1")
+		body["reportedAt"] = reported.Format(time.RFC3339)
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create reportedAt = %d: %s", rec.Code, rec.Body.String())
+		}
+		call := v1Body(t, rec)
+		times, _ := call["times"].(map[string]any)
+		got, ok := v1ParseISO(v1Str(times["reportedAt"]))
+		if !ok {
+			t.Fatalf("reportedAt missing: %v", times)
+		}
+		if delta := got - reported.UnixMilli(); delta < -2000 || delta > 2000 {
+			t.Fatalf("reportedAt = %s, want %s", times["reportedAt"], reported.Format(time.RFC3339))
+		}
+		sla, _ := call["sla"].(map[string]any)
+		dea, ok := v1ParseISO(v1Str(sla["deadlineAt"]))
+		if !ok {
+			t.Fatalf("deadlineAt missing: %v", sla)
+		}
+		if want := reported.UnixMilli() + 3*60*1000; dea < want-2000 || dea > want+2000 {
+			t.Fatalf("deadlineAt = %d, want about %d", dea, want)
+		}
+		left, _ := sla["leftMin"].(float64)
+		if left < 4 || left > 6 {
+			t.Fatalf("sla.leftMin = %v, want about 5", left)
+		}
+	})
+
+	t.Run("preview whole crew, slots and part", func(t *testing.T) {
+		// B1 + A: both slots must be filled, not just the call's own category.
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
+			"stand": "МС-01", "faultId": "fault_chip_detector", "needPart": true,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preview B1+A = %d: %s", rec.Code, rec.Body.String())
+		}
+		out := v1Body(t, rec)
+		crew, _ := out["crew"].([]any)
+		if len(crew) != 2 {
+			t.Fatalf("B1+A preview crew = %v", crew)
+		}
+		cats := map[string]bool{}
+		for _, m := range crew {
+			cats[m.(map[string]any)["category"].(string)] = true
+		}
+		if !cats["B1"] || !cats["A"] {
+			t.Fatalf("B1+A preview categories = %v", cats)
+		}
+		part, _ := out["part"].(map[string]any)
+		if part == nil || part["name"] == "" || part["delivery"] == "" || part["etaMin"] == nil {
+			t.Fatalf("preview part = %v", part)
+		}
+
+		// B1 + B2.
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
+			"stand": "МС-01", "faultId": "fault_egt_overlimit",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preview B1+B2 = %d: %s", rec.Code, rec.Body.String())
+		}
+		crew, _ = v1Body(t, rec)["crew"].([]any)
+		cats = map[string]bool{}
+		for _, m := range crew {
+			cats[m.(map[string]any)["category"].(string)] = true
+		}
+		if len(crew) != 2 || !cats["B1"] || !cats["B2"] {
+			t.Fatalf("B1+B2 preview = %v", crew)
+		}
+
+		// Not enough B2 workers: the whole crew is empty with a waiting reason.
+		v1Dispatch(t, regRoom, `{"type":"ADD_FAULT","fault":{"id":"fault_reg_short","name":"Нужны два B2","ata":"34","category":"B2","requiredCrew":[{"categoryCode":"B2","count":2}],"workSec":600}}`)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
+			"stand": "МС-01", "faultId": "fault_reg_short",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preview short = %d: %s", rec.Code, rec.Body.String())
+		}
+		out = v1Body(t, rec)
+		if crew, _ := out["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("short preview crew = %v, want empty", crew)
+		}
+		if out["waitingReason"] == "" || out["waitingReason"] == nil {
+			t.Fatalf("short preview waitingReason = %v", out)
+		}
+	})
+
+	t.Run("preview closed stand", func(t *testing.T) {
+		v1Dispatch(t, regRoom, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["MS-02"],"reason":"Стоянка закрыта для проверки"}`)
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, v1CallBody("МС-02", "Течь гидросистемы", ""))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preview closed = %d: %s", rec.Code, rec.Body.String())
+		}
+		out := v1Body(t, rec)
+		if crew, _ := out["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("closed preview crew = %v", crew)
+		}
+		if out["waitingReason"] != "Стоянка закрыта для проверки" {
+			t.Fatalf("closed preview reason = %v", out["waitingReason"])
+		}
+		v1Dispatch(t, regRoom, `{"type":"CLEAR_CLOSURE","id":"CL-0001"}`)
+	})
+
+	t.Run("assign guards", func(t *testing.T) {
+		mk := func(ref string) string {
+			rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-03", "Течь гидросистемы", ref))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create %s = %d: %s", ref, rec.Code, rec.Body.String())
+			}
+			return v1CallID(t, rec)
+		}
+		first := mk("GUARD-1")
+		second := mk("GUARD-2")
+
+		rec := v1Assign(t, h, regToken, first, "AT-0001")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("first assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		// Busy worker cannot be double-booked; the route still answers 200.
+		rec = v1Assign(t, h, regToken, second, "AT-0001")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("busy assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("busy assign booked crew = %v", crew)
+		}
+		// Repeat assign is a no-op, not a second slot.
+		rec = v1Assign(t, h, regToken, first, "AT-0001")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("repeat assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 1 {
+			t.Fatalf("repeat assign crew = %v", crew)
+		}
+
+		// Off-shift worker.
+		v1Dispatch(t, regRoom, `{"type":"UPDATE_WORKER","workerId":"w-b1-02","updates":{"offShift":true}}`)
+		rec = v1Assign(t, h, regToken, second, "AT-0002")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("off-shift assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("off-shift assign crew = %v", crew)
+		}
+		v1Dispatch(t, regRoom, `{"type":"UPDATE_WORKER","workerId":"w-b1-02","updates":{"offShift":false}}`)
+
+		// Emergency shelter: nobody is dispatched.
+		v1Dispatch(t, regRoom, `{"type":"DECLARE_EMERGENCY","kind":"FIRE","zone":{"kind":"ALL"}}`)
+		rec = v1Assign(t, h, regToken, second, "AT-0003")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("emergency assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("emergency assign crew = %v", crew)
+		}
+		v1Dispatch(t, regRoom, `{"type":"CLEAR_EMERGENCY"}`)
+	})
+
+	t.Run("cancelled call compensation", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-04", "Течь гидросистемы", "CANCEL-COMP-1"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create cancelled = %d: %s", rec.Code, rec.Body.String())
+		}
+		id := v1CallID(t, rec)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/cancel", regToken, map[string]any{"reason": "проверка"})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancel = %d: %s", rec.Code, rec.Body.String())
+		}
+
+		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/calls/"+id+"/decision", regToken, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancelled decision = %d: %s", rec.Code, rec.Body.String())
+		}
+		decision := v1Body(t, rec)
+		if available, _ := decision["availableNow"].([]any); len(available) == 0 {
+			t.Fatalf("cancelled decision.availableNow = %v, want candidates", decision["availableNow"])
+		}
+
+		rec = v1Assign(t, h, regToken, id, "AT-0004")
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
+			t.Fatalf("cancelled assign crew = %v", crew)
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/finding", regToken, map[string]any{"finding": "CONFIRMED"})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled finding = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/mcc", regToken, map[string]any{"decision": "RECTIFY"})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled mcc = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPut, "/api/v1/calls/"+id+"/required-crew", regToken, map[string]any{
+			"requiredCrew": []map[string]any{{"category": "B2", "count": 1}},
+		})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled required-crew = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/priority", regToken, map[string]any{"priority": "AOG"})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled priority = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/complete", regToken, map[string]any{})
+		if rec.Code != http.StatusAccepted || v1Body(t, rec)["state"] != "CANCELLED" {
+			t.Fatalf("cancelled complete = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/calls/"+id+"/crs", regToken, nil)
+		v1WantError(t, rec, http.StatusNotFound, "crs_not_issued")
+	})
+
+	t.Run("cancelled crew does not issue CRS", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-05", "Течь гидросистемы", "CANCEL-CRS-1"))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+		}
+		id := v1CallID(t, rec)
+		if rec = v1Assign(t, h, regToken, id, "AT-0005"); rec.Code != http.StatusOK {
+			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
+		}
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0005/accept", regToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, regRoom, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b1-04"}`)
+		v1Ticks(t, regRoom, 2)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/cancel", regToken, map[string]any{"reason": "отмена в работе"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel working = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		if body["state"] != "CANCELLED" {
+			t.Fatalf("cancelled working state = %v", body["state"])
+		}
+		if _, has := body["crs"]; has {
+			t.Fatalf("cancelled working call has crs: %v", body)
+		}
+		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/calls/"+id+"/crs", regToken, nil)
+		v1WantError(t, rec, http.StatusNotFound, "crs_not_issued")
+		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/crs/CRS-SVO-МС-05-"+id, regToken, nil)
+		v1WantError(t, rec, http.StatusNotFound, "crs_not_found")
+	})
+
+	t.Run("strict list query params", func(t *testing.T) {
+		for _, tc := range []struct {
+			query  string
+			detail string
+		}{
+			{"limit=0", "limit: целое не меньше 1"},
+			{"limit=abc", "limit: целое не меньше 1"},
+			{"limit=1.5", "limit: целое не меньше 1"},
+			{"cursor=-1", "cursor: целое не меньше 0"},
+		} {
+			rec := doJSONReq(t, h, http.MethodGet, "/api/v1/calls?"+tc.query, regToken, nil)
+			body := v1WantError(t, rec, http.StatusBadRequest, "bad_query")
+			if body["detail"] != tc.detail {
+				t.Fatalf("%s detail = %v, want %s", tc.query, body["detail"], tc.detail)
+			}
+		}
+		rec := doJSONReq(t, h, http.MethodGet, "/api/v1/calls?limit=99999", regToken, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("large limit = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("built-in catalog and SVO stand", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, map[string]any{
+			"stand": "МС-01", "faultId": "fault_engine_oil_low",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("built-in fault = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		fault, _ := body["fault"].(map[string]any)
+		if fault["id"] != "fault_engine_oil_low" || fault["ata"] != "79" || fault["category"] != "A" {
+			t.Fatalf("built-in fault view = %v", fault)
+		}
+
+		svoSnap := `{"v":1,"state":{"airfieldMode":"SVO","simClockSec":1000,"simSpeed":1,"workers":[],"tasks":[],"customElements":[],"customConnections":[]}}`
+		if _, err := d.Rooms.Create("SVO1", []byte(svoSnap), d.Store); err != nil {
+			t.Fatalf("create SVO room: %v", err)
+		}
+		svoToken, err := auth.IssueJWT(auth.Claims{
+			Login: "svo", Role: hub.RoleShiftLead, Room: "SVO1", SID: "svo-sid", Typ: "access",
+		}, d.Secret, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls", svoToken, map[string]any{
+			"stand": "1A", "faultId": "fault_engine_oil_low",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("SVO stand create = %d: %s", rec.Code, rec.Body.String())
+		}
+		body = v1Body(t, rec)
+		if body["standId"] != "STAND_1A" || body["stand"] != "1A" {
+			t.Fatalf("SVO stand = %v / %v", body["standId"], body["stand"])
+		}
 	})
 }
