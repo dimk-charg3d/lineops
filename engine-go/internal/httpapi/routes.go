@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -73,9 +74,18 @@ type Deps struct {
 	Logger *log.Logger
 }
 
-// DefaultSnapshot is a minimal TS-compatible v1 snapshot. A deployment can
-// supply a real ShiftEngine snapshot through Deps.Snapshot / -snapshot.
-const DefaultSnapshot = `{"v":1,"state":{"simClockSec":0,"simSpeed":1,"isPaused":false,"workers":[],"tasks":[],"couriers":[],"notifications":[],"customElements":[]}}`
+// defaultSnapshot is produced by the live ShiftEngine (see
+// src/services/__tests__/goDefaultSnapshot.test.ts) and checked in under
+// testdata. Embedding it keeps the server's default state byte-compatible
+// with what the frontend's restore() expects: non-nil vehiclePool, sane
+// regulation values, and an empty-but-present fault catalog.
+//
+//go:embed testdata/default_snapshot.json
+var defaultSnapshot []byte
+
+// DefaultSnapshot is the v1 snapshot a room starts from. A deployment can
+// supply a different ShiftEngine snapshot through Deps.Snapshot / -snapshot.
+var DefaultSnapshot = string(defaultSnapshot)
 
 const (
 	accessTTL  = 12 * time.Hour      // server/app.mjs:42
@@ -1028,8 +1038,11 @@ func BootstrapUsers(users UserStore, prod bool, logger *log.Logger) error {
 			}
 			continue
 		}
-		if existing != nil {
-			continue // do not rotate an already persisted password
+		// Keep an already persisted password unless it is the publicly known
+		// dev default and we are now in production: that would leave a
+		// SHIFT_LEAD account open to anyone.
+		if existing != nil && (!prod || !auth.VerifyPassword(existing.PassHash, "demo")) {
+			continue
 		}
 		pass := "demo"
 		if prod {
@@ -1045,7 +1058,7 @@ func BootstrapUsers(users UserStore, prod bool, logger *log.Logger) error {
 			return err
 		}
 		if prod {
-			// The only place the secret is printed, and only on first start.
+			// The only place the secret is printed: first start or demo→prod rotation.
 			logger.Printf("%s: сгенерирован пароль %s (показан один раз, задайте %s, чтобы выбрать свой)", a.login, pass, a.env)
 		}
 	}

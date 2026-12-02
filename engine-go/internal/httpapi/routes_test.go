@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 	"github.com/gorilla/websocket"
@@ -125,6 +126,53 @@ func decodeEnvelope(t *testing.T, resp *http.Response) (map[string]any, string) 
 		t.Fatalf("requestId %v != X-Request-Id %q", body["requestId"], headerID)
 	}
 	return body, headerID
+}
+
+// TestDefaultSnapshotFixture keeps the checked-in snapshot/state pair in sync
+// with what the Go server actually emits. Regenerate with:
+//
+//	LINEOPS_UPDATE_GO=1 go test -run TestDefaultSnapshotFixture ./internal/httpapi/...
+func TestDefaultSnapshotFixture(t *testing.T) {
+	canonical := func(raw []byte) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatalf("decode JSON: %v", err)
+		}
+		out, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	snapshotRaw, err := os.ReadFile("testdata/default_snapshot.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonical(snapshotRaw) != canonical([]byte(DefaultSnapshot)) {
+		t.Fatalf("default snapshot differs from testdata/default_snapshot.json:\ngot  %s\nwant %s", DefaultSnapshot, snapshotRaw)
+	}
+	restored, err := engine.Restore([]byte(DefaultSnapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateRaw, err := json.Marshal(restored.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("LINEOPS_UPDATE_GO") == "1" {
+		if err := os.WriteFile("testdata/default_state.json", append(stateRaw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	fixtureState, err := os.ReadFile("testdata/default_state.json")
+	if err != nil {
+		t.Fatalf("read default_state.json (run with LINEOPS_UPDATE_GO=1): %v", err)
+	}
+	if canonical(fixtureState) != canonical(stateRaw) {
+		t.Fatalf("default state differs from fixture:\ngot  %s\nwant %s", stateRaw, fixtureState)
+	}
 }
 
 func TestHealthEnvelope(t *testing.T) {
@@ -554,6 +602,53 @@ func TestBootstrapUsersNeverDefaultsToLineopsLineops(t *testing.T) {
 // dialer tolerates an extra CRLF after the 101 header block, but Node's `ws`
 // does not (it reads the blank line as a WebSocket frame and fails with
 // "invalid opcode 13").
+func TestBootstrapUsersRotatesDemoPasswordInProd(t *testing.T) {
+	t.Setenv("LINEOPS_PASSWORD", "")
+	t.Setenv("LINEOPS_CHIEF_PASSWORD", "")
+	t.Setenv("LINEOPS_DISPATCHER_PASSWORD", "")
+	demoHash, err := auth.HashPassword("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	strongHash, err := auth.HashPassword("a-strong-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMemUsers()
+	if err := users.PutUser(User{Login: "chief", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
+		t.Fatal(err)
+	}
+	if err := users.PutUser(User{Login: "lineops", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
+		t.Fatal(err)
+	}
+	if err := users.PutUser(User{Login: "dispatcher", PassHash: strongHash, Role: hub.RoleDispatcher}); err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	if err := BootstrapUsers(users, true, log.New(&logBuf, "", 0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, login := range []string{"chief", "lineops"} {
+		u, err := users.GetUser(login)
+		if err != nil || u == nil {
+			t.Fatalf("%s user = %+v, err = %v", login, u, err)
+		}
+		if auth.VerifyPassword(u.PassHash, "demo") {
+			t.Fatalf("%s kept the publicly known demo password", login)
+		}
+		if u.Role != hub.RoleShiftLead {
+			t.Fatalf("%s role = %q", login, u.Role)
+		}
+		if !strings.Contains(logBuf.String(), login+": сгенерирован пароль") {
+			t.Fatalf("no rotation log for %s: %s", login, logBuf.String())
+		}
+	}
+	disp, err := users.GetUser("dispatcher")
+	if err != nil || disp == nil || !auth.VerifyPassword(disp.PassHash, "a-strong-password") {
+		t.Fatalf("strong password was rotated: %+v, err = %v", disp, err)
+	}
+}
+
 func TestWebSocketHandshakeHasSingleHeaderBlock(t *testing.T) {
 	srv := testServer(t, testDeps(t))
 	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
