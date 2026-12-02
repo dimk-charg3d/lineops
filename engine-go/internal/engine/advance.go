@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"strings"
 )
 
 // Advance advances simulation time by dtSec real seconds (capped at 30 s) in
@@ -536,16 +537,46 @@ func (e *Engine) updateEmergencyRoll() {
 func (e *Engine) checkSlaJournal() {
 	s := &e.snapshot.State
 	for _, t := range s.Tasks {
-		if t.Status == "COMPLETED" || t.Status == "WORKING" || t.Status == "AWAITING_CLOSE" {
+		if t.CreatedAtSimSec == nil || t.SlaLimitMinutes == 0 {
 			continue
 		}
-		created := 0.0
-		if t.CreatedAtSimSec != nil {
-			created = *t.CreatedAtSimSec
+		if (t.EmergencyHold != nil && *t.EmergencyHold) || (t.PartHold != nil && *t.PartHold) {
+			continue
 		}
-		elapsedMin := (s.SimClockSec - created) / 60.0
-		leftMin := t.SlaLimitMinutes - elapsedMin
-		if leftMin <= 0 && !e.slaBreached[t.ID] {
+		if t.Status != "QUEUED" && t.Status != "DISPATCHED" {
+			continue
+		}
+		if t.Status == "DISPATCHED" && len(t.Crew) > 0 && t.ArrivedCount >= len(t.Crew) {
+			continue
+		}
+		leftMin := t.SlaLimitMinutes - (s.SimClockSec-*t.CreatedAtSimSec)/60.0
+		queued := t.Status == "QUEUED" || len(t.Crew) == 0
+		var etaLeft *float64
+		if !queued {
+			progress := 0.0
+			if t.TransitProgressPct != nil {
+				progress = *t.TransitProgressPct
+			}
+			v := t.MaxEtaMinutes * (1 - progress/100)
+			etaLeft = &v
+		}
+		late := 0.0
+		if etaLeft == nil {
+			if -leftMin > 0 {
+				late = -leftMin
+			}
+		} else if *etaLeft-leftMin > 0 {
+			late = *etaLeft - leftMin
+		}
+		// Node journals only risks returned by slaRisks(): a late ETA, or a
+		// queued AOG / SLA about to expire (src/services/slaRisk.ts:31-56).
+		if late <= 0 && !(queued && (t.Priority == "AOG" || leftMin <= s.Regulation.SlaWarnMin)) {
+			continue
+		}
+		if leftMin <= 0 {
+			if e.slaBreached[t.ID] {
+				continue
+			}
 			e.slaBreached[t.ID] = true
 			e.emit(EngineEvent{
 				Type:   "journal",
@@ -553,14 +584,100 @@ func (e *Engine) checkSlaJournal() {
 				SimSec: s.SimClockSec,
 				Data:   map[string]any{"taskId": t.ID, "standId": t.StandID, "standLabel": t.StandLabel, "slaLeftMin": leftMin},
 			})
-		} else if leftMin > 0 && leftMin <= s.Regulation.SlaWarnMin && !e.slaWarned[t.ID] {
-			e.slaWarned[t.ID] = true
-			e.emit(EngineEvent{
-				Type:   "journal",
-				Kind:   "sla_risk_warning",
-				SimSec: s.SimClockSec,
-				Data:   map[string]any{"taskId": t.ID, "standId": t.StandID, "standLabel": t.StandLabel, "slaLeftMin": leftMin},
-			})
+			continue
+		}
+		if e.slaWarned[t.ID] {
+			continue
+		}
+		e.slaWarned[t.ID] = true
+		data := map[string]any{"taskId": t.ID, "standId": t.StandID, "standLabel": t.StandLabel, "slaLeftMin": leftMin}
+		// Node's slaRisks() with no ETA callback scores every free candidate
+		// at the default 2.5 min and exposes the best name in the journal
+		// (src/services/slaRisk.ts:66-119, ShiftEngine.ts:2253-2269).
+		if name := slaAlternativeWorkerName(t, s.Workers, leftMin); name != "" {
+			data["alternativeWorkerName"] = name
+		}
+		e.emit(EngineEvent{
+			Type:   "journal",
+			Kind:   "sla_risk_warning",
+			SimSec: s.SimClockSec,
+			Data:   data,
+		})
+	}
+}
+
+// slaAlternativeWorkerName mirrors the candidate scoring in slaRisks() when it
+// is called without calculateEta/standById: every candidate gets eta 2.5 min.
+func slaAlternativeWorkerName(t OtoTask, workers []Worker, slaLeft float64) string {
+	assigned := make(map[string]bool, len(t.Crew))
+	for _, m := range t.Crew {
+		assigned[m.WorkerID] = true
+	}
+	bestName := ""
+	bestScore := math.Inf(-1)
+	for _, w := range workers {
+		if assigned[w.ID] || (w.OffShift != nil && *w.OffShift) {
+			continue
+		}
+		switch w.Status {
+		case "FREE_STATIONARY", "FREE_PATROLLING", "RETURNING_TO_BASE":
+		default:
+			continue
+		}
+		if !slaCanServe(w, t.CategoryCode, t.AircraftType) {
+			continue
+		}
+		score := (slaLeft - 2.5)
+		if w.CategoryCode == t.CategoryCode {
+			score += 50
+		}
+		if bestName == "" || score > bestScore {
+			bestName = w.Name
+			bestScore = score
 		}
 	}
+	return bestName
+}
+
+func slaCanServe(w Worker, category, aircraftType string) bool {
+	if category != w.CategoryCode && !(category == "A" && w.CategoryCode == "B1") {
+		return false
+	}
+	if w.Ratings == nil || len(*w.Ratings) == 0 || aircraftType == "" {
+		return true
+	}
+	want := slaNormalizeAircraftType(aircraftType)
+	for _, rating := range *w.Ratings {
+		for _, typ := range rating.AircraftTypes {
+			if slaNormalizeAircraftType(typ) == want && rating.ValidUntil >= "2026-10-12" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func slaNormalizeAircraftType(aircraftType string) string {
+	t := strings.TrimSpace(aircraftType)
+	if i := strings.Index(t, "("); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	lower := strings.ToLower(t)
+	switch {
+	case strings.Contains(lower, "superjet") || strings.Contains(lower, "ssj"):
+		return "Superjet 100"
+	case strings.HasPrefix(lower, "boeing 747") || strings.HasPrefix(lower, "boeing-747"):
+		return "Boeing 747-400"
+	case strings.HasPrefix(lower, "мс-21") || strings.HasPrefix(lower, "mc-21"):
+		return "МС-21-300"
+	case strings.HasPrefix(lower, "ми-8") || strings.HasPrefix(lower, "mi-8"):
+		return "Ми-8АМТ"
+	case strings.HasPrefix(lower, "ми-38") || strings.HasPrefix(lower, "mi-38"):
+		return "Ми-38"
+	case strings.HasPrefix(lower, "ансат") || strings.HasPrefix(lower, "ansat"):
+		return "Ансат"
+	case strings.HasPrefix(lower, "ка-32") || strings.HasPrefix(lower, "ka-32"):
+		return "Ка-32"
+	}
+	return t
 }
