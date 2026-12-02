@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Parts logistics port for the integration API. The TS engine keeps this in
@@ -162,7 +163,8 @@ func (e *Engine) applyPartsStock(items []partsStockCommandItem) error {
 		s.PartsStock.Overrides[item.StoreID][item.PartName] = item.Qty + e.partsHeld(item.StoreID, item.PartName)
 	}
 	e.partsRestock()
-	e.reconsiderPartPlans()
+	e.partsUnblockOrders()
+	e.partsReconsiderQueued()
 	e.touch()
 	return nil
 }
@@ -276,8 +278,8 @@ func (e *Engine) ensureCouriers() {
 
 func partsStandName(label string) string {
 	const prefix = "Стоянка"
-	if len(label) >= len(prefix) && label[:len(prefix)] == prefix {
-		return label[len(prefix):]
+	if len(label) >= len(prefix) && strings.EqualFold(label[:len(prefix)], prefix) {
+		return strings.TrimLeft(label[len(prefix):], " \t")
 	}
 	return label
 }
@@ -307,7 +309,7 @@ func joinPartsRoute(first, second []Point) []Point {
 	return out
 }
 
-func (e *Engine) dispatchPartsCourier(c *Courier, task *OtoTask, plan *PartPlan, waypoints []Point, driveMinutes, pickup float64, loadIndex int) {
+func (e *Engine) dispatchPartsCourier(c *Courier, task *OtoTask, plan *PartPlan, waypoints []Point, driveMinutes, pickup float64) {
 	c.Status = "DELIVERING"
 	c.TaskID = task.ID
 	c.PathWaypoints = waypoints
@@ -315,10 +317,7 @@ func (e *Engine) dispatchPartsCourier(c *Courier, task *OtoTask, plan *PartPlan,
 	c.CurrentSegmentIndex = &zero
 	c.LoadSecRemaining = float64Ptr(pickup * 60)
 	c.LoadTotalSec = float64Ptr(pickup * 60)
-	loadAt := loadIndex
-	if loadAt < 0 {
-		loadAt = 0
-	}
+	loadAt := e.partsStoreIndexOnPath(waypoints, plan.StoreID)
 	c.LoadAtIndex = &loadAt
 	c.Cargo = &CourierCargo{PartName: plan.PartName, StandLabel: partsStandName(task.StandLabel)}
 	if driveMinutes <= 0 {
@@ -403,6 +402,8 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 	if !hasStand {
 		return
 	}
+	// Replanning must see the stock released by its previous plan.
+	e.partsReleaseReservation(t.ID, false)
 	stores := e.partsStores()
 	stocked := make([]partsStore, 0, len(stores))
 	for _, store := range stores {
@@ -482,12 +483,9 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 			Explanation: "«" + key + "» везёт " + bestCourier.Label + " со склада ЗИП " + bestStore.Label +
 				": деталь у борта через " + fmt.Sprintf("%v", partEta) + " мин.",
 		}
-		loadIndex := 0
-		if len(bestRoute) > 1 {
-			loadIndex = 1
-		}
-		e.dispatchPartsCourier(bestCourier, t, plan, bestRoute, bestMinutes, pickup, loadIndex)
+		e.dispatchPartsCourier(bestCourier, t, plan, bestRoute, bestMinutes, pickup)
 		t.PartPlan = plan
+		e.partsReserve(t, plan)
 		e.markPlanReplanned(t, replanned)
 		return
 	}
@@ -519,7 +517,303 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 		Explanation: "Шаттлы заняты: «" + key + "» привезёт первый освободившийся шаттл, ориентир " +
 			fmt.Sprintf("%v", eta) + " мин.",
 	}
+	e.partsReserve(t, t.PartPlan)
 	e.markPlanReplanned(t, replanned)
+}
+
+type partsReservation struct {
+	StoreID  string `json:"storeId"`
+	PartName string `json:"partName"`
+	Tool     bool   `json:"tool,omitempty"`
+}
+
+func (e *Engine) partsStoreIndexOnPath(waypoints []Point, storeID string) int {
+	storePoint, ok := e.partsStorePoint(storeID)
+	if !ok {
+		return 0
+	}
+	for i, point := range waypoints {
+		if math.Hypot(point.X-storePoint.X, point.Y-storePoint.Y) < 0.01 {
+			return i
+		}
+	}
+	return 0
+}
+
+// partsReserve ports partsDesk.reserve(): a plan keeps the position it took
+// from the store until the call is cancelled or completed.
+func (e *Engine) partsReserve(t *OtoTask, plan *PartPlan) {
+	if plan == nil || plan.StoreID == "" || plan.Mode == "ORDER" || plan.Mode == "NONE" {
+		return
+	}
+	e.ensurePartsStock()
+	stock := e.snapshot.State.PartsStock
+	toolOnly := plan.ToolName != "" && plan.ToolName == plan.PartName
+	primary, _ := json.Marshal(partsReservation{StoreID: plan.StoreID, PartName: plan.PartName, Tool: toolOnly})
+	stock.Reserved[t.ID] = primary
+	if plan.ToolName != "" && !toolOnly {
+		tool, _ := json.Marshal(partsReservation{StoreID: plan.StoreID, PartName: plan.ToolName, Tool: true})
+		stock.Reserved[t.ID+"#tool"] = tool
+	}
+}
+
+// partsReleaseReservation removes a call's reservation. issue=true is the
+// completion path: the part is written off to issued, while the tool comes back.
+func (e *Engine) partsReleaseReservation(taskID string, issue bool) {
+	stock := e.snapshot.State.PartsStock
+	if stock == nil {
+		return
+	}
+	for _, key := range []string{taskID, taskID + "#tool"} {
+		raw, ok := stock.Reserved[key]
+		if !ok {
+			continue
+		}
+		delete(stock.Reserved, key)
+		if !issue {
+			continue
+		}
+		var r partsReservation
+		if json.Unmarshal(raw, &r) != nil || r.Tool {
+			continue
+		}
+		if stock.Issued[r.StoreID] == nil {
+			stock.Issued[r.StoreID] = map[string]float64{}
+		}
+		stock.Issued[r.StoreID][r.PartName]++
+	}
+}
+
+func (e *Engine) partsCompleteTask(taskID string) {
+	e.partsReleaseReservation(taskID, true)
+	e.partsRestock()
+}
+
+func (e *Engine) partsWaitForPart(t *OtoTask) bool {
+	return t.PartPlan != nil && !t.PartPlan.Delivered && t.CancelledAtSimSec == nil && t.Status != "COMPLETED" &&
+		(t.Status == "DISPATCHED" || t.Status == "WORKING" || (t.PartHold != nil && *t.PartHold))
+}
+
+func (e *Engine) partsPlanItems(plan *PartPlan) []string {
+	if plan == nil {
+		return nil
+	}
+	out := make([]string, 0, 2)
+	if plan.PartName != "" {
+		out = append(out, plan.PartName)
+	}
+	if plan.ToolName != "" && plan.ToolName != plan.PartName {
+		out = append(out, plan.ToolName)
+	}
+	return out
+}
+
+func (e *Engine) partsAvailableStore(items []string) (partsStore, bool) {
+	stores := e.partsStores()
+	for _, store := range stores {
+		ok := true
+		for _, item := range items {
+			if e.partsStockQty(store.ID, item, stores) <= 0 {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return store, true
+		}
+	}
+	return partsStore{}, false
+}
+
+func (e *Engine) partsMarkDelivered(taskID string) {
+	t := e.findTask(taskID)
+	if t == nil || t.PartPlan == nil {
+		return
+	}
+	if !t.PartPlan.Delivered {
+		t.PartPlan.Delivered = true
+		e.touch()
+	}
+}
+
+// partsReceiveDeliveries ports partsDesk.receiveDeliveries(): due incoming
+// orders become overrides on their store.
+func (e *Engine) partsReceiveDeliveries() {
+	s := &e.snapshot.State
+	stock := s.PartsStock
+	if stock == nil || len(stock.Incoming) == 0 {
+		return
+	}
+	var list []struct {
+		StoreID  string  `json:"storeId"`
+		PartName string  `json:"partName"`
+		Qty      float64 `json:"qty"`
+		AtSimSec float64 `json:"atSimSec"`
+	}
+	if json.Unmarshal(stock.Incoming, &list) != nil {
+		return
+	}
+	due := make([]struct {
+		StoreID  string  `json:"storeId"`
+		PartName string  `json:"partName"`
+		Qty      float64 `json:"qty"`
+		AtSimSec float64 `json:"atSimSec"`
+	}, 0)
+	pending := list[:0]
+	for _, item := range list {
+		if item.AtSimSec <= s.SimClockSec {
+			due = append(due, item)
+		} else {
+			pending = append(pending, item)
+		}
+	}
+	if len(due) == 0 {
+		return
+	}
+	e.ensurePartsStock()
+	stores := e.partsStores()
+	for _, item := range due {
+		if stock.Overrides[item.StoreID] == nil {
+			stock.Overrides[item.StoreID] = map[string]float64{}
+		}
+		base, ok := stock.Overrides[item.StoreID][item.PartName]
+		if !ok {
+			base = e.partsDefaultQty(item.PartName, item.StoreID, stores)
+		}
+		stock.Overrides[item.StoreID][item.PartName] = base + item.Qty
+	}
+	if len(pending) == 0 {
+		stock.Incoming = nil
+	} else {
+		raw, err := json.Marshal(pending)
+		if err == nil {
+			stock.Incoming = raw
+		}
+	}
+	e.touch()
+}
+
+// partsUnblockOrders ports partsDesk.unblockOrders(): a stored position moves
+// waiting ORDER calls to the shuttle queue; an overdue order is delivered manually.
+func (e *Engine) partsUnblockOrders() {
+	s := &e.snapshot.State
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if t.PartPlan == nil || t.PartPlan.Mode != "ORDER" || !e.partsWaitForPart(t) {
+			continue
+		}
+		plan := t.PartPlan
+		if store, ok := e.partsAvailableStore(e.partsPlanItems(plan)); ok {
+			next := *plan
+			next.Mode = "QUEUED"
+			next.StoreID = store.ID
+			next.StoreLabel = store.Label
+			next.PlannedAtSimSec = s.SimClockSec
+			next.PlannedAtValid = true
+			yes := true
+			next.Replanned = &yes
+			next.Explanation = "«" + plan.PartName + "» пришла на склад " + store.Label + ": её привезёт первый свободный шаттл."
+			t.PartPlan = &next
+			e.partsReserve(t, t.PartPlan)
+			e.touch()
+			continue
+		}
+		if s.SimClockSec-plan.PlannedAtSimSec >= plan.PartEtaMin*60 {
+			e.partsMarkDelivered(t.ID)
+		}
+	}
+}
+
+func (e *Engine) partsHasFreeCourier() bool {
+	for _, c := range e.snapshot.State.Couriers {
+		if c.Status == "IDLE" || c.Status == "RETURNING" {
+			return true
+		}
+	}
+	return false
+}
+
+// partsReconsiderQueued ports the QUEUED half of reconsiderViaPlans(): only
+// when a shuttle is free, so waiting plans keep their original deadline.
+func (e *Engine) partsReconsiderQueued() {
+	hasQueued := false
+	for _, t := range e.snapshot.State.Tasks {
+		if t.PartPlan != nil && t.PartPlan.Mode == "QUEUED" && !t.PartPlan.Delivered {
+			hasQueued = true
+			break
+		}
+	}
+	if !hasQueued {
+		return
+	}
+	e.ensureCouriers()
+	if !e.partsHasFreeCourier() {
+		return
+	}
+	s := &e.snapshot.State
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if t.PartPlan == nil || t.PartPlan.Mode != "QUEUED" || !e.partsWaitForPart(t) {
+			continue
+		}
+		old := *t.PartPlan
+		e.partsReleaseReservation(t.ID, false)
+		t.PartPlan = nil
+		e.planPartTask(t, true)
+		if t.PartPlan == nil {
+			t.PartPlan = &old
+			e.partsReserve(t, t.PartPlan)
+		}
+	}
+}
+
+// partsManualDeliveryFallback ports partsDesk.manualDeliveryFallback(): no call
+// waits for a shuttle forever.
+func (e *Engine) partsManualDeliveryFallback() {
+	s := &e.snapshot.State
+	orderMin := s.Regulation.PartOrderMin
+	if orderMin <= 0 {
+		orderMin = 60
+	}
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if t.PartPlan == nil || t.PartPlan.Mode != "QUEUED" || !e.partsWaitForPart(t) {
+			continue
+		}
+		plan := t.PartPlan
+		if s.SimClockSec-plan.PlannedAtSimSec < plan.PartEtaMin*60+orderMin*60 {
+			continue
+		}
+		for _, c := range s.Couriers {
+			if c.TaskID == t.ID {
+				goto nextTask
+			}
+		}
+		e.partsMarkDelivered(t.ID)
+	nextTask:
+	}
+}
+
+func (e *Engine) partsTick() {
+	e.partsReceiveDeliveries()
+	e.partsUnblockOrders()
+	e.partsReconsiderQueued()
+	e.partsManualDeliveryFallback()
+}
+
+func (e *Engine) finishPartsCourierTrip(c *Courier) {
+	if c.Status == "DELIVERING" {
+		if t := e.findTask(c.TaskID); t != nil && t.PartPlan != nil {
+			t.PartPlan.Delivered = true
+		}
+		e.sendPartsCourierHome(c)
+		return
+	}
+	c.Status = "IDLE"
+	c.TaskID = ""
+	c.Cargo = nil
+	c.PathWaypoints = nil
+	c.CurrentSegmentIndex = nil
 }
 
 func (e *Engine) markPlanReplanned(t *OtoTask, replanned bool) {
@@ -530,28 +824,6 @@ func (e *Engine) markPlanReplanned(t *OtoTask, replanned bool) {
 }
 
 func roundParts1(v float64) float64 { return math.Round(v*10) / 10 }
-
-// reconsiderPartPlans ports partsDesk.reconsiderViaPlans() for the two states
-// that depend on stock/shuttle availability. COURIER and VIA_STORE plans are
-// left alone; the courier lifecycle is handled by moveCouriers.
-func (e *Engine) reconsiderPartPlans() {
-	s := &e.snapshot.State
-	for i := range s.Tasks {
-		t := &s.Tasks[i]
-		if t.PartPlan == nil || t.PartPlan.Delivered {
-			continue
-		}
-		if t.PartPlan.Mode != "ORDER" && t.PartPlan.Mode != "QUEUED" {
-			continue
-		}
-		old := *t.PartPlan
-		t.PartPlan = nil
-		e.planPartTask(t, true)
-		if t.PartPlan == nil {
-			t.PartPlan = &old
-		}
-	}
-}
 
 // sendPartsCourierHome ports partsDesk.sendCourierHome(): cargo and task are
 // cleared immediately, then the shuttle returns to its own store.

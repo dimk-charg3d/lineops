@@ -118,12 +118,30 @@ func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.
 	d.idem[key] = v1IdemEntry{At: d.Now().UnixMilli(), Ready: ready}
 	d.idemMu.Unlock()
 
+	finished := false
+	defer func() {
+		if !finished {
+			// A panicking handler must not leave a permanent Ready entry: close
+			// waiters and let the next request run the handler again.
+			d.idemMu.Lock()
+			if entry, ok := d.idem[key]; ok && entry.Ready == ready {
+				delete(d.idem, key)
+				close(ready)
+			}
+			d.idemMu.Unlock()
+		}
+		if rec := recover(); rec != nil {
+			panic(rec)
+		}
+	}()
+
 	status, body, ok := fn()
 	if !ok {
 		// Wake waiters and let them retry: the failed request did not leave a
-		// cached answer (Node rejects every waiter with the same error, but the
-		// handlers here have already written their own precise error).
+		// cached answer (Node deletes the entry on rejection, so a corrected
+		// retry with the same key runs normally).
 		d.idemMu.Lock()
+		finished = true
 		delete(d.idem, key)
 		close(ready)
 		d.idemMu.Unlock()
@@ -132,6 +150,7 @@ func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		d.idemMu.Lock()
+		finished = true
 		delete(d.idem, key)
 		close(ready)
 		d.idemMu.Unlock()
@@ -155,6 +174,7 @@ func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.
 		}
 	}
 	d.idem[key] = v1IdemEntry{At: nowMs, Status: status, Body: encoded}
+	finished = true
 	close(ready)
 	d.idemMu.Unlock()
 	d.v1JSON(w, status, json.RawMessage(encoded))
