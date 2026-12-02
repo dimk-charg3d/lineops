@@ -74,6 +74,7 @@ func newEngine(snap Snapshot) *Engine {
 		standByID:   make(map[string]Stand),
 	}
 	e.ensureDefaults()
+	e.closureSeq = len(e.snapshot.State.Closures)
 	e.rebuildStandIndex()
 	return e
 }

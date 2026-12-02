@@ -294,3 +294,25 @@ func TestClosureIDsUseNodeFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreInitializesClosureSequence(t *testing.T) {
+	raw := []byte(`{"v":1,"state":{"closures":[
+		{"id":"CL-1","kind":"ROAD","targets":["A"],"label":"a","reason":"r","fromSimSec":0},
+		{"id":"CL-2","kind":"ROAD","targets":["B"],"label":"b","reason":"r","fromSimSec":0},
+		{"id":"CL-3","kind":"ROAD","targets":["C"],"label":"c","reason":"r","fromSimSec":0}
+	]}}`)
+	eng, err := engine.Restore(raw)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdAddClosure,
+		Payload: []byte(`{"kind":"ROAD","targets":["NEW"],"label":"new","reason":"test"}`),
+	}); err != nil {
+		t.Fatalf("ADD_CLOSURE: %v", err)
+	}
+	closures := eng.State().Closures
+	if len(closures) != 4 || closures[3].ID != "CL-4" {
+		t.Fatalf("restored closure sequence = %+v", closures)
+	}
+}

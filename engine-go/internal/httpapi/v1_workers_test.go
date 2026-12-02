@@ -176,8 +176,22 @@ func TestV1WorkersAndRoadBlockAliases(t *testing.T) {
 		if !journaled {
 			t.Fatalf("UPDATE_WORKER profile not journaled: %+v", cmds)
 		}
+		// A rejected mixed PATCH is atomic: employeeNumber must not change.
+		rec = doJSONReq(t, h, http.MethodPatch, "/api/v1/workers/"+createdID, token, map[string]any{
+			"employeeNumber": "AT-BAD", "ratings": "nope",
+		})
+		v1WantError(t, rec, http.StatusBadRequest, "bad_worker_update")
+		// Missing aircraftTypes is also rejected.
+		rec = doJSONReq(t, h, http.MethodPatch, "/api/v1/workers/"+createdID, token, map[string]any{
+			"employeeNumber": "AT-BAD", "ratings": []any{map[string]any{"validUntil": "2030-01-01"}},
+		})
+		v1WantError(t, rec, http.StatusBadRequest, "bad_worker_update")
+		get := doJSONReq(t, h, http.MethodGet, "/api/v1/workers/"+createdID, token, nil)
+		if get.Code != http.StatusOK || v1Body(t, get)["employeeNumber"] != "AT-3003" {
+			t.Fatalf("rejected PATCH changed the worker: %d %s", get.Code, get.Body.String())
+		}
 		// GET by employee number resolves the same worker.
-		get := doJSONReq(t, h, http.MethodGet, "/api/v1/workers/AT-3003", token, nil)
+		get = doJSONReq(t, h, http.MethodGet, "/api/v1/workers/AT-3003", token, nil)
 		if get.Code != http.StatusOK || v1Body(t, get)["id"] != createdID {
 			t.Fatalf("get by number = %d: %s", get.Code, get.Body.String())
 		}
