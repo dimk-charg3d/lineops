@@ -135,6 +135,7 @@ func (d *deps) v1Room(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 	}
 
 	headerRoom := strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
+	keyRoom := ""
 	if claims.Role == "INTEGRATION" {
 		key, found := d.v1KeyForClaims(claims)
 		if !found {
@@ -145,7 +146,8 @@ func (d *deps) v1Room(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 			d.v1Error(w, r, http.StatusUnauthorized, "key_expired", nil)
 			return nil, claims, false
 		}
-		claims.Room = strings.ToUpper(strings.TrimSpace(key.Room))
+		keyRoom = strings.ToUpper(strings.TrimSpace(key.Room))
+		claims.Room = keyRoom
 		if claims.Room == "" {
 			claims.Room = headerRoom
 		}
@@ -172,11 +174,122 @@ func (d *deps) v1Room(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 		return nil, claims, false
 	}
 	room, found := d.Rooms.Get(claims.Room)
+	if !found && keyRoom != "" {
+		// Node shiftForKey(): a key belongs to the airport, not to one shift.
+		// Reopen the key's own room or migrate it to a room of the same owner.
+		key, _ := d.v1KeyForClaims(claims)
+		migrated, status, code := d.v1MigrateKeyRoom(key)
+		if migrated == nil {
+			d.v1Error(w, r, status, code, nil)
+			return nil, claims, false
+		}
+		room = migrated
+		found = true
+		claims.Room = migrated.Code
+	}
 	if !found {
 		d.v1Error(w, r, http.StatusGone, "room_closed", nil)
 		return nil, claims, false
 	}
 	return room, claims, true
+}
+
+// v1MigrateKeyRoom mirrors shiftForKey() in server/integration/api.mjs:384-399.
+func (d *deps) v1MigrateKeyRoom(key v1KeyRecord) (*hub.Room, int, string) {
+	oldCode := strings.ToUpper(strings.TrimSpace(key.Room))
+	var stored *store.Room
+	if d.Store != nil {
+		stored, _ = d.Store.GetRoom(oldCode)
+	}
+	// Node reopens interrupted shifts but never a shift finished from the desk.
+	if oldCode != "" && stored != nil && stored.ClosedAt != nil && stored.CloseReason != "closed_by_desk" {
+		if room, err := d.Rooms.Reopen(oldCode, d.Store, d.Snapshot); err == nil {
+			d.v1MarkRoomReopened(room.Code)
+			d.v1MoveKeyRoom(key, room.Code)
+			return room, 0, ""
+		}
+	}
+	for _, code := range d.Rooms.ListOpenCodes() {
+		room, ok := d.Rooms.Get(code)
+		if !ok {
+			continue
+		}
+		owner := ""
+		if d.Store != nil {
+			if storedRoom, err := d.Store.GetRoom(code); err == nil && storedRoom != nil {
+				owner = storedRoom.Owner
+			}
+		}
+		if owner == key.Owner && (key.Airport == "" || v1Airport(room.Host.State()) == key.Airport) {
+			d.v1MoveKeyRoom(key, room.Code)
+			return room, 0, ""
+		}
+	}
+	if key.Airport == "UUEE" {
+		if code, err := d.freshRoom(key.Owner); err == nil {
+			if room, ok := d.Rooms.Get(code); ok {
+				d.v1MoveKeyRoom(key, room.Code)
+				return room, 0, ""
+			}
+		}
+		return nil, http.StatusServiceUnavailable, "no_free_rooms"
+	}
+	return nil, http.StatusGone, "room_closed"
+}
+
+func (d *deps) v1MarkRoomReopened(code string) {
+	if d.Store == nil {
+		return
+	}
+	stored, err := d.Store.GetRoom(code)
+	if err != nil || stored == nil {
+		return
+	}
+	stored.ClosedAt = nil
+	stored.CloseReason = ""
+	if err := d.Store.UpsertRoom(*stored); err != nil {
+		d.log.Printf("reopen room %s: %v", code, err)
+	}
+}
+
+// v1MoveKeyRoom updates the stored key/webhook room after a shift migration.
+func (d *deps) v1MoveKeyRoom(key v1KeyRecord, newCode string) {
+	oldCode := strings.ToUpper(strings.TrimSpace(key.Room))
+	if oldCode == newCode {
+		return
+	}
+	keys := d.v1LoadKeys()
+	changed := false
+	for i := range keys {
+		if keys[i].Room == oldCode && (key.Airport == "" || keys[i].Airport == key.Airport) {
+			keys[i].Room = newCode
+			changed = true
+		}
+	}
+	if changed {
+		_ = d.saveMetaJSON("integration_keys", keys)
+	}
+	var hooks []struct {
+		ID        string   `json:"id"`
+		URL       string   `json:"url"`
+		Secret    string   `json:"secret"`
+		Events    []string `json:"events"`
+		CreatedAt int64    `json:"createdAt"`
+		Room      string   `json:"room,omitempty"`
+		Disabled  bool     `json:"disabled,omitempty"`
+	}
+	d.loadMetaJSON("integration_webhooks", &hooks)
+	hookChanged := false
+	for i := range hooks {
+		if hooks[i].Room == oldCode {
+			hooks[i].Room = newCode
+			hookChanged = true
+		}
+	}
+	if hookChanged {
+		_ = d.saveMetaJSON("integration_webhooks", hooks)
+	}
+	d.log.Printf("integration_shift_moved key=%s room=%s", key.ID, newCode)
 }
 
 // v1RequireScope mirrors integration.authorize() for the already authenticated
@@ -254,6 +367,38 @@ var v1DispatcherScopes = func() map[string]bool {
 	}
 	return m
 }()
+
+// v1ActorRole is the integration caller identity Node passes to host.execute():
+// api:<key name> for keys, the login for desk tokens. Vehicle-park writes are
+// elevated to SHIFT_LEAD exactly like Node's asLead(w).
+func (d *deps) v1ActorRole(claims auth.Claims, forceLead bool) (string, string) {
+	if claims.Role == "INTEGRATION" {
+		actor := claims.Login
+		role := hub.RoleDispatcher
+		if key, ok := d.v1KeyForClaims(claims); ok {
+			actor = "api:" + key.displayName()
+			for _, scope := range key.Scopes {
+				if scope == "override" {
+					role = hub.RoleShiftLead
+					break
+				}
+			}
+		}
+		if forceLead {
+			role = hub.RoleShiftLead
+		}
+		return actor, role
+	}
+	role := claims.Role
+	if forceLead {
+		role = hub.RoleShiftLead
+	}
+	actor := claims.Login
+	if actor == "" {
+		actor = claims.WorkerID
+	}
+	return actor, role
+}
 
 func v1List(items any) map[string]any {
 	switch v := items.(type) {
@@ -622,6 +767,63 @@ type v1ShiftMeta struct {
 	Reason    string   `json:"reason"`
 	Desks     []string `json:"desks"`
 	Engineers int      `json:"engineers"`
+}
+
+func v1HostArchiveInfo(h *hub.ShiftHost) ([]string, int) {
+	desks := map[string]bool{}
+	engineers := map[string]bool{}
+	for _, c := range h.ClientsInfo() {
+		role, _ := c["role"].(string)
+		switch role {
+		case hub.RoleDispatcher, hub.RoleShiftLead:
+			if login, _ := c["login"].(string); login != "" {
+				desks[login] = true
+			}
+		case hub.RoleEngineer:
+			if wid, _ := c["workerId"].(string); wid != "" {
+				engineers[wid] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(desks))
+	for login := range desks {
+		out = append(out, login)
+	}
+	sort.Strings(out)
+	return out, len(engineers)
+}
+
+// persistRoomClose is the hub.OnClose callback: Node saves the final snapshot
+// and summarizeShift() result before stopping the room (server/rooms.mjs:132-142).
+func (d *deps) persistRoomClose(room *hub.Room, reason string) {
+	if d.Store == nil || room == nil {
+		return
+	}
+	now := d.Now().UnixMilli()
+	createdAt := now
+	stored, err := d.Store.GetRoom(room.Code)
+	if err == nil && stored != nil && stored.CreatedAt > 0 {
+		createdAt = stored.CreatedAt
+	}
+	desks, engineers := v1HostArchiveInfo(room.Host)
+	summary := v1SummarizeShift(room.Host.State(), v1ShiftMeta{
+		CreatedAt: createdAt, ClosedAt: now, Reason: reason,
+		Desks: desks, Engineers: engineers,
+	})
+	room.Host.SaveSnapshot()
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return
+	}
+	if stored == nil {
+		stored = &store.Room{Code: room.Code, CreatedAt: createdAt, LastDeskAt: now}
+	}
+	stored.ClosedAt = &now
+	stored.CloseReason = reason
+	stored.Summary = raw
+	if err := d.Store.UpsertRoom(*stored); err != nil {
+		d.log.Printf("archive room %s: %v", room.Code, err)
+	}
 }
 
 // v1SummarizeShift is a Go port of server/shiftSummary.mjs.
@@ -1081,90 +1283,460 @@ func v1SlaRisks(st engine.State) []v1Risk {
 	return out
 }
 
+type v1RouteWatch struct {
+	RemainingMin float64
+	SinceSec     float64
+}
+
+type v1Anomaly struct {
+	ID       string
+	Kind     string
+	Tone     string
+	TaskID   string
+	WorkerID string
+	Title    string
+	Detail   string
+	Action   any
+}
+
 type v1AnomalyCount struct {
 	Total int
 	Red   int
 }
 
-// v1AnomalyCounts is the summary shown by GET /api/v1/shift. The full anomaly
-// list belongs to the vehicles/anomalies route group; these are the same core
-// conditions that group will expose.
-func v1AnomalyCounts(st engine.State) v1AnomalyCount {
-	out := v1AnomalyCount{}
-	add := func(danger bool) {
-		out.Total++
-		if danger {
-			out.Red++
+var v1VehicleKindLabels = map[string]string{
+	"FUEL_TRUCK": "ТЗА (топливозаправщик)", "OIL_TRUCK": "Маслозаправщик",
+	"LIFT": "Автовышка (гидроподъёмник)", "AVIONICS_TEST_SET": "Лаборатория авионики (КПА)",
+	"BORESCOPE_CART": "Тележка бороскопа", "GPU": "АПА (аэродромный источник питания)",
+	"NITROGEN_CART": "Азотозарядная станция", "HYDRAULIC_CART": "Гидроустановка наземная",
+	"OXYGEN_CART": "Кислородозарядная станция", "WHEEL_CHANGE_TRUCK": "Машина замены колёс (домкраты)",
+	"AIR_START_UNIT": "Установка воздушного запуска (УВЗ)",
+}
+
+// v1ShiftAnomalies ports buildShiftAnomalies() from src/services/shiftAnomalies.ts.
+// Route-watch history is kept per room because the Go engine state has no
+// transient watch map; this is the same data Task 12 will expose as a list.
+func (d *deps) v1ShiftAnomalies(code string, st engine.State) []v1Anomaly {
+	d.anomalyMu.Lock()
+	defer d.anomalyMu.Unlock()
+	if d.anomaly == nil {
+		d.anomaly = map[string]map[string]v1RouteWatch{}
+	}
+	prevWatch := d.anomaly[code]
+	if prevWatch == nil {
+		prevWatch = map[string]v1RouteWatch{}
+	}
+	nextWatch := map[string]v1RouteWatch{}
+
+	out := make([]v1Anomaly, 0)
+	standOf := map[string]engine.Stand{}
+	for _, el := range st.CustomElements {
+		if el.Kind == "STAND" {
+			standOf[el.ID] = engine.Stand{ID: el.ID, Label: el.Label, AircraftType: el.AircraftType, X: el.X, Y: el.Y}
 		}
 	}
-	reg := st.Regulation
-	busy := map[string]bool{}
+	for _, p := range st.Phantoms {
+		standOf[p.ID] = p
+	}
+	vehicleFree := map[string]float64{}
+	for _, p := range st.VehiclePool {
+		if p.KindsCapacity != nil {
+			for k := range p.KindsCapacity {
+				vehicleFree[k] += p.Kinds[k]
+			}
+		} else {
+			for k, free := range p.Kinds {
+				vehicleFree[k] += free
+			}
+		}
+	}
+	busyIDs := map[string]bool{}
 	for _, t := range st.Tasks {
 		if t.Status == "DISPATCHED" || t.Status == "WORKING" {
 			for _, m := range t.Crew {
-				busy[m.WorkerID] = true
+				busyIDs[m.WorkerID] = true
 			}
 		}
 	}
-	for _, t := range st.Tasks {
-		if t.Status == "COMPLETED" {
-			continue
-		}
-		if (t.EmergencyHold != nil && *t.EmergencyHold) || (t.PartHold != nil && *t.PartHold) {
-			continue
-		}
-		if t.Status == "QUEUED" && t.ElapsedQueueSec != nil && *t.ElapsedQueueSec > reg.AnomalyQueueMin*60 {
-			add(*t.ElapsedQueueSec > reg.SlaMinutes*60)
-		}
-		if t.Status == "QUEUED" && t.NoRoute == nil && !strings.Contains(t.WaitingReason, "нет маршрута") && !strings.Contains(t.WaitingReason, "Проезд заблокирован") {
-			free := 0
-			for _, w := range st.Workers {
-				if w.OffShift != nil && *w.OffShift {
-					continue
-				}
-				if w.CategoryCode != t.CategoryCode {
-					continue
-				}
-				if w.Status != "FREE_STATIONARY" && w.Status != "FREE_PATROLLING" {
-					continue
-				}
-				if busy[w.ID] {
-					continue
-				}
-				if w.UnavailableUntilSimSec != nil && *w.UnavailableUntilSimSec > st.SimClockSec {
-					continue
-				}
-				free++
-			}
-			if free == 0 {
-				add(true)
-			}
-		}
-	}
-	for _, n := range st.Notifications {
-		if n.Status == "SENT" && st.SimClockSec-n.SentAtSimSec > reg.AnomalyReplySec {
-			add(false)
-		}
-	}
-	for _, w := range st.Workers {
-		if w.GPS == nil {
-			continue
-		}
-		if w.GPS.Live && w.GPSState == "LOST" {
-			add(false)
-		}
-	}
+
 	if st.Emergency != nil {
 		since := st.SimClockSec - st.Emergency.DeclaredSimSec
-		if since > 180 {
-			for _, r := range st.Emergency.Roll {
-				if r.Phone && r.State != "SHELTERED" && r.AckSimSec == nil {
-					add(true)
+		for _, r := range st.Emergency.Roll {
+			if !r.Phone || r.State == "SHELTERED" || r.AckSimSec != nil || since <= 90 {
+				continue
+			}
+			out = append(out, v1Anomaly{
+				ID: st.Emergency.ID + ":" + r.WorkerID + ":noack", Kind: "EMERGENCY_NO_ACK",
+				Tone: "danger", WorkerID: r.WorkerID,
+				Title:  r.WorkerName + " не отвечает на тревогу ЧС",
+				Detail: fmt.Sprintf("%s: %d с без ответа. Укрытие — %s.", st.Emergency.Label, int(math.Round(since)), r.ShelterLabel),
+				Action: "Позвоните сотруднику; последняя точка — на карте.",
+			})
+		}
+	}
+
+	for _, task := range st.Tasks {
+		if task.Status == "COMPLETED" {
+			continue
+		}
+		if (task.EmergencyHold != nil && *task.EmergencyHold) || (task.PartHold != nil && *task.PartHold) {
+			continue
+		}
+		stand, hasStand := standOf[task.StandID]
+		if !hasStand && task.StandID != "" {
+			stand = engine.Stand{ID: task.StandID, Label: task.StandLabel, AircraftType: task.AircraftType}
+			hasStand = true
+		}
+		label := shortStandLabel(task.StandLabel)
+		defect := task.DefectLabel
+		if defect == "" {
+			defect = task.CategoryLabel
+		}
+
+		if task.Status == "QUEUED" && task.ElapsedQueueSec != nil && *task.ElapsedQueueSec > st.Regulation.AnomalyQueueMin*60 {
+			tone := "warn"
+			if *task.ElapsedQueueSec > st.Regulation.SlaMinutes*60 {
+				tone = "danger"
+			}
+			action := any("Причина ожидания в данных не указана.")
+			if task.WaitingReason != "" {
+				action = task.WaitingReason
+			}
+			out = append(out, v1Anomaly{
+				ID: task.ID + ":queue", Kind: "QUEUE_LONG", Tone: tone, TaskID: task.ID,
+				Title:  fmt.Sprintf("Вызов %s ждёт %s", task.ID, v1FmtMin(*task.ElapsedQueueSec/60)),
+				Detail: fmt.Sprintf("Стоянка %s: %s. Порог очереди — %v мин.", label, defect, st.Regulation.AnomalyQueueMin),
+				Action: action,
+			})
+		}
+
+		if task.Status == "QUEUED" && hasStand && task.NoRoute == nil &&
+			!strings.Contains(task.WaitingReason, "нет маршрута") && !strings.Contains(task.WaitingReason, "Проезд заблокирован") {
+			slots := []engine.CrewRequirement{{CategoryCode: task.CategoryCode, Count: 1}}
+			if task.RequiredCrew != nil && len(*task.RequiredCrew) > 0 {
+				slots = *task.RequiredCrew
+			}
+			aircraftType := task.AircraftType
+			if aircraftType == "" {
+				aircraftType = stand.AircraftType
+			}
+			admitted := 0
+			freeAdmitted := 0
+			offDuty := 0
+			for _, slot := range slots {
+				for _, w := range st.Workers {
+					if !v1EvaluateWorker(w, slot.CategoryCode, aircraftType) {
+						continue
+					}
+					admitted++
+					if w.OffShift != nil && *w.OffShift {
+						offDuty++
+						continue
+					}
+					if w.UnavailableUntilSimSec != nil && *w.UnavailableUntilSimSec > st.SimClockSec {
+						offDuty++
+						continue
+					}
+					if busyIDs[w.ID] || (w.Status != "FREE_STATIONARY" && w.Status != "FREE_PATROLLING") {
+						continue
+					}
+					freeAdmitted++
 				}
 			}
+			if admitted == 0 {
+				out = append(out, v1Anomaly{
+					ID: task.ID + ":qualified", Kind: "NO_QUALIFIED", Tone: "danger", TaskID: task.ID,
+					Title:  fmt.Sprintf("Нет допущенных на %s", task.ID),
+					Detail: fmt.Sprintf("Стоянка %s: ни один сотрудник не допущен на %s по категории %s.", label, aircraftType, task.CategoryCode),
+					Action: "Проверьте допуски сотрудников или состав бригады в каталоге.",
+				})
+			} else if freeAdmitted == 0 {
+				busyQualified := admitted - offDuty
+				if busyQualified < 0 {
+					busyQualified = 0
+				}
+				action := any("Можно снять исполнителя с другого вызова или усилить смену.")
+				if task.WaitingReason != "" {
+					action = task.WaitingReason
+				}
+				out = append(out, v1Anomaly{
+					ID: task.ID + ":busy", Kind: "NO_FREE_QUALIFIED", Tone: "warn", TaskID: task.ID,
+					Title:  fmt.Sprintf("Все допущенные на %s заняты", task.ID),
+					Detail: fmt.Sprintf("Допущены %d, свободных нет. Заняты: %d, недоступны: %d.", admitted, busyQualified, offDuty),
+					Action: action,
+				})
+			}
+		}
+
+		if task.Status == "QUEUED" && task.RequiredVehicle != "" && vehicleFree[task.RequiredVehicle] == 0 {
+			kindLabel := v1VehicleKindLabels[task.RequiredVehicle]
+			if kindLabel == "" {
+				kindLabel = task.RequiredVehicle
+			}
+			out = append(out, v1Anomaly{
+				ID: task.ID + ":vehicle", Kind: "NO_VEHICLE", Tone: "danger", TaskID: task.ID,
+				Title:  "Нет спецтехники: " + kindLabel,
+				Detail: fmt.Sprintf("Вызов %s на стоянке %s требует %s, свободных единиц в автопарках нет.", task.ID, label, kindLabel),
+				Action: "Дождитесь возврата техники или измените требование в каталоге для новых вызовов.",
+			})
+		}
+
+		if task.Status == "DISPATCHED" && len(task.Crew) > 0 {
+			progress := v1TaskTransitProgress(task, st.Workers)
+			remaining := math.Max(0, task.MaxEtaMinutes*(1-progress/100))
+			prev, hasPrev := prevWatch[task.ID]
+			if hasPrev && remaining >= prev.RemainingMin-0.05 {
+				still := st.SimClockSec - prev.SinceSec
+				if still >= st.Regulation.AnomalyRouteStallSec {
+					names := make([]string, 0, len(task.Crew))
+					for _, m := range task.Crew {
+						names = append(names, m.WorkerName)
+					}
+					out = append(out, v1Anomaly{
+						ID: task.ID + ":route", Kind: "ROUTE_STALLED", Tone: "warn", TaskID: task.ID,
+						Title:  fmt.Sprintf("Остаток пути к %s не уменьшается %d с", task.ID, int(math.Round(still))),
+						Detail: fmt.Sprintf("Стоянка %s: расчётный остаток %s не меняется. Экипаж: %s.", label, v1FmtMin(remaining), strings.Join(names, ", ")),
+						Action: "Проверьте связь с инженером и маршрут на карте.",
+					})
+				}
+				nextWatch[task.ID] = prev
+			} else {
+				nextWatch[task.ID] = v1RouteWatch{RemainingMin: remaining, SinceSec: st.SimClockSec}
+			}
+		}
+	}
+
+	for _, n := range st.Notifications {
+		if n.Status != "SENT" {
+			continue
+		}
+		waited := st.SimClockSec - n.SentAtSimSec
+		if waited > st.Regulation.AnomalyReplySec {
+			tone := "warn"
+			if n.Priority == "AOG" {
+				tone = "danger"
+			}
+			sent := ""
+			if n.SentAtSimSec >= 0 {
+				sent = fmt.Sprintf("на %d с смены", int(math.Round(n.SentAtSimSec)))
+			}
+			out = append(out, v1Anomaly{
+				ID: n.ID + ":reply", Kind: "NO_REPLY", Tone: tone, TaskID: n.TaskID, WorkerID: n.WorkerID,
+				Title:  fmt.Sprintf("%s не отвечает %d с", n.WorkerName, int(math.Round(waited))),
+				Detail: fmt.Sprintf("Вызов %s, стоянка %s. Отправлено %s. Порог — %v с.", n.TaskID, shortStandLabel(n.StandLabel), sent, st.Regulation.AnomalyReplySec),
+				Action: "Позвонить инженеру или снять его с вызова: без ответа система передаст вызов сама.",
+			})
+		}
+	}
+
+	for _, w := range st.Workers {
+		if w.OffShift != nil && *w.OffShift || w.GPS == nil {
+			continue
+		}
+		if !w.GPS.Live && (w.Status == "IN_TRANSIT" || w.Status == "WORKING_ON_SITE" || w.Status == "BOARDING_VEHICLE") {
+			detail := "Последняя точка телефона устарела. Порог — " + fmt.Sprint(st.Regulation.AnomalyGpsLostSec) + " с."
+			if w.CurrentTaskID != "" {
+				detail = fmt.Sprintf("Сотрудник на вызове %s; последняя точка телефона устарела. Порог — %v с.", w.CurrentTaskID, st.Regulation.AnomalyGpsLostSec)
+			}
+			out = append(out, v1Anomaly{
+				ID: w.ID + ":gps", Kind: "GPS_LOST", Tone: "warn", WorkerID: w.ID, TaskID: w.CurrentTaskID,
+				Title:  "GPS потерян: " + w.Name,
+				Detail: detail,
+				Action: "Позиция на карте считается по маршруту; проверьте телефон инженера.",
+			})
+		}
+	}
+
+	d.anomaly[code] = nextWatch
+	return out
+}
+
+func v1CountAnomalies(list []v1Anomaly) v1AnomalyCount {
+	out := v1AnomalyCount{Total: len(list)}
+	for _, a := range list {
+		if a.Tone == "danger" {
+			out.Red++
 		}
 	}
 	return out
+}
+
+func v1FmtMin(min float64) string {
+	v := v1Round1(math.Max(0, min))
+	return strings.ReplaceAll(fmt.Sprintf("%v", v), ".", ",") + " мин"
+}
+
+func v1CategoryAllows(required, worker string) bool {
+	return required == worker || (required == "A" && worker == "B1")
+}
+
+// v1EvaluateWorker is the subset of evaluateWorker() needed by anomalies:
+// category, authorization and aircraft-type rating.
+func v1EvaluateWorker(w engine.Worker, requiredCategory, aircraftType string) bool {
+	if !v1CategoryAllows(requiredCategory, w.CategoryCode) {
+		return false
+	}
+	if w.Ratings == nil || len(*w.Ratings) == 0 || aircraftType == "" {
+		return true
+	}
+	want := v1NormalizeAircraftType(aircraftType)
+	for _, rating := range *w.Ratings {
+		for _, typ := range rating.AircraftTypes {
+			if v1NormalizeAircraftType(typ) == want && rating.ValidUntil >= "2026-10-12" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func v1NormalizeAircraftType(aircraftType string) string {
+	t := strings.TrimSpace(aircraftType)
+	if i := strings.Index(t, "("); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	lower := strings.ToLower(t)
+	switch {
+	case strings.Contains(lower, "superjet") || strings.Contains(lower, "ssj"):
+		return "Superjet 100"
+	case strings.HasPrefix(lower, "boeing 747") || strings.HasPrefix(lower, "boeing-747"):
+		return "Boeing 747-400"
+	case strings.HasPrefix(lower, "мс-21") || strings.HasPrefix(lower, "mc-21"):
+		return "МС-21-300"
+	case strings.HasPrefix(lower, "ми-8") || strings.HasPrefix(lower, "mi-8"):
+		return "Ми-8АМТ"
+	case strings.HasPrefix(lower, "ми-38") || strings.HasPrefix(lower, "mi-38"):
+		return "Ми-38"
+	case strings.HasPrefix(lower, "ансат") || strings.HasPrefix(lower, "ansat"):
+		return "Ансат"
+	case strings.HasPrefix(lower, "ка-32") || strings.HasPrefix(lower, "ka-32"):
+		return "Ка-32"
+	}
+	return t
+}
+
+// v1TaskTransitProgress ports calculateTaskTransitProgressPct() from
+// src/utils/progress.ts closely enough for ROUTE_STALLED detection.
+func v1TaskTransitProgress(task engine.OtoTask, workers []engine.Worker) float64 {
+	if task.Status == "WORKING" || task.Status == "COMPLETED" || task.Status == "AWAITING_CLOSE" {
+		return 100
+	}
+	if task.Status == "QUEUED" || len(task.Crew) == 0 {
+		return 0
+	}
+	prev := 0.0
+	if task.TransitProgressPct != nil {
+		prev = *task.TransitProgressPct
+	}
+	sum, count := 0.0, 0
+	for _, member := range task.Crew {
+		var worker *engine.Worker
+		for i := range workers {
+			if workers[i].ID == member.WorkerID {
+				worker = &workers[i]
+				break
+			}
+		}
+		if worker == nil {
+			continue
+		}
+		count++
+		if worker.Status == "WORKING_ON_SITE" {
+			sum += 1
+			continue
+		}
+		full := member.Waypoints
+		if len(full) < 2 {
+			full = worker.PathWaypoints
+		}
+		if len(full) < 2 {
+			if member.HasArrived != nil && *member.HasArrived {
+				sum += 1
+			} else if prev > 0 {
+				sum += prev / 100
+			} else {
+				sum += 0.05
+			}
+			continue
+		}
+		const scaleX, scaleY = 40.0, 28.0
+		total := 0.0
+		cum := []float64{0}
+		for i := 0; i < len(full)-1; i++ {
+			total += math.Hypot((full[i+1].X-full[i].X)*scaleX, (full[i+1].Y-full[i].Y)*scaleY)
+			cum = append(cum, total)
+		}
+		if total <= 0.001 {
+			sum += 1
+			continue
+		}
+		dest := full[len(full)-1]
+		if math.Hypot((dest.X-worker.X)*scaleX, (dest.Y-worker.Y)*scaleY) <= 3 {
+			sum += 1
+			continue
+		}
+		if (worker.GPS == nil || !worker.GPS.Live) && len(worker.PathWaypoints) >= 2 {
+			path := worker.PathWaypoints
+			idx := 0
+			if worker.CurrentSegmentIndex != nil {
+				idx = *worker.CurrentSegmentIndex
+			}
+			if idx < 0 {
+				idx = 0
+			}
+			if idx > len(path)-2 {
+				idx = len(path) - 2
+			}
+			remTotal := 0.0
+			remCum := []float64{0}
+			for i := 0; i < len(path)-1; i++ {
+				remTotal += math.Hypot((path[i+1].X-path[i].X)*scaleX, (path[i+1].Y-path[i].Y)*scaleY)
+				remCum = append(remCum, remTotal)
+			}
+			ax, ay := path[idx].X*scaleX, path[idx].Y*scaleY
+			bx, by := path[idx+1].X*scaleX, path[idx+1].Y*scaleY
+			dx, dy := bx-ax, by-ay
+			seg := dx*dx + dy*dy
+			t := 0.0
+			if seg >= 1e-6 {
+				t = math.Max(0, math.Min(1, ((worker.X*scaleX-ax)*dx+(worker.Y*scaleY-ay)*dy)/seg))
+			}
+			remaining := math.Max(0, remTotal-(remCum[idx]+t*math.Hypot(dx, dy)))
+			sum += math.Min(1, math.Max(0, 1-remaining/total))
+			continue
+		}
+		bestDist, bestS := math.Inf(1), 0.0
+		for i := 0; i < len(full)-1; i++ {
+			ax, ay := full[i].X*scaleX, full[i].Y*scaleY
+			bx, by := full[i+1].X*scaleX, full[i+1].Y*scaleY
+			dx, dy := bx-ax, by-ay
+			seg := dx*dx + dy*dy
+			wx, wy := worker.X*scaleX, worker.Y*scaleY
+			if seg < 1e-6 {
+				if d := math.Hypot(wx-ax, wy-ay); d < bestDist {
+					bestDist, bestS = d, cum[i]
+				}
+				continue
+			}
+			t := math.Max(0, math.Min(1, ((wx-ax)*dx+(wy-ay)*dy)/seg))
+			projX, projY := ax+t*dx, ay+t*dy
+			if d := math.Hypot(wx-projX, wy-projY); d < bestDist {
+				bestDist, bestS = d, cum[i]+t*math.Hypot(dx, dy)
+			}
+		}
+		if bestDist <= 40 {
+			sum += math.Min(1, math.Max(0, bestS/total))
+		} else if prev > 0 {
+			sum += prev / 100
+		} else {
+			sum += 0.05
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	raw := math.Floor(sum / float64(count) * 100)
+	return math.Min(99, math.Max(0, raw))
 }
 
 // v1SLALevel mirrors slaView() from server/integration/api.mjs:114-131.
@@ -1190,10 +1762,12 @@ func v1SLALevel(t engine.OtoTask, st engine.State, clock v1Clock, risk *v1Risk) 
 		return out
 	}
 	if t.PartHold != nil && *t.PartHold {
+		out["deadlineAt"] = nil
 		out["state"] = "PAUSED"
 		return out
 	}
 	if t.EmergencyHold != nil && *t.EmergencyHold {
+		out["deadlineAt"] = nil
 		out["state"] = "PAUSED"
 		if t.EmergencyPauseSec != nil {
 			out["pausedMin"] = v1Round1(*t.EmergencyPauseSec / 60)
@@ -1388,6 +1962,33 @@ func shortStandLabel(label string) string {
 	return label
 }
 
+func v1FindingBy(by string) string {
+	switch by {
+	case "auto":
+		return "MODEL"
+	case "timeout":
+		return "TIMEOUT"
+	case "desk":
+		return "DESK"
+	default:
+		return "ENGINEER"
+	}
+}
+
+func v1DecidedBy(by string) string {
+	switch by {
+	case "engineer":
+		return "ENGINEER"
+	case "timeout":
+		return "TIMEOUT"
+	case "regulation":
+		return "REGULATION"
+	default:
+		return "MCC"
+	}
+}
+
+// v1MccView mirrors mccView() in server/integration/api.mjs:133-148.
 func v1MccView(t engine.OtoTask, st engine.State, clock v1Clock) map[string]any {
 	m := t.Mcc
 	if m == nil {
@@ -1396,15 +1997,16 @@ func v1MccView(t engine.OtoTask, st engine.State, clock v1Clock) map[string]any 
 	out := map[string]any{"phase": m.Phase}
 	if m.Finding != "" {
 		out["finding"] = m.Finding
-	}
-	if m.FindingBy != "" {
-		out["findingBy"] = m.FindingBy
-	}
-	if m.FindingNote != "" {
-		out["note"] = m.FindingNote
-	}
-	if m.FindingAtSimSec != nil {
-		out["inspectedAt"] = clock.iso(*m.FindingAtSimSec)
+		out["findingBy"] = v1FindingBy(m.FindingBy)
+		if m.FindingBy != "" && m.FindingBy != "auto" && m.FindingBy != "timeout" && m.FindingBy != "desk" {
+			out["findingWorkerId"] = m.FindingBy
+		}
+		if m.FindingNote != "" {
+			out["note"] = m.FindingNote
+		}
+		if m.FindingAtSimSec != nil {
+			out["inspectedAt"] = clock.iso(*m.FindingAtSimSec)
+		}
 	}
 	if m.Proposal != nil {
 		out["proposal"] = map[string]any{"decision": m.Proposal.Decision, "reason": m.Proposal.Reason}
@@ -1414,130 +2016,259 @@ func v1MccView(t engine.OtoTask, st engine.State, clock v1Clock) map[string]any 
 		out["decisionLeftSec"] = int(left)
 	}
 	if m.Decision != "" {
+		decidedBy := v1DecidedBy(m.DecidedBy)
 		out["decision"] = m.Decision
-	}
-	if m.DecidedBy != "" {
-		out["decidedBy"] = m.DecidedBy
-	}
-	if m.DecidedAtSimSec != nil {
-		out["decidedAt"] = clock.iso(*m.DecidedAtSimSec)
+		out["decidedBy"] = decidedBy
+		if decidedBy == "MCC" {
+			out["decidedByLogin"] = m.DecidedBy
+		}
+		if m.DecidedAtSimSec != nil {
+			out["decidedAt"] = clock.iso(*m.DecidedAtSimSec)
+		}
 	}
 	if m.Comment != "" {
 		out["comment"] = m.Comment
 	}
+	if m.Decision == "DEFER" {
+		procedures := map[string]any{"m": false, "o": false}
+		if m.Procedures != nil {
+			procedures = map[string]any{"m": m.Procedures.M, "o": m.Procedures.O}
+		}
+		var mel any
+		if t.Mel != "" {
+			mel = t.Mel
+		}
+		var dueAt any
+		if m.DueAtMs != nil {
+			dueAt = v1ISO(*m.DueAtMs)
+		}
+		placard := false
+		if m.Placard != nil {
+			placard = *m.Placard
+		}
+		out["deferral"] = map[string]any{
+			"melRef": m.MelRef, "mel": mel, "dueAt": dueAt,
+			"procedures": procedures, "placard": placard,
+		}
+	}
 	return out
 }
 
-// v1JournalRows implements the JSON journal shape from journalOf() in
-// server/integration/api.mjs:511-521 and timelineFor() in server/app.mjs.
-func (d *deps) v1JournalRows(r *http.Request, code string, limit int, since int64, kinds map[string]bool, actor string) []map[string]any {
-	type row struct {
-		ts    int64
-		order int
-		id    int64
-		data  map[string]any
-	}
-	rows := make([]row, 0)
-	if d.Store == nil {
-		return []map[string]any{}
-	}
-	addCommand := func(c store.Command) {
-		if !kinds["command"] || c.TS <= since || (actor != "" && c.Actor != actor) {
-			return
-		}
-		payload := map[string]any{}
-		_ = json.Unmarshal(c.Payload, &payload)
-		summary := v1CommandText(c.Type, payload)
-		data := map[string]any{"kind": "command", "id": c.ID, "actor": c.Actor, "type": c.Type}
-		if c.Role != "" {
-			data["role"] = c.Role
-		}
-		if dev, ok := payload["device"]; ok {
-			data["device"] = dev
-		}
-		if devName, ok := payload["deviceName"]; ok {
-			data["deviceName"] = devName
-		}
-		data["text"] = summary
-		if len(payload) > 0 {
-			data["data"] = v1WithoutSimTime(payload)
-		}
-		rows = append(rows, row{ts: c.TS, order: 1, id: c.ID, data: data})
-	}
-	addDecision := func(dec store.Decision) {
-		if !kinds["decision"] || dec.TS <= since {
-			return
-		}
-		summary := fmt.Sprintf("Назначение %s (%s, %s): %s мин, «на глаз» %s мин",
-			dec.TaskID, emptyDash(dec.Stand), emptyDash(dec.Priority), fmtNum(dec.EtaMin), fmtNum(dec.IntuitiveEtaMin))
-		data := map[string]any{
-			"kind": "decision", "id": dec.ID, "actor": "system", "type": "DECISION",
-			"text": summary,
-			"data": map[string]any{
-				"taskId": dec.TaskID, "stand": dec.Stand, "priority": dec.Priority,
-				"etaMin": dec.EtaMin, "intuitiveEtaMin": dec.IntuitiveEtaMin, "auditOk": dec.AuditOK,
-			},
-		}
-		rows = append(rows, row{ts: dec.TS, order: 0, id: dec.ID, data: data})
-	}
-	addEvent := func(ev store.Event) {
-		if !kinds["event"] || ev.TS <= since || (actor != "" && ev.Actor != actor) {
-			return
-		}
-		var payload map[string]any
-		if len(ev.Data) > 0 {
-			_ = json.Unmarshal(ev.Data, &payload)
-		}
-		data := map[string]any{"kind": "event", "id": ev.ID, "actor": ev.Actor, "type": ev.Type, "text": v1EventText(ev.Type)}
-		if len(payload) > 0 {
-			data["data"] = v1WithoutSimTime(payload)
-		}
-		rows = append(rows, row{ts: ev.TS, order: 2, id: ev.ID, data: data})
-	}
+// v1TimelineRow is the merged journal row from server/timeline.mjs before the
+// integration JSON view renames ts/summary to at/text.
+type v1TimelineRow struct {
+	TS      int64
+	Order   int
+	ID      int64
+	Kind    string
+	Actor   string
+	Role    string
+	Type    string
+	Summary string
+	SimSec  *float64
+	Device  string
+	DevName string
+	Data    map[string]any
+}
 
+// v1JournalMerge mirrors mergeTimeline(): per-kind limits, ts/since filtering,
+// an actor filter over every kind, newest first, decision→command→event on a
+// timestamp tie, then id desc.
+func (d *deps) v1JournalMerge(code string, limit int, since int64, kinds map[string]bool, actor string) []v1TimelineRow {
+	rows := make([]v1TimelineRow, 0)
+	if d.Store == nil {
+		return rows
+	}
+	keep := func(kind string, ts int64, rowActor string) bool {
+		if !kinds[kind] || ts <= since {
+			return false
+		}
+		return actor == "" || rowActor == actor
+	}
 	if kinds["command"] {
 		list, _ := d.Store.ListCommands(code, limit)
 		for _, c := range list {
-			addCommand(c)
+			if !keep("command", c.TS, c.Actor) {
+				continue
+			}
+			payload := map[string]any{}
+			_ = json.Unmarshal(c.Payload, &payload)
+			sim := c.SimSec
+			row := v1TimelineRow{
+				TS: c.TS, Order: 1, ID: c.ID, Kind: "command", Actor: c.Actor,
+				Role: c.Role, Type: c.Type, SimSec: &sim,
+				Summary: v1CommandText(c.Type, payload), Data: payload,
+			}
+			if dev, ok := payload["device"].(string); ok {
+				row.Device = dev
+			}
+			if name, ok := payload["deviceName"].(string); ok {
+				row.DevName = name
+			}
+			rows = append(rows, row)
 		}
 	}
 	if kinds["decision"] {
 		list, _ := d.Store.ListDecisions(code, limit)
 		for _, dec := range list {
-			addDecision(dec)
+			if !keep("decision", dec.TS, "system") {
+				continue
+			}
+			sim := dec.SimSec
+			data := map[string]any{
+				"taskId": dec.TaskID, "stand": dec.Stand, "priority": dec.Priority,
+				"etaMin": dec.EtaMin, "intuitiveEtaMin": dec.IntuitiveEtaMin,
+				"auditOk": dec.AuditOK, "algoDurationMs": nil, "crew": nil,
+			}
+			var detail map[string]any
+			if len(dec.Data) > 0 {
+				_ = json.Unmarshal(dec.Data, &detail)
+			}
+			algo := v1AlgoDurationMs(detail)
+			if algo != nil {
+				data["algoDurationMs"] = *algo
+			}
+			if detail != nil {
+				if crew, ok := detail["crew"]; ok {
+					data["crew"] = crew
+				}
+			}
+			rows = append(rows, v1TimelineRow{
+				TS: dec.TS, Order: 0, ID: dec.ID, Kind: "decision", Actor: "system",
+				Type: "DECISION", SimSec: &sim,
+				Summary: v1DecisionText(dec, algo), Data: data,
+			})
 		}
 	}
 	if kinds["event"] {
 		list, _ := d.Store.ListEvents(code, limit)
 		for _, ev := range list {
-			addEvent(ev)
+			if !keep("event", ev.TS, ev.Actor) {
+				continue
+			}
+			var payload map[string]any
+			if len(ev.Data) > 0 {
+				_ = json.Unmarshal(ev.Data, &payload)
+			}
+			// Node's integration journal has no viewer, so canSeeIp is false
+			// and redactEvents drops the operator IP (app.mjs:749-751,767).
+			if payload != nil {
+				delete(payload, "ip")
+			}
+			var data map[string]any
+			if payload != nil {
+				data = payload
+			}
+			rows = append(rows, v1TimelineRow{
+				TS: ev.TS, Order: 2, ID: ev.ID, Kind: "event", Actor: ev.Actor,
+				Type: ev.Type, Summary: v1EventText(ev.Type, payload), Data: data,
+			})
 		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].ts != rows[j].ts {
-			return rows[i].ts > rows[j].ts
+		if rows[i].TS != rows[j].TS {
+			return rows[i].TS > rows[j].TS
 		}
-		if rows[i].order != rows[j].order {
-			return rows[i].order < rows[j].order
+		if rows[i].Order != rows[j].Order {
+			return rows[i].Order < rows[j].Order
 		}
-		return rows[i].id > rows[j].id
+		return rows[i].ID > rows[j].ID
 	})
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}
+	return rows
+}
+
+// v1JournalRows is the JSON shape from journalOf(): at/text plus the raw row
+// fields, model seconds removed recursively.
+func (d *deps) v1JournalRows(r *http.Request, code string, limit int, since int64, kinds map[string]bool, actor string) []map[string]any {
+	rows := d.v1JournalMerge(code, limit, since, kinds, actor)
 	out := make([]map[string]any, 0, len(rows))
-	for _, r := range rows {
-		item := map[string]any{"at": v1ISO(r.ts)}
-		for k, v := range r.data {
-			if k == "text" {
-				item["text"] = v
-				continue
-			}
-			item[k] = v
+	for _, row := range rows {
+		item := map[string]any{
+			"at": v1ISO(row.TS), "text": row.Summary, "kind": row.Kind,
+			"id": row.ID, "actor": row.Actor, "type": row.Type,
+		}
+		if row.Role != "" {
+			item["role"] = row.Role
+		}
+		if row.Device != "" {
+			item["device"] = row.Device
+		}
+		if row.DevName != "" {
+			item["deviceName"] = row.DevName
+		}
+		if row.Data != nil {
+			item["data"] = v1WithoutSimTime(row.Data)
 		}
 		out = append(out, item)
 	}
 	return out
+}
+
+// v1TimelineRawJSON is the raw mergeTimeline row used by NDJSON
+// (timeline.mjs toTimelineRow, returned as-is by journalOf).
+func v1TimelineRawJSON(row v1TimelineRow) map[string]any {
+	out := map[string]any{
+		"kind": row.Kind, "id": row.ID, "ts": row.TS, "time": v1ISO(row.TS),
+	}
+	switch row.Kind {
+	case "command":
+		out["simSec"] = row.SimSec
+		out["actor"] = row.Actor
+		if row.Role != "" {
+			out["role"] = row.Role
+		}
+		out["type"] = row.Type
+		if row.Device != "" {
+			out["device"] = row.Device
+		}
+		if row.DevName != "" {
+			out["deviceName"] = row.DevName
+		}
+	case "decision":
+		out["simSec"] = row.SimSec
+		out["actor"] = "system"
+		out["type"] = "DECISION"
+	case "event":
+		out["actor"] = row.Actor
+		out["type"] = row.Type
+	}
+	out["summary"] = row.Summary
+	if row.Data != nil {
+		out["data"] = row.Data
+	}
+	return out
+}
+
+func v1AlgoDurationMs(detail map[string]any) *float64 {
+	if detail == nil {
+		return nil
+	}
+	if stat, ok := detail["stat"].(map[string]any); ok {
+		if v, ok := stat["algoDurationMs"].(float64); ok {
+			return &v
+		}
+	}
+	if v, ok := detail["algoDurationMs"].(float64); ok {
+		return &v
+	}
+	return nil
+}
+
+func v1DecisionText(dec store.Decision, algo *float64) string {
+	text := fmt.Sprintf("Назначение %s (%s, %s): %s мин, «на глаз» %s мин",
+		dec.TaskID, emptyDash(dec.Stand), emptyDash(dec.Priority), fmtNum(dec.EtaMin), fmtNum(dec.IntuitiveEtaMin))
+	if algo != nil {
+		text += fmt.Sprintf(" · алгос: %s мс", fmtNum(*algo))
+	}
+	if !dec.AuditOK {
+		text += " · аудит: нарушение"
+	} else {
+		text += " · аудит пройден"
+	}
+	return text
 }
 
 func emptyDash(v string) string {
@@ -1549,6 +2280,10 @@ func emptyDash(v string) string {
 
 func fmtNum(v float64) string {
 	return strings.TrimSuffix(strings.TrimSuffix(fmt.Sprintf("%.1f", v), "0"), ".")
+}
+
+var v1WeatherRU = map[string]string{
+	"CLEAR": "ясно", "RAIN": "дождь", "BLIZZARD": "метель", "ICE": "гололёд", "FOG": "туман",
 }
 
 func v1CommandText(typ string, payload map[string]any) string {
@@ -1579,24 +2314,38 @@ func v1CommandText(typ string, payload map[string]any) string {
 		}
 		return strings.TrimSuffix(text, " · ")
 	case "SET_WEATHER":
-		text := "Погода: " + fmt.Sprint(payload["mode"])
+		mode := fmt.Sprint(payload["mode"])
+		if label, ok := v1WeatherRU[mode]; ok {
+			mode = label
+		}
+		text := "Погода: " + mode
 		if src, ok := payload["source"].(string); ok && src != "" {
 			text += " (" + src + ")"
 		}
 		return text
 	case "SET_REGULATION":
-		parts := make([]string, 0)
-		if reg, ok := payload["regulation"].(map[string]any); ok {
+		if reg, ok := payload["regulation"].(map[string]any); ok && len(reg) > 0 {
+			parts := make([]string, 0, len(reg))
 			for k, v := range reg {
 				parts = append(parts, fmt.Sprintf("%s = %v", k, v))
 			}
 			sort.Strings(parts)
+			return "Регламент: " + strings.Join(parts, ", ")
 		}
-		if len(parts) == 0 {
-			return "Регламент"
-		}
-		return "Регламент: " + strings.Join(parts, ", ")
+		return "Регламент"
 	case "SET_VEHICLE_PARK":
+		if parkings, ok := payload["parkings"].([]any); ok && len(parkings) > 0 {
+			parts := make([]string, 0, len(parkings))
+			for _, raw := range parkings {
+				p, _ := raw.(map[string]any)
+				text := fmt.Sprint(p["id"])
+				if cap, ok := p["capacity"]; ok {
+					text += fmt.Sprintf(": машин %v", cap)
+				}
+				parts = append(parts, text)
+			}
+			return "Парк смены: " + strings.Join(parts, "; ")
+		}
 		return "Парк смены"
 	case "CANCEL_CALL":
 		if reason, ok := payload["reason"].(string); ok && reason != "" {
@@ -1605,63 +2354,167 @@ func v1CommandText(typ string, payload map[string]any) string {
 		return "Отмена вызова " + fmt.Sprint(payload["taskId"])
 	case "APPROVE_CREW":
 		return "Бригада на " + fmt.Sprint(payload["taskId"]) + " одобрена"
+	case "SET_SPEED":
+		return fmt.Sprintf("Скорость ×%v", payload["speed"])
+	case "SET_PAUSED":
+		if paused, _ := payload["paused"].(bool); paused {
+			return "Пауза"
+		}
+		return "Продолжить"
+	case "SET_AIRFIELD":
+		return fmt.Sprintf("Схема аэродрома: %v", payload["mode"])
 	default:
 		return typ
 	}
 }
 
-func v1EventText(typ string) string {
-	switch typ {
-	case "room_opened":
-		return "Смена открыта"
-	case "room_closed":
-		return "Смена закрыта"
-	case "shift_started":
-		return "Смена запущена"
-	case "login":
-		return "Вход"
-	case "logout":
-		return "Выход"
-	case "connect":
-		return "Подключился"
-	case "disconnect":
-		return "Отключился"
-	case "sla_risk_warning":
-		return "Предупреждение риска SLA"
-	case "sla_breached":
-		return "Нарушение норматива SLA"
-	default:
-		return typ
-	}
+var v1EventTextMap = map[string]string{
+	"room_opened":      "Смена открыта",
+	"room_closed":      "Смена закрыта",
+	"shift_started":    "Смена запущена",
+	"shift_resumed":    "Смена продолжена",
+	"login":            "Вход",
+	"logout":           "Выход",
+	"login_failed":     "Неудачный вход",
+	"role_switched":    "Рабочее место",
+	"connect":          "Подключился",
+	"disconnect":       "Отключился",
+	"command_rejected": "Команда отклонена",
+	"command_failed":   "Сбой выполнения команды",
+	"sla_risk_warning": "Предупреждение риска SLA",
+	"sla_breached":     "Нарушение норматива SLA",
+	"gps_lost":         "Потеря сигнала GPS",
+	"gps_recovered":    "Восстановление сигнала GPS",
+	"priority_changed": "Смена приоритета",
+	"room_reopened":    "Смена поднята",
+	"shift_restored":   "Смена восстановлена со снимка",
+	"track_fix":        "Приём геопозиции",
 }
 
-// v1JournalCSV produces the Node CSV shape closely enough for spreadsheet
-// consumers: UTF-8 BOM, semicolon separator and chronological order.
-func v1JournalCSV(rows []map[string]any) string {
+func v1EventText(typ string, payload map[string]any) string {
+	if text, ok := v1EventTextMap[typ]; ok {
+		return text
+	}
+	return typ
+}
+
+var v1AuditKindRU = map[string]string{
+	"command": "Команда", "decision": "Решение назначения", "event": "Служебное событие",
+}
+
+var v1AuditRoleRU = map[string]string{
+	"DISPATCHER": "Диспетчер", "SHIFT_LEAD": "Начальник смены",
+	"ENGINEER": "Инженер", "REPORTER": "Заявитель",
+}
+
+var v1AuditEventRU = map[string]string{
+	"route_recalculated": "Пересчёт маршрута", "route_via_stops": "Маршрут через промежуточные точки (2 точки)",
+	"data_discrepancy": "Рассогласование данных (п. 6.2.1)", "process_anomaly": "Аномалия процесса (п. 6.2.1)",
+	"sla_risk_warning": "Предупреждение риска SLA", "sla_breached": "Нарушение норматива SLA",
+	"gps_lost": "Потеря сигнала GPS", "gps_recovered": "Восстановление сигнала GPS",
+	"fsm_transition_blocked": "Блокировка перехода FSM", "track_fix": "Приём геопозиции",
+	"track_error": "Ошибка приёма данных", "candidates_computed": "Формирование списка кандидатов",
+	"candidate_list": "Формирование списка кандидатов", "DECISION": "Назначение исполнителя",
+	"CREATE_CALL": "Создание вызова", "RESPOND": "Принятие наряда", "WITHDRAW": "Снятие исполнителя",
+	"SUBMIT_REQUEST": "Регистрация замечания", "REJECT_REQUEST": "Отклонение замечания",
+	"CANCEL_CALL": "Отмена вызова", "SET_PRIORITY": "Смена приоритета", "MANUAL_ASSIGN": "Ручное назначение",
+	"APPROVE_CREW": "Утверждение бригады", "UNASSIGN": "Снятие исполнителя",
+	"CASCADE_DECISION": "Каскадное решение", "MCC_DECISION": "Решение MCC", "MCC_FINDING": "Результат осмотра",
+	"FINISH_WORK": "Завершение работ", "APPROVE_COMPLETION": "Оформление CRS",
+	"REJECT_COMPLETION": "Отклонение закрытия", "DECLARE_EMERGENCY": "Объявление ЧС",
+	"CLEAR_EMERGENCY": "Отбой ЧС", "EMERGENCY_ACK": "Подтверждение ЧС",
+	"ADD_CLOSURE": "Закрытие участка аэродрома", "CLEAR_CLOSURE": "Открытие участка аэродрома",
+	"login": "Вход в систему", "login_failed": "Ошибка авторизации", "connect": "Подключение устройства",
+	"disconnect": "Отключение устройства", "command_rejected": "Команда отклонена",
+	"command_failed": "Сбой выполнения команды", "shift_started": "Запуск смены",
+	"shift_resumed": "Возобновление смены", "room_opened": "Открытие смены", "room_closed": "Закрытие смены",
+	"room_reopened": "Поднятие смены",
+}
+
+// v1JournalCSV is the Node timelineCsv() export (timeline.mjs:200-220): BOM,
+// semicolon separator, nine localized columns, chronological order and Excel
+// formula escaping.
+func v1JournalCSV(rows []v1TimelineRow) string {
+	sorted := append([]v1TimelineRow(nil), rows...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].TS != sorted[j].TS {
+			return sorted[i].TS < sorted[j].TS
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
 	var b strings.Builder
 	b.WriteString("\uFEFF")
-	b.WriteString("Время (UTC с мс);Категория;Инициатор;Роль;Событие;Описание\r\n")
-	for i := len(rows) - 1; i >= 0; i-- {
-		r := rows[i]
-		b.WriteString(csvCell(fmt.Sprint(r["at"])))
-		b.WriteString(";")
-		b.WriteString(csvCell(fmt.Sprint(r["kind"])))
-		b.WriteString(";")
-		b.WriteString(csvCell(fmt.Sprint(r["actor"])))
-		b.WriteString(";")
-		b.WriteString(csvCell(fmt.Sprint(r["role"])))
-		b.WriteString(";")
-		b.WriteString(csvCell(fmt.Sprint(r["type"])))
-		b.WriteString(";")
-		b.WriteString(csvCell(fmt.Sprint(r["text"])))
+	b.WriteString("Время (UTC с мс);Категория;Инициатор;Роль;Событие;Время смены (сек);Время формирования кандидатов (мс);Описание;Параметры\r\n")
+	for _, row := range sorted {
+		role := ""
+		if row.Role != "" {
+			role = v1AuditRoleRU[row.Role]
+			if role == "" {
+				role = row.Role
+			}
+		}
+		event := v1AuditEventRU[row.Type]
+		if event == "" {
+			event = row.Type
+		}
+		sim := any("")
+		if row.SimSec != nil {
+			sim = int64(math.Round(*row.SimSec))
+		}
+		candMs := any("")
+		if row.Data != nil {
+			if v, ok := row.Data["durationMs"].(float64); ok {
+				candMs = v1Round2(v)
+			} else if stat, ok := row.Data["stat"].(map[string]any); ok {
+				if v, ok := stat["algoDurationMs"].(float64); ok {
+					candMs = v1Round2(v)
+				}
+			}
+		}
+		var params any = ""
+		if row.Data != nil {
+			params = row.Data
+		}
+		cells := []any{
+			v1ISO(row.TS), v1AuditKindRU[row.Kind], row.Actor, role, event,
+			sim, candMs, row.Summary, params,
+		}
+		for i, cell := range cells {
+			if i > 0 {
+				b.WriteString(";")
+			}
+			b.WriteString(v1CSVCell(cell))
+		}
 		b.WriteString("\r\n")
 	}
 	return b.String()
 }
 
-func csvCell(s string) string {
-	if strings.ContainsAny(s, "\";\n\r") {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+func v1Round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+func v1CSVCell(v any) string {
+	var s string
+	switch x := v.(type) {
+	case nil:
+		s = ""
+	case string:
+		s = x
+	default:
+		raw, err := json.Marshal(x)
+		if err != nil {
+			s = fmt.Sprint(x)
+		} else {
+			s = string(raw)
+		}
+	}
+	if len(s) > 2000 {
+		s = s[:2000] + "…"
+	}
+	if strings.HasPrefix(s, "=") || strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "@") {
+		s = "'" + s
+	}
+	if strings.ContainsAny(s, "\",;\n\r") {
+		s = `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 	}
 	return s
 }
@@ -1817,7 +2670,8 @@ func v1RegulationValues(st engine.State) map[string]any {
 
 // v1ApplyRegulationUpdate mirrors normalizeRegulation({ ...prev, ...next }):
 // unknown values are ignored, numbers are clamped and snapped to their step,
-// booleans and choices must have the right type/value.
+// booleans and choices must have the right type/value. It returns only the
+// patch so the command journal lists the fields the caller changed, like Node.
 func v1ApplyRegulationUpdate(current map[string]any, body map[string]any) (map[string]any, []string) {
 	params := v1RegParamIndex()
 	unknown := make([]string, 0)
@@ -1830,10 +2684,11 @@ func v1ApplyRegulationUpdate(current map[string]any, body map[string]any) (map[s
 	if len(unknown) > 0 {
 		return nil, unknown
 	}
-	out := make(map[string]any, len(current))
+	working := make(map[string]any, len(current))
 	for k, v := range current {
-		out[k] = v
+		working[k] = v
 	}
+	patch := make(map[string]any)
 	for k, p := range params {
 		raw, ok := body[k]
 		if !ok {
@@ -1842,25 +2697,29 @@ func v1ApplyRegulationUpdate(current map[string]any, body map[string]any) (map[s
 		switch p.kind {
 		case "number":
 			if v, ok := raw.(float64); ok && !math.IsInf(v, 0) && !math.IsNaN(v) {
-				out[k] = v1SnapRegValue(k, v, p)
+				v = v1SnapRegValue(k, v, p)
+				patch[k] = v
+				working[k] = v
 			}
 		case "bool":
 			if v, ok := raw.(bool); ok {
-				out[k] = v
+				patch[k] = v
+				working[k] = v
 			}
 		case "choice":
 			if v, ok := raw.(string); ok && p.options[v] {
-				out[k] = v
+				patch[k] = v
+				working[k] = v
 			}
 		}
 	}
 	// «Не позже» не раньше, чем «не раньше» (normalizeRegulation).
-	minAck, _ := out["autoAckMinSec"].(float64)
-	maxAck, _ := out["autoAckMaxSec"].(float64)
+	minAck, _ := working["autoAckMinSec"].(float64)
+	maxAck, _ := working["autoAckMaxSec"].(float64)
 	if maxAck < minAck {
-		out["autoAckMaxSec"] = minAck
+		patch["autoAckMaxSec"] = minAck
 	}
-	return out, nil
+	return patch, nil
 }
 
 // v1VehicleParkGetView mirrors the GET mapping in server/integration/api.mjs:961-964.
