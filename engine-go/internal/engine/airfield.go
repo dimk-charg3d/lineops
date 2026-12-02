@@ -193,11 +193,50 @@ func (e *Engine) closedStandReasons() map[string]string {
 		if c.Kind != "STAND" {
 			continue
 		}
+		why := "Стоянка закрыта: " + c.Reason + ". Бригада будет назначена после открытия."
 		for _, target := range c.Targets {
-			reasons[target] = c.Label + ": " + c.Reason
+			reasons[target] = why
 		}
 	}
 	return reasons
+}
+
+// reconcileClosureQueue ports the queue effect of applyClosureChange()->drainQueue()
+// (src/engine/ShiftEngine.ts:1853-1876) for closures: a call waiting on a closed
+// stand is told why, and reopening clears the route-block flags. Node keeps a
+// plain "Стоянка закрыта" reason after reopening (only noRoute branches clear),
+// so the same asymmetry is reproduced deliberately.
+func (e *Engine) reconcileClosureQueue() {
+	s := &e.snapshot.State
+	closed := e.closedStandReasons()
+	for i := range s.Tasks {
+		t := &s.Tasks[i]
+		if t.Status != "QUEUED" {
+			continue
+		}
+		if why, ok := closed[t.StandID]; ok {
+			noRoute := strings.Contains(why, "нет маршрута") || strings.Contains(why, "заблокирован")
+			if t.WaitingReason == why && (!noRoute || (t.NoRoute != nil && *t.NoRoute)) {
+				continue
+			}
+			t.WaitingReason = why
+			if noRoute {
+				v := true
+				t.NoRoute = &v
+			}
+			continue
+		}
+		if t.NoRoute == nil || !*t.NoRoute {
+			continue
+		}
+		t.NoRoute = nil
+		if strings.Contains(t.WaitingReason, "заблокирован") || strings.Contains(t.WaitingReason, "нет маршрута") {
+			t.WaitingReason = ""
+		}
+		if t.Escalation != nil && t.Escalation.Reason == string(core.EscalationReasonNoRoute) {
+			t.Escalation = nil
+		}
+	}
 }
 
 func (e *Engine) expireClosures() {
@@ -216,6 +255,7 @@ func (e *Engine) expireClosures() {
 	}
 	if changed {
 		s.Closures = kept
+		e.reconcileClosureQueue()
 		e.touch()
 	}
 }
