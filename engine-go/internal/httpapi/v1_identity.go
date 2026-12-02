@@ -393,7 +393,7 @@ func (d *deps) v1VehicleParks(w http.ResponseWriter, r *http.Request) {
 		Items []struct {
 			ID       string             `json:"id"`
 			Capacity *float64           `json:"capacity"`
-			Kinds    map[string]float64 `json:"kinds"`
+			Kinds    map[string]float64 `json:"kinds,omitempty"`
 		} `json:"items"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body) != nil {

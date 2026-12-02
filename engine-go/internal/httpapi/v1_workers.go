@@ -328,15 +328,16 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 		for _, wk := range room.Host.State().Workers {
 			before[wk.ID] = true
 		}
-		fullName := v1CleanSpaces(strings.Join([]string{last, first, middle}, " "))
 		worker := map[string]any{
-			"name":         v1WorkerShortName(last, first, middle),
-			"fullName":     fullName,
+			"lastName":     v1CleanSpaces(last),
+			"firstName":    v1CleanSpaces(first),
 			"position":     position,
 			"categoryCode": category,
-			"category":     v1WorkerCategories[category],
 			"baseId":       v1Str(body["baseId"]),
 			"vehicle":      transport,
+		}
+		if mid := v1CleanSpaces(middle); mid != "" {
+			worker["middleName"] = mid
 		}
 		if phone != "" {
 			worker["phone"] = phone
@@ -719,13 +720,14 @@ func (d *deps) v1TrackNode(w http.ResponseWriter, r *http.Request, room *hub.Roo
 			applied = reason == ""
 		}
 		data := map[string]any{
-			"obj": obj, "lat": lat, "lon": lon, "t": t, "acc": acc,
+			"obj": obj, "lat": lat, "lon": lon, "t": t,
 			"applied": applied,
 		}
-		if hasSpd {
-			data["spd"] = spd
-		}
 		if applied {
+			data["acc"] = acc
+			if hasSpd {
+				data["spd"] = spd
+			}
 			if agentType == "" {
 				data["agentType"] = nil
 			} else {
@@ -733,8 +735,9 @@ func (d *deps) v1TrackNode(w http.ResponseWriter, r *http.Request, room *hub.Roo
 			}
 			d.v1StoreEvent(room, actor, "track_fix", data)
 		} else {
+			// Node's track_error carries only the rejected fix plus the reason;
+			// acc/spd are stored on track_fix, not here (server/integration/api.mjs:1398).
 			data["reason"] = reason
-			delete(data, "agentType")
 			d.v1StoreEvent(room, actor, "track_error", data)
 		}
 		results = append(results, map[string]any{
