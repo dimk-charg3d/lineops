@@ -63,6 +63,22 @@ const portableOnly = hasFlag('--portable');
 const packOnly = hasFlag('--pack-only');
 const skipIcons = hasFlag('--skip-icons');
 
+// Проверяем Go-тулчейн сразу: иначе сборка упадёт только после долгой
+// компиляции фронтенда. При --pack-only готовые бинарники не пересобираются.
+const goBinariesReady =
+  fs.existsSync(path.join(BIN_DIR, 'lineops-server')) &&
+  fs.existsSync(path.join(BIN_DIR, 'lineops-server.exe'));
+if (!packOnly || !goBinariesReady) {
+  try {
+    execFileSync('go', ['version'], { cwd: ENGINE_GO_DIR, stdio: 'pipe' });
+  } catch {
+    console.error(
+      'Ошибка: Go toolchain не найден. Установите Go >= 1.26 или соберите bin/lineops-server вручную.'
+    );
+    process.exit(1);
+  }
+}
+
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

@@ -152,7 +152,15 @@ class EmbeddedServerGateway {
 
     for (const b of binCandidates) {
       if (isVirtualAsarPath(b)) continue;
-      if (fs.existsSync(b)) return { cmd: b, args: [], cwd: this.rootDir };
+      if (fs.existsSync(b)) {
+        // cwd должен быть реальным каталогом: rootDir в упакованном приложении
+        // указывает на app.asar (файл), и spawn() с таким cwd падает с ENOTDIR.
+        const cwd = path.dirname(b);
+        if (isVirtualAsarPath(cwd) || !fs.statSync(cwd).isDirectory()) {
+          throw new Error(`Некорректный рабочий каталог Go-бэкенда: ${cwd}`);
+        }
+        return { cmd: b, args: [], cwd };
+      }
     }
 
     throw new Error(

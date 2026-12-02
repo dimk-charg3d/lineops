@@ -10,10 +10,13 @@
 //
 // Запуск: node scripts/desktop/check-go-package.mjs
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const require = createRequire(import.meta.url);
 
 const failures = [];
 const checks = [];
@@ -122,6 +125,47 @@ check('embeddedServer.resolveBackendExec returns an error when the Go binary is 
   const method = embedded.slice(start, end);
   assert(/throw new Error/.test(method), 'resolveBackendExec does not throw when the binary is absent');
   return 'ok';
+});
+
+// --- 4. Runtime: упакованная раскладка (resources/app.asar — файл) -----------
+check('resolveBackendExec returns a real non-ASAR cwd in the packaged layout', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lineops-packaged-'));
+  const resourcesPath = path.join(tmpRoot, 'resources');
+  const asarFile = path.join(resourcesPath, 'app.asar');
+  const binName = process.platform === 'win32' ? 'lineops-server.exe' : 'lineops-server';
+  const unpackedBin = path.join(resourcesPath, 'app.asar.unpacked', 'bin');
+  const expectedBin = path.join(unpackedBin, binName);
+  const previousResourcesPath = process.resourcesPath;
+
+  try {
+    // app.asar — файл, а не каталог: именно так его видит Electron.
+    fs.mkdirSync(resourcesPath, { recursive: true });
+    fs.writeFileSync(asarFile, '');
+    fs.mkdirSync(unpackedBin, { recursive: true });
+    fs.writeFileSync(expectedBin, '');
+    process.resourcesPath = resourcesPath;
+
+    const { EmbeddedServerGateway } = require(path.join(ROOT, 'desktop/embeddedServer.cjs'));
+    const gateway = new EmbeddedServerGateway({
+      rootDir: asarFile,
+      userDataPath: path.join(tmpRoot, 'userData')
+    });
+    const target = gateway.resolveBackendExec();
+
+    assert(path.resolve(target.cmd) === path.resolve(expectedBin), `unexpected binary: ${target.cmd}`);
+    assert(path.isAbsolute(target.cwd), `cwd is not absolute: ${target.cwd}`);
+    assert(target.cwd !== asarFile, 'cwd points at the app.asar file');
+    assert(
+      !target.cwd.includes(`${path.sep}app.asar${path.sep}`),
+      `cwd points inside app.asar: ${target.cwd}`
+    );
+    assert(fs.statSync(target.cwd).isDirectory(), `cwd is not a real directory: ${target.cwd}`);
+    return 'ok';
+  } finally {
+    if (previousResourcesPath === undefined) delete process.resourcesPath;
+    else process.resourcesPath = previousResourcesPath;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 // --- Итог -------------------------------------------------------------------
