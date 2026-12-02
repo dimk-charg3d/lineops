@@ -1392,7 +1392,33 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/complete", token, map[string]any{})
-		v1WantError(t, rec, http.StatusConflict, "not_in_work")
+		body := v1WantError(t, rec, http.StatusConflict, "not_in_work")
+		if msg, _ := body["message"].(string); msg == "" {
+			t.Fatalf("rejected complete lost its message: %v", body)
+		}
+		// Node validates FINISH_WORK inside #command, so the rejection is a
+		// journaled command_rejected event rather than a silent route pre-check.
+		events, err := d.Store.ListEvents(room, 200)
+		if err != nil {
+			t.Fatalf("list events: %v", err)
+		}
+		found := false
+		for _, ev := range events {
+			if ev.Type != "command_rejected" {
+				continue
+			}
+			var data map[string]any
+			if json.Unmarshal(ev.Data, &data) != nil {
+				continue
+			}
+			if data["type"] == "FINISH_WORK" && data["code"] == "not_in_work" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("complete rejection not journaled as FINISH_WORK/not_in_work: %+v", events)
+		}
 	})
 
 	t.Run("crew finding checks ownership before inspection", func(t *testing.T) {
