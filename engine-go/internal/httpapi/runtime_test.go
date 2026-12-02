@@ -294,8 +294,12 @@ func TestHealthIncludesShiftForEngineerToken(t *testing.T) {
 	if !ok {
 		t.Fatalf("shift = %v", body["shift"])
 	}
-	if shift["simClockSec"] != float64(1000) {
-		t.Fatalf("simClockSec = %v", shift["simClockSec"])
+	// The room host ticks the engine once a second while the test performs
+	// registration and login, so the clock starts at 1000 but may already be
+	// 1001 by the time health is read. Assert the fixture's starting point was
+	// preserved, not an exact instant.
+	if clock, _ := shift["simClockSec"].(float64); clock < 1000 {
+		t.Fatalf("simClockSec = %v, want >= 1000", shift["simClockSec"])
 	}
 	if shift["workers"] != float64(1) {
 		t.Fatalf("workers = %v", shift["workers"])

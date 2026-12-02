@@ -901,11 +901,15 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("couriers = %v", courState.Couriers)
 		}
 		c := courState.Couriers[0]
-		if c.TaskID != "" || c.Status == "DELIVERING" || c.Status == "IDLE" && len(c.PathWaypoints) == 0 {
+		if c.TaskID != "" || c.Status == "DELIVERING" {
 			t.Fatalf("courier after cancel = %+v", c)
 		}
-		if c.Status != "RETURNING" {
-			t.Fatalf("courier status = %s, want RETURNING (store route exists)", c.Status)
+		// The host tick runs while the request is processed: the courier may
+		// still be RETURNING with a store route, or already have reached the
+		// store and become IDLE. Both mean the call released it; only a
+		// lingering taskId/delivering state is a failure.
+		if c.Status != "RETURNING" && c.Status != "IDLE" {
+			t.Fatalf("courier status = %s, want RETURNING or IDLE", c.Status)
 		}
 	})
 
