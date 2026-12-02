@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -352,22 +353,29 @@ type ShiftHost struct {
 	// onTick observes the post-advance state for the API event feed.
 	onTick func(string, engine.State)
 
-	mu       sync.Mutex
-	clients  map[*Client]struct{}
-	flagged  map[string]struct{}
-	revision uint64
-	ticker   *time.Ticker
-	stop     chan struct{}
-	stopOnce sync.Once
-	wg       sync.WaitGroup
+	mu      sync.Mutex
+	clients map[*Client]struct{}
+	flagged map[string]struct{}
+	// seenDesks/seenEngineers are ever-seen sets for the shift archive, like
+	// Host.seenDesks / Host.seenEngineers in server/host.mjs:443-444,834,886.
+	// A client that disconnected before the shift closed still counts.
+	seenDesks     map[string]struct{}
+	seenEngineers map[string]struct{}
+	revision      uint64
+	ticker        *time.Ticker
+	stop          chan struct{}
+	stopOnce      sync.Once
+	wg            sync.WaitGroup
 }
 
 func newShiftHost(code string, eng *engine.Engine, st store.Store, opts Options) *ShiftHost {
 	return &ShiftHost{
 		code: code, engine: eng, store: st, opts: opts,
-		clients: make(map[*Client]struct{}),
-		flagged: make(map[string]struct{}),
-		stop:    make(chan struct{}),
+		clients:       make(map[*Client]struct{}),
+		flagged:       make(map[string]struct{}),
+		seenDesks:     make(map[string]struct{}),
+		seenEngineers: make(map[string]struct{}),
+		stop:          make(chan struct{}),
 	}
 }
 
@@ -438,6 +446,16 @@ func (h *ShiftHost) AddClient(c *Client) {
 	}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
+	if isWebDesk(c) {
+		if login := c.Login(); login != "" {
+			h.seenDesks[login] = struct{}{}
+		}
+	}
+	if c.Role() == RoleEngineer {
+		if wid := c.WorkerID(); wid != "" {
+			h.seenEngineers[wid] = struct{}{}
+		}
+	}
 	h.revision++
 	rev := h.revision
 	h.mu.Unlock()
@@ -502,6 +520,21 @@ func (h *ShiftHost) AirfieldScene() map[string]any {
 		"mode": st.AirfieldMode, "rev": h.engine.Version(),
 		"elements": els, "connections": conns,
 	}
+}
+
+// ArchiveInfo mirrors Host.archiveInfo() (server/host.mjs:832-835): the sorted
+// logins of every web desk that ever connected and the number of unique
+// engineers that ever connected. The shift report uses these values, so a desk
+// or engineer that disconnected before closing still appears in the totals.
+func (h *ShiftHost) ArchiveInfo() ([]string, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	desks := make([]string, 0, len(h.seenDesks))
+	for login := range h.seenDesks {
+		desks = append(desks, login)
+	}
+	sort.Strings(desks)
+	return desks, len(h.seenEngineers)
 }
 
 func (h *ShiftHost) ClientsInfo() []map[string]any {
