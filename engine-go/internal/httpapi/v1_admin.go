@@ -15,13 +15,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
-	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
 
 // The Node integration API enforces both caps per shift
@@ -128,9 +126,9 @@ func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var in struct {
-		Name          string   `json:"name"`
-		Scopes        []string `json:"scopes"`
-		ExpiresInDays *float64 `json:"expiresInDays"`
+		Name          string          `json:"name"`
+		Scopes        []string        `json:"scopes"`
+		ExpiresInDays json.RawMessage `json:"expiresInDays"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
 		d.v1Error(w, r, http.StatusBadRequest, "bad_json", nil)
@@ -159,9 +157,12 @@ func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var expiresAt int64
-	if in.ExpiresInDays != nil {
-		days := *in.ExpiresInDays
-		if days != math.Trunc(days) || days < 1 || days > 3650 {
+	if len(in.ExpiresInDays) > 0 {
+		// Node checks `days !== undefined`: an explicit null must be rejected,
+		// not treated as an absent field.
+		var days float64
+		if string(in.ExpiresInDays) == "null" || json.Unmarshal(in.ExpiresInDays, &days) != nil ||
+			days != math.Trunc(days) || days < 1 || days > 3650 {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_key_expiry", nil)
 			return
 		}
@@ -183,6 +184,7 @@ func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(secret))
 	rec := v1KeyRecord{
 		ID: id, Name: name, Room: claims.Room, Airport: v1Airport(st),
+		Owner:  d.v1RoomOwner(claims.Room, claims.Login),
 		Scopes: scopes, Hash: hex.EncodeToString(sum[:]),
 		CreatedAt: d.Now().UnixMilli(), CreatedBy: claims.Login, ExpiresAt: expiresAt,
 	}
@@ -410,18 +412,19 @@ func (d *deps) v1WebhookTest(w http.ResponseWriter, r *http.Request) {
 				}
 				client.CloseIdleConnections()
 				if err != nil {
-					errText = "network"
+					if ne, ok := err.(net.Error); ok && ne.Timeout() {
+						errText = "timeout"
+					} else {
+						errText = "network"
+					}
 				} else if status < 200 || status >= 300 {
 					errText = "http_" + strconv.Itoa(status)
 				}
 			}
 		}
 		h.LastAt = now
-		h.LastStatus = nil
-		if status > 0 {
-			s := status
-			h.LastStatus = &s
-		}
+		lastStatus := status
+		h.LastStatus = &lastStatus
 		h.LastError = nil
 		if errText != "" {
 			e := errText
@@ -434,16 +437,14 @@ func (d *deps) v1WebhookTest(w http.ResponseWriter, r *http.Request) {
 			h.Failures = 0
 		}
 		_ = d.saveMetaJSON("integration_webhooks", hooks)
-		var statusOut any
-		if status > 0 {
-			statusOut = status
-		}
 		var errOut any
 		if errText != "" {
 			errOut = errText
 		}
+		// Node returns hook.lastStatus ?? null; deliver always writes a status,
+		// so a blocked URL reports 0 rather than null (api.mjs:1966).
 		d.v1JSON(w, http.StatusOK, map[string]any{
-			"delivered": errText == "", "status": statusOut, "error": errOut,
+			"delivered": errText == "", "status": status, "error": errOut,
 		})
 		return
 	}
@@ -535,95 +536,6 @@ func (d *deps) v1Access(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (d *deps) v1Sessions(w http.ResponseWriter, r *http.Request) {
-	room, claims, ok := d.v1Room(w, r, true)
-	if !ok {
-		return
-	}
-	if !d.v1RequireScope(w, r, claims, "read") {
-		return
-	}
-	st := room.Host.State()
-	names := make(map[string]string, len(st.Workers))
-	for _, worker := range st.Workers {
-		names[worker.ID] = worker.Name
-	}
-	clients := room.Host.ClientsInfo()
-	sessions := make([]map[string]any, 0, len(clients))
-	devicesByID := map[string]map[string]any{}
-	desks, engineers, apiClients := 0, 0, 0
-	nowMs := d.Now().UnixMilli()
-	for _, c := range clients {
-		role := v1Str(c["role"])
-		login := v1Str(c["login"])
-		workerID := v1Str(c["workerId"])
-		dev := v1Str(c["dev"])
-		var workerName any
-		if workerID != "" {
-			if name, found := names[workerID]; found {
-				workerName = name
-			}
-		}
-		sessions = append(sessions, map[string]any{
-			"sid": v1Str(c["sid"]), "role": role, "login": login,
-			"workerId": emptyToNil(workerID), "workerName": workerName,
-			"room": room.Code, "dev": emptyToNil(dev), "deviceId": emptyToNil(v1Str(c["deviceId"])),
-			"status": "ONLINE", "isOnline": true, "isCurrent": false, "activeSockets": 1,
-			"createdAt": nowMs, "lastSeenAt": nowMs,
-		})
-		switch role {
-		case hub.RoleDispatcher, hub.RoleShiftLead:
-			desks++
-		case hub.RoleEngineer:
-			engineers++
-		case "API_SERVICE":
-			apiClients++
-		}
-		if dev != "" {
-			device, exists := devicesByID[dev]
-			if !exists {
-				device = map[string]any{
-					"dev": dev, "devName": nil, "kind": "DESKTOP", "firstSeenAt": nowMs,
-					"lastSeenAt": nowMs, "sessionsCount": 0, "lastLogin": login, "isOnline": true,
-				}
-				devicesByID[dev] = device
-			}
-			device["sessionsCount"] = device["sessionsCount"].(int) + 1
-		}
-	}
-	devices := make([]map[string]any, 0, len(devicesByID))
-	for _, dev := range devicesByID {
-		devices = append(devices, dev)
-	}
-	sort.Slice(devices, func(i, j int) bool {
-		return v1Str(devices[i]["dev"]) < v1Str(devices[j]["dev"])
-	})
-	d.v1JSON(w, http.StatusOK, map[string]any{
-		"summary": map[string]any{
-			"totalSessions": len(sessions), "onlineSessions": len(sessions),
-			"activeDesks": desks, "activeEngineers": engineers,
-			"activeApiClients": apiClients, "devicesCount": len(devices),
-		},
-		"sessions": sessions,
-		"devices":  devices,
-	})
-}
-
-func (d *deps) v1SessionsRevoke(w http.ResponseWriter, r *http.Request) {
-	room, claims, ok := d.v1Room(w, r, true)
-	if !ok {
-		return
-	}
-	if !d.v1RequireScope(w, r, claims, "shift:write") {
-		return
-	}
-	sid := r.PathValue("id")
-	d.revokeIDs("", sid)
-	room.Host.ForceDisconnectSID(sid)
-	d.addEvent(claims.Login, "session_revoked", map[string]any{"sid": sid, "via": "api"}, claims.Room)
-	d.v1JSON(w, http.StatusOK, map[string]any{"ok": true, "sid": sid})
-}
-
 // v1CheckWebhookURL mirrors WebhookSender.checkUrl() in
 // server/integration/webhooks.mjs:73-86.
 func v1CheckWebhookURL(raw string, allowPrivate bool) string {
@@ -691,6 +603,17 @@ func emptyToNil(v string) any {
 	return v
 }
 
+// v1RoomOwner mirrors room.owner ?? null from Node: the stored shift owner,
+// falling back to the login's owner for an in-memory room without a row.
+func (d *deps) v1RoomOwner(code, login string) string {
+	if d.Store != nil {
+		if stored, err := d.Store.GetRoom(code); err == nil && stored != nil && stored.Owner != "" {
+			return stored.Owner
+		}
+	}
+	return v1OwnerOf(login)
+}
+
 // roomStateFor returns the engine state of a shift for airport derivation.
 func roomStateFor(d *deps, code string) engine.State {
 	if room, ok := d.Rooms.Get(code); ok {
@@ -753,6 +676,9 @@ func (d *deps) openapiSpec() map[string]any {
 		},
 		"paths": paths,
 		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"bearer": map[string]any{"type": "http", "scheme": "bearer"},
+			},
 			"schemas": map[string]any{
 				"Error": map[string]any{
 					"type":     "object",

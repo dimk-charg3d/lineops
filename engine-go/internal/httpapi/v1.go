@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,12 +12,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
 
 type apiKeyRecord struct {
@@ -65,21 +68,47 @@ func (d *deps) v1Auth(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 	if tok != "" && !strings.HasPrefix(tok, "lops_") {
 		claims, err := auth.ParseAccessToken(tok, d.Secret)
 		if err == nil && !d.isRevoked(claims.JTI, claims.SID) {
+			// Node's auth middleware refreshes the session registry on every
+			// authenticated desk call (server/app.mjs:900).
+			d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 			return claims, true
 		}
 	}
 	if allowAPIKey && strings.HasPrefix(tok, "lops_") {
 		parts := strings.SplitN(strings.TrimPrefix(tok, "lops_"), ".", 2)
 		if len(parts) == 2 {
-			sum := sha256.Sum256([]byte(parts[1]))
-			wantHash := hex.EncodeToString(sum[:])
-			for _, k := range d.v1LoadKeys() {
-				if k.ID != parts[0] || k.Hash != wantHash {
+			actual := sha256.Sum256([]byte(parts[1]))
+			keys := d.v1LoadKeys()
+			for i := range keys {
+				k := &keys[i]
+				if k.ID != parts[0] {
 					continue
+				}
+				expected := make([]byte, 32) // Node DUMMY_HASH for a malformed stored hash
+				if raw, err := hex.DecodeString(k.Hash); err == nil && len(raw) == sha256.Size {
+					expected = raw
+				}
+				if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
+					d.v1KeyAuthFailure(w, r)
+					return auth.Claims{}, false
 				}
 				if k.Disabled || (k.ExpiresAt > 0 && d.Now().UnixMilli() >= k.ExpiresAt) {
 					writeError(w, r, http.StatusUnauthorized, "key_expired")
 					return auth.Claims{}, false
+				}
+				if d.keyUseLimiter != nil {
+					if retry, ok := d.keyUseLimiter.allow(k.ID); !ok {
+						w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+						writeError(w, r, http.StatusTooManyRequests, "too_many_requests")
+						return auth.Claims{}, false
+					}
+				}
+				// Node writes the use mark at most once a minute
+				// (server/integration/api.mjs:338-340).
+				nowMs := d.Now().UnixMilli()
+				if nowMs-k.LastUsed > 60_000 {
+					keys[i].LastUsed = nowMs
+					_ = d.saveMetaJSON("integration_keys", keys)
 				}
 				room := strings.ToUpper(strings.TrimSpace(k.Room))
 				if room == "" {
@@ -87,10 +116,45 @@ func (d *deps) v1Auth(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 				}
 				return auth.Claims{Role: "INTEGRATION", Login: "key:" + k.ID, Room: room}, true
 			}
+			d.v1KeyAuthFailure(w, r)
+			return auth.Claims{}, false
+		}
+	}
+	// Node authorize() synthesises a SHIFT_LEAD identity for anonymous callers
+	// while open access is on (server/integration/api.mjs:365-371).
+	if d.v1LoadOpenAccess() {
+		code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
+		if code == "" {
+			code = strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
+		}
+		if code == "" {
+			codes := d.Rooms.ListOpenCodes()
+			sort.Strings(codes)
+			if len(codes) > 0 {
+				code = codes[0]
+			}
+		}
+		if code != "" {
+			if _, ok := d.Rooms.Get(code); ok {
+				return auth.Claims{Role: hub.RoleShiftLead, Login: "api:open-access", Room: code}, true
+			}
 		}
 	}
 	writeError(w, r, http.StatusUnauthorized, "unauthorized")
 	return auth.Claims{}, false
+}
+
+// v1KeyAuthFailure mirrors KeyFrom's bad-key limiter: repeated failures get a
+// 429 instead of another 401 (server/integration/api.mjs:320-335).
+func (d *deps) v1KeyAuthFailure(w http.ResponseWriter, r *http.Request) {
+	if d.badKeyLimiter != nil {
+		if retry, ok := d.badKeyLimiter.allow(clientIP(r, d.trusted)); !ok {
+			w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
+			writeError(w, r, http.StatusTooManyRequests, "too_many_requests")
+			return
+		}
+	}
+	writeError(w, r, http.StatusUnauthorized, "unauthorized")
 }
 
 // POST /api/v1/track — strictly authenticated GPS batch endpoint; no silent

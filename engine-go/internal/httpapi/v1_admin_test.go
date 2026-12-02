@@ -8,29 +8,39 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 )
 
 // adminLogin starts a SHIFT_LEAD desk session on an open stand and returns the
 // bearer token and its room code.
 func adminLogin(t *testing.T, h http.Handler) (string, string) {
 	t.Helper()
+	token, room, _ := adminLoginAs(t, h, "chief", "pw-chief")
+	return token, room
+}
+
+func adminLoginAs(t *testing.T, h http.Handler, login, password string) (string, string, string) {
+	t.Helper()
 	rec := doJSONReq(t, h, http.MethodPost, "/api/login", "", map[string]any{
-		"login": "chief", "password": "pw-chief",
+		"login": login, "password": password,
 	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("login %s = %d: %s", login, rec.Code, rec.Body.String())
 	}
 	var out struct {
 		Token string `json:"token"`
 		Room  string `json:"room"`
+		SID   string `json:"sid"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode login: %v", err)
 	}
-	if out.Token == "" || out.Room == "" {
+	if out.Token == "" || out.Room == "" || out.SID == "" {
 		t.Fatalf("incomplete login: %s", rec.Body.String())
 	}
-	return out.Token, out.Room
+	return out.Token, out.Room, out.SID
 }
 
 func adminDecode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
@@ -64,6 +74,18 @@ func adminKeyHash(t *testing.T, deps Deps, id string) string {
 func TestV1AdminRoutes(t *testing.T) {
 	deps := testDeps(t)
 	deps.Runtime = RuntimeConfig{Registration: true, Docs: true, OpenStand: true}
+	for _, user := range []struct{ login, password, role string }{
+		{"disp", "pw-disp", "DISPATCHER"},
+		{"alice", "pw-alice", "SHIFT_LEAD"},
+	} {
+		hash, err := auth.HashPassword(user.password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := deps.Users.PutUser(User{Login: user.login, PassHash: hash, Role: user.role}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h := NewRouter(deps)
 	token, _ := adminLogin(t, h)
 
@@ -211,6 +233,19 @@ func TestV1AdminRoutes(t *testing.T) {
 			t.Fatalf("webhook test response = %v", tested)
 		}
 
+		// After the private-network opt-in is removed the same hook is blocked;
+		// Node reports status 0 (deliver writes lastStatus=0), not null.
+		t.Setenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE", "0")
+		blocked := doJSONReq(t, h, http.MethodPost, "/api/v1/webhooks/"+hookID+"/test", token, nil)
+		if blocked.Code != http.StatusOK {
+			t.Fatalf("blocked webhook test = %d: %s", blocked.Code, blocked.Body.String())
+		}
+		blockedBody := adminDecode(t, blocked)
+		if blockedBody["delivered"] != false || blockedBody["status"] != float64(0) || blockedBody["error"] != "webhook_private_address" {
+			t.Fatalf("blocked webhook response = %v", blockedBody)
+		}
+		t.Setenv("LINEOPS_WEBHOOK_ALLOW_PRIVATE", "1")
+
 		bad := doJSONReq(t, h, http.MethodPost, "/api/v1/webhooks", token, map[string]any{"url": "ftp://example.com/hook"})
 		if bad.Code != http.StatusBadRequest {
 			t.Fatalf("non-http webhook URL = %d, want 400", bad.Code)
@@ -257,9 +292,138 @@ func TestV1AdminRoutes(t *testing.T) {
 		if adminDecode(t, got)["openAccess"] != true {
 			t.Fatalf("openAccess not persisted: %s", got.Body.String())
 		}
+		// Leave the stand closed for the following regression checks.
+		off := doJSONReq(t, h, http.MethodPost, "/api/v1/access", token, map[string]any{"openAccess": false})
+		if off.Code != http.StatusOK || adminDecode(t, off)["openAccess"] != false {
+			t.Fatalf("reset access = %d: %s", off.Code, off.Body.String())
+		}
 	})
 
-	t.Run("sessions summary and revoke", func(t *testing.T) {
+	t.Run("open access gates anonymous and dispatcher manage", func(t *testing.T) {
+		// Anonymous v1 reads stay closed while the flag is off.
+		if rec := doJSONReq(t, h, http.MethodGet, "/api/v1/access", "", nil); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("anonymous access with flag off = %d, want 401", rec.Code)
+		}
+		on := doJSONReq(t, h, http.MethodPost, "/api/v1/access", token, map[string]any{"openAccess": true})
+		if on.Code != http.StatusOK {
+			t.Fatalf("enable open access = %d: %s", on.Code, on.Body.String())
+		}
+		defer func() {
+			// Re-close so the rest of the suite tests the normal gate.
+			doJSONReq(t, h, http.MethodPost, "/api/v1/access", token, map[string]any{"openAccess": false})
+		}()
+
+		// Node authorise() synthesises a SHIFT_LEAD identity for anonymous
+		// callers while openAccess is on (api.mjs:365-371).
+		anon := doJSONReq(t, h, http.MethodGet, "/api/v1/access", "", nil)
+		if anon.Code != http.StatusOK {
+			t.Fatalf("anonymous access with open flag = %d: %s", anon.Code, anon.Body.String())
+		}
+		if adminDecode(t, anon)["openAccess"] != true {
+			t.Fatalf("anonymous access body = %s", anon.Body.String())
+		}
+		anonKeys := doJSONReq(t, h, http.MethodGet, "/api/v1/keys", "", nil)
+		if anonKeys.Code != http.StatusOK {
+			t.Fatalf("anonymous manage with open flag = %d: %s", anonKeys.Code, anonKeys.Body.String())
+		}
+
+		// A dispatcher token may use manage while openAccess is on
+		// (api.mjs:359).
+		dispToken, _, _ := adminLoginAs(t, h, "disp", "pw-disp")
+		if rec := doJSONReq(t, h, http.MethodGet, "/api/v1/keys", dispToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("dispatcher manage with open flag = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("key owner follows a closed shift", func(t *testing.T) {
+		aliceToken, oldRoom, _ := adminLoginAs(t, h, "alice", "pw-alice")
+		created := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", aliceToken, map[string]any{"name": "alice key"})
+		if created.Code != http.StatusCreated {
+			t.Fatalf("alice key = %d: %s", created.Code, created.Body.String())
+		}
+		aliceKey, _ := adminDecode(t, created)["key"].(string)
+		raw, err := deps.Store.GetMeta("integration_keys")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored []v1KeyRecord
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			t.Fatal(err)
+		}
+		ownerFound := false
+		for _, k := range stored {
+			if k.Room == oldRoom && k.Owner == "alice" {
+				ownerFound = true
+			}
+		}
+		if !ownerFound {
+			t.Fatalf("created key did not persist owner alice: %s", raw)
+		}
+
+		// Close the shift from the desk (never reopened) and open a new one for
+		// the same owner; the key must follow.
+		if !deps.Rooms.CloseWithReason(oldRoom, "closed_by_desk") {
+			t.Fatalf("close %s", oldRoom)
+		}
+		_, newRoom, _ := adminLoginAs(t, h, "alice", "pw-alice")
+		if newRoom == oldRoom {
+			t.Fatalf("expected a fresh shift, still %s", newRoom)
+		}
+		me := doJSONReq(t, h, http.MethodGet, "/api/v1/me", aliceKey, nil)
+		if me.Code != http.StatusOK {
+			t.Fatalf("key after owner shift change = %d: %s", me.Code, me.Body.String())
+		}
+		if got := adminDecode(t, me)["shift"]; got != newRoom {
+			t.Fatalf("key shift = %v, want followed room %s (old %s)", got, newRoom, oldRoom)
+		}
+	})
+
+	t.Run("key use writes lastUsedAt", func(t *testing.T) {
+		if rec := doJSONReq(t, h, http.MethodGet, "/api/v1/me", keyToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("key me = %d: %s", rec.Code, rec.Body.String())
+		}
+		list := adminDecode(t, doJSONReq(t, h, http.MethodGet, "/api/v1/keys", token, nil))
+		items, _ := list["items"].([]any)
+		for _, raw := range items {
+			item, _ := raw.(map[string]any)
+			if item["id"] == keyID {
+				last, _ := item["lastUsedAt"].(string)
+				if last == "" {
+					t.Fatalf("lastUsedAt missing after key use: %v", item)
+				}
+				return
+			}
+		}
+		t.Fatalf("key %s missing from list: %v", keyID, list["items"])
+	})
+
+	t.Run("admin errors are localized", func(t *testing.T) {
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", token, map[string]any{"name": "x"})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("short key name = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := adminDecode(t, rec)
+		if body["message"] == "bad_key_name" || body["message"] == "" {
+			t.Fatalf("message not localized: %v", body)
+		}
+		if want := v1NodeErrorText["bad_key_name"]; body["message"] != want {
+			t.Fatalf("message = %v, want %q", body["message"], want)
+		}
+
+		// expiresInDays:null is an explicit invalid value in Node, not absent.
+		nullExpiry := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", token, map[string]any{
+			"name": "null expiry", "expiresInDays": nil,
+		})
+		if nullExpiry.Code != http.StatusBadRequest || adminDecode(t, nullExpiry)["error"] != "bad_key_expiry" {
+			t.Fatalf("null expiresInDays = %d: %s", nullExpiry.Code, nullExpiry.Body.String())
+		}
+	})
+
+	t.Run("sessions registry aggregates rooms and revokes across them", func(t *testing.T) {
+		aliceToken, aliceRoom, aliceSID := adminLoginAs(t, h, "alice", "pw-alice")
+		if rec := doJSONReq(t, h, http.MethodGet, "/api/v1/me", aliceToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("alice me = %d: %s", rec.Code, rec.Body.String())
+		}
 		rec := doJSONReq(t, h, http.MethodGet, "/api/v1/sessions", token, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("sessions = %d: %s", rec.Code, rec.Body.String())
@@ -274,20 +438,102 @@ func TestV1AdminRoutes(t *testing.T) {
 				t.Fatalf("summary missing %s: %v", field, summary)
 			}
 		}
-		if _, ok := body["sessions"].([]any); !ok {
-			t.Fatalf("sessions must be an array: %v", body["sessions"])
+		sessions, _ := body["sessions"].([]any)
+		if len(sessions) < 2 {
+			t.Fatalf("sessions = %v, want the registry across rooms", body["sessions"])
+		}
+		var alice, chief map[string]any
+		for _, raw := range sessions {
+			item, _ := raw.(map[string]any)
+			switch item["sid"] {
+			case aliceSID:
+				alice = item
+			}
+			if item["login"] == "chief" {
+				chief = item
+			}
+		}
+		if alice == nil || chief == nil {
+			t.Fatalf("registry missing chief/alice: %v", body["sessions"])
+		}
+		if alice["room"] != aliceRoom || alice["status"] != "ONLINE" || alice["isOnline"] != true {
+			t.Fatalf("alice session = %v", alice)
+		}
+		// Node's registry fields that a WebSocket-client projection cannot know.
+		for _, field := range []string{"apiCalls", "ip", "userAgent", "deviceKind", "activeSockets", "createdAt", "lastSeenAt"} {
+			if _, found := alice[field]; !found {
+				t.Fatalf("session missing %s: %v", field, alice)
+			}
 		}
 		if _, ok := body["devices"].([]any); !ok {
 			t.Fatalf("devices must be an array: %v", body["devices"])
 		}
 
-		revoke := doJSONReq(t, h, http.MethodPost, "/api/v1/sessions/sid-test/revoke", token, nil)
+		// Revoke alice's session from chief's token: sid, sockets and status
+		// change across rooms (app.mjs:404-417).
+		revoke := doJSONReq(t, h, http.MethodPost, "/api/v1/sessions/"+aliceSID+"/revoke", token, nil)
 		if revoke.Code != http.StatusOK {
 			t.Fatalf("revoke = %d: %s", revoke.Code, revoke.Body.String())
 		}
 		revoked := adminDecode(t, revoke)
-		if revoked["ok"] != true || revoked["sid"] != "sid-test" {
+		if revoked["ok"] != true || revoked["sid"] != aliceSID {
 			t.Fatalf("revoke response = %v", revoked)
+		}
+		if me := doJSONReq(t, h, http.MethodGet, "/api/v1/me", aliceToken, nil); me.Code != http.StatusUnauthorized {
+			t.Fatalf("revoked session token = %d, want 401: %s", me.Code, me.Body.String())
+		}
+		after := adminDecode(t, doJSONReq(t, h, http.MethodGet, "/api/v1/sessions", token, nil))
+		revokedState := false
+		for _, raw := range after["sessions"].([]any) {
+			item, _ := raw.(map[string]any)
+			if item["sid"] == aliceSID && item["status"] == "REVOKED" && item["isOnline"] == false {
+				revokedState = true
+			}
+		}
+		if !revokedState {
+			t.Fatalf("alice session not REVOKED: %v", after["sessions"])
+		}
+	})
+
+	t.Run("session status transitions ONLINE IDLE REVOKED", func(t *testing.T) {
+		now := time.UnixMilli(1_700_000_000_000)
+		reg := newV1SessionRegistry(func() time.Time { return now })
+		claims := auth.Claims{Role: "DISPATCHER", Login: "disp", Room: "K7Q2", SID: "sid-1", Dev: "AB12", DevName: "Chrome · Windows"}
+		reg.register(claims, "10.0.0.5", "Mozilla/5.0 (iPhone)", true)
+
+		data := reg.data(nil)
+		first := data["sessions"].([]map[string]any)[0]
+		if first["status"] != "ONLINE" || first["isOnline"] != true || first["activeSockets"] != 0 || first["apiCalls"] != 1 {
+			t.Fatalf("registered session = %v", first)
+		}
+
+		reg.socketOpen("sid-1")
+		data = reg.data(nil)
+		first = data["sessions"].([]map[string]any)[0]
+		if first["activeSockets"] != 1 || first["status"] != "ONLINE" {
+			t.Fatalf("open socket session = %v", first)
+		}
+
+		reg.socketClose("sid-1")
+		now = now.Add(2 * time.Minute)
+		data = reg.data(nil)
+		first = data["sessions"].([]map[string]any)[0]
+		if first["activeSockets"] != 0 || first["status"] != "IDLE" || first["isOnline"] != false {
+			t.Fatalf("idle session = %v", first)
+		}
+		if summary := data["summary"].(map[string]any); summary["onlineSessions"] != 0 || summary["activeDesks"] != 0 {
+			t.Fatalf("idle summary = %v", summary)
+		}
+
+		reg.revoke("sid-1")
+		data = reg.data(nil)
+		first = data["sessions"].([]map[string]any)[0]
+		if first["status"] != "REVOKED" || first["isOnline"] != false {
+			t.Fatalf("revoked session = %v", first)
+		}
+		devices := data["devices"].([]map[string]any)
+		if len(devices) != 1 || devices[0]["isOnline"] != false {
+			t.Fatalf("device registry = %v, want one offline device", devices)
 		}
 	})
 
@@ -328,14 +574,20 @@ func TestV1AdminRoutes(t *testing.T) {
 			t.Fatalf("openapi = %d: %s", rec.Code, rec.Body.String())
 		}
 		var spec struct {
-			OpenAPI string                               `json:"openapi"`
-			Paths   map[string]map[string]map[string]any `json:"paths"`
+			OpenAPI    string                               `json:"openapi"`
+			Paths      map[string]map[string]map[string]any `json:"paths"`
+			Components struct {
+				SecuritySchemes map[string]any `json:"securitySchemes"`
+			} `json:"components"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
 			t.Fatalf("decode spec: %v", err)
 		}
 		if spec.OpenAPI != "3.0.3" {
 			t.Fatalf("openapi = %q", spec.OpenAPI)
+		}
+		if spec.Components.SecuritySchemes["bearer"] == nil {
+			t.Fatalf("securitySchemes.bearer missing: %v", spec.Components.SecuritySchemes)
 		}
 		ops := 0
 		for _, methods := range spec.Paths {
