@@ -588,6 +588,12 @@ func (h *minHeap) pop() int {
 	return top
 }
 
+// TunnelEnds порталы тоннеля МТК [север, юг] и признак наличия тоннеля
+func (g *AirfieldGraph) TunnelEnds() ([2]string, bool) { return g.tunnelEnds, g.hasTunnel }
+
+// TunnelEdgeM суммарная длина участков TUNNEL в графе, м (TUNNEL_EDGE_M в TS)
+func (g *AirfieldGraph) TunnelEdgeM() float64 { return g.tunnelM }
+
 // StandIDs стоянки графа по возрастанию id
 func (g *AirfieldGraph) StandIDs() []string {
 	out := make([]string, 0, len(g.stands))

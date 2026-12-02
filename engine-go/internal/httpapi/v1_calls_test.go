@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
+	"github.com/dimk-charg3d/lineops/engine-go/pkg/core"
 )
 
 func v1CallID(t *testing.T, rec *httptest.ResponseRecorder) string {
@@ -69,14 +72,23 @@ func v1Assign(t *testing.T, h http.Handler, token, id, worker string) *httptest.
 
 func v1SVRoom(t *testing.T, d Deps, code string, wx, wy float64, couriers []map[string]any) (*hub.Room, string) {
 	t.Helper()
+	return v1SVRoomWithWorker(t, d, code, wx, wy, nil, couriers)
+}
+
+func v1SVRoomWithWorker(t *testing.T, d Deps, code string, wx, wy float64, extra map[string]any, couriers []map[string]any) (*hub.Room, string) {
+	t.Helper()
+	worker := map[string]any{
+		"id": "w-b1", "name": "Иван", "categoryCode": "B1", "status": "FREE_STATIONARY",
+		"x": wx, "y": wy, "vehicle": "WALK", "employeeNumber": "AT-1001",
+	}
+	for k, v := range extra {
+		worker[k] = v
+	}
 	state := map[string]any{
 		"airfieldMode": "SVO", "simClockSec": 1000, "simSpeed": 1,
 		"weatherMode": "CLEAR", "dayPart": "DAY",
-		"workers": []any{map[string]any{
-			"id": "w-b1", "name": "Иван", "categoryCode": "B1", "status": "FREE_STATIONARY",
-			"x": wx, "y": wy, "vehicle": "WALK", "employeeNumber": "AT-1001",
-		}},
-		"tasks": []any{}, "customElements": []any{}, "customConnections": []any{},
+		"workers": []any{worker},
+		"tasks":   []any{}, "customElements": []any{}, "customConnections": []any{},
 		"couriers": couriers,
 	}
 	raw, err := json.Marshal(map[string]any{"v": 1, "state": state})
@@ -87,6 +99,7 @@ func v1SVRoom(t *testing.T, d Deps, code string, wx, wy float64, couriers []map[
 	if err != nil {
 		t.Fatalf("create SVO room %s: %v", code, err)
 	}
+	t.Cleanup(func() { d.Rooms.Close(code) })
 	token, err := auth.IssueJWT(auth.Claims{
 		Login: "svo-" + code, Role: hub.RoleShiftLead, Room: code, SID: code + "-sid", Typ: "access",
 	}, d.Secret, time.Hour)
@@ -976,6 +989,89 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		if body["sla"].(map[string]any)["willMeet"] != false {
 			t.Fatalf("willMeet = %v, want false for a detour over SLA", body["sla"])
+		}
+	})
+
+	t.Run("courier across SVO tunnel", func(t *testing.T) {
+		couriers := []map[string]any{
+			{"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4", "x": 21.53, "y": 17.29, "status": "IDLE"},
+		}
+		room, svoToken := v1SVRoom(t, d, "SVO5", 16.18, 65.2, couriers)
+		partName := "фильтроэлемент топливного фильтра"
+		v1SetStock(t, room, partName, map[string]float64{"AK_4": 1, "AK_1": 0})
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", svoToken, map[string]any{
+			"stand": "1A", "faultId": "fault_fuel_filter_clog",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tunnel courier preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "COURIER" {
+			t.Fatalf("tunnel courier part = %v, want COURIER not NONE", part)
+		}
+		if part["store"] != "АК-СЗ" || part["etaMin"] != float64(17) {
+			t.Fatalf("tunnel courier store/eta = %v / %v, want АК-СЗ / 17", part["store"], part["etaMin"])
+		}
+		st := room.Host.State()
+		from := engine.Point{X: 21.53, Y: 17.29}
+		dist, minutes, ok := v1DriveVia(st, &from, "", "AK_4", "1A")
+		if !ok {
+			t.Fatalf("courier drive via across tunnel has no route")
+		}
+		if dist != 4983 {
+			t.Fatalf("courier relay distance = %v, want 4983 (drive legs + 1987 m tunnel)", dist)
+		}
+		if math.Abs(minutes-17.06492307692308) > 1e-9 {
+			t.Fatalf("courier relay minutes = %v, want 17.0649", minutes)
+		}
+	})
+
+	t.Run("apron vehicle across SVO tunnel", func(t *testing.T) {
+		room, svoToken := v1SVRoomWithWorker(t, d, "SVO6", 16.18, 65.2,
+			map[string]any{"vehicle": "APRON_VEHICLE"}, nil)
+		partName := "фильтроэлемент топливного фильтра"
+		v1SetStock(t, room, partName, map[string]float64{"AK_4": 1, "AK_1": 0})
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", svoToken, map[string]any{
+			"stand": "1A", "faultId": "fault_fuel_filter_clog",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("apron tunnel preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "VIA_STORE" {
+			t.Fatalf("apron tunnel part = %v, want VIA_STORE not NONE", part)
+		}
+		if part["store"] != "АК-СЗ" || part["etaMin"] != float64(58.7) {
+			t.Fatalf("apron tunnel store/eta = %v / %v, want АК-СЗ / 58.7", part["store"], part["etaMin"])
+		}
+		st := room.Host.State()
+		stand, ok := v1StandOf(st, "1A")
+		if !ok {
+			t.Fatalf("stand 1A not found")
+		}
+		eta, ok := v1ViaEta(st, st.Workers[0], v1PartsStore{ID: "AK_4", Label: "АК-СЗ"}, stand)
+		if !ok || eta != 58.7 {
+			t.Fatalf("apron driver via across eta = %v / %v, want 58.7", eta, ok)
+		}
+	})
+
+	t.Run("tunnel walk uses graph edge length", func(t *testing.T) {
+		room, _ := v1SVRoom(t, d, "SVO7", 16.18, 65.2, nil)
+		st := room.Host.State()
+		w := st.Workers[0]
+		if core.SVO.TunnelEdgeM() != 1987 {
+			t.Fatalf("graph tunnel length = %v, want 1987", core.SVO.TunnelEdgeM())
+		}
+		got := v1WalkLegMinutes(st, w, 5000, true)
+		want := (5000-core.SVO.TunnelEdgeM())/(v1WalkKmH(st, w)*1000.0/60.0) + core.MtkTrainMinutes()
+		if math.Abs(got-want) > 1e-9 {
+			t.Fatalf("tunnel walk = %v, want %v using TUNNEL_EDGE_M", got, want)
+		}
+		legacy := (5000-2010.0)/(v1WalkKmH(st, w)*1000.0/60.0) + core.MtkTrainMinutes()
+		if math.Abs(got-legacy) < 1e-9 {
+			t.Fatalf("tunnel walk still uses 2010 m: %v", got)
 		}
 	})
 
