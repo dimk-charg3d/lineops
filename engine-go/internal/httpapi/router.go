@@ -192,6 +192,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/events", r.v1Events)
 	mux.HandleFunc("GET /api/v1/access", r.v1Access)
 	mux.HandleFunc("POST /api/v1/access", r.v1Access)
+	r.registerV1Identity(mux)
 
 	// APK & idsig static paths with native Range support.
 	for _, apkPath := range []string{"/LineOps.apk", "/dist-apk/LineOps.apk", "/api/apk", "/LineOps.apk.idsig"} {
