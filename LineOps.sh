@@ -12,7 +12,7 @@
 #   ./LineOps.sh start --pg      PostgreSQL вместо SQLite
 #   ./LineOps.sh start --cached  каталог аэропортов только из public/airports, без сети при сборке
 #   ./LineOps.sh start --fast    без каталога аэропортов (аэропорты — из OpenStreetMap по запросу)
-#   ./LineOps.sh start --node    без Docker, на Node.js 22.13+
+#   ./LineOps.sh start --node    без Docker: Go-сервер смены + сайт на Node.js 22.13+
 #   ./LineOps.sh start --offline собрать также офлайн-файл LineOps.html
 #   ./LineOps.sh stop | status | logs
 #   --yes                        не спрашивать: ставить недостающее и запускать
@@ -424,7 +424,8 @@ node_stop() {
             rm -f "$pf"
         fi
     done
-    for p in $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
+    # Go-сервер и оставшиеся от миграции Node-процессы: чужие папки не трогаем
+    for p in $(pgrep -f '^\.lineops-run/bin/lineops-server' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
         if kill -0 "$p" 2>/dev/null; then
             if [[ "$OS" =~ MINGW|MSYS ]] || pid_is_ours "$p"; then pids+=("$p"); fi
         fi
@@ -475,23 +476,17 @@ run_node() {
     node_stop
     pick_node_port
     URL="http://localhost:${PORT}/"
-    say "Node.js $(node -v): проверка зависимостей и запуск…"
+    command -v go >/dev/null 2>&1 || die "Для сервера смены нужен Go 1.26+ (engine-go). Установите Go и запустите снова."
+    say "Node.js $(node -v), Go $(go version | awk '{print $3}'): проверка зависимостей и запуск…"
     [ -d node_modules ] || npm ci --no-audit --no-fund
-    [ -d server/node_modules ] || (cd server && npm ci --no-audit --no-fund)
 
     local need_build=0
     [ ! -f dist/index.html ] && need_build=1
-    [ ! -f server/build/engine.mjs ] && need_build=1
     [ -n "$FORCE_BUILD" ] && need_build=1
 
     if [ "$need_build" = 1 ]; then
-        say "Параллельная сборка веб-клиента и ядра смены…"
-        npm run build &
-        local pid_b=$!
-        npm run --silent build:engine >/dev/null 2>&1 &
-        local pid_e=$!
-        wait "$pid_b" || die "Ошибка при сборке веб-клиента (npm run build)."
-        wait "$pid_e" || die "Ошибка при сборке ядра (npm run build:engine)."
+        say "Сборка веб-клиента…"
+        npm run build || die "Ошибка при сборке веб-клиента (npm run build)."
     else
         say "Использую готовую сборку dist/ (для пересборки: ./LineOps.sh start --build)"
     fi
@@ -503,11 +498,16 @@ run_node() {
         npm run build:offline >/dev/null && cp dist-offline/LineOps.html dist/LineOps.html || warn "Офлайн-файл не собран: сайт и сервер это не затрагивает."
     fi
 
-    mkdir -p "$RUN_DIR"
+    mkdir -p "$RUN_DIR" "$RUN_DIR/bin"
     echo "$PORT" >"$RUN_DIR/web.port"
     echo "8787" >"$RUN_DIR/server.port"
-    # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-    # Node напрямую, без обёртки npm: в файле настоящий номер процесса, и stop его действительно останавливает
+    # Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws.
+    # Go-бинарник запускается напрямую: в pid-файле настоящий номер процесса, и stop его останавливает.
+    local srv_bin="$RUN_DIR/bin/lineops-server"
+    local srv_bin_abs="$PWD/$srv_bin"
+    say "Сборка сервера смены на Go…"
+    ( cd engine-go && go build -o "$srv_bin_abs" ./cmd/lineops-server ) \
+        || die "Ошибка при сборке сервера смены (engine-go/cmd/lineops-server)."
     local srv_db="${DATABASE_URL:-}"
     if [[ "$srv_db" == *"@db:"* ]] || [[ "$srv_db" == *"@db/"* ]]; then
         if nc -z 127.0.0.1 5432 2>/dev/null; then
@@ -517,9 +517,12 @@ run_node() {
             warn "PostgreSQL на 'db' доступен только внутри Docker Compose. Сервер смены запущен с SQLite."
         fi
     fi
-    ( export DATABASE_URL="$srv_db" LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-0}" LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-demo}"; setsid nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 & )
+    ( export DATABASE_URL="$srv_db" LINEOPS_PORT=8787 LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-0}" \
+        LINEOPS_ENGINEER_PIN="${LINEOPS_ENGINEER_PIN:-demo}" LINEOPS_DISPATCHER_PASSWORD="${LINEOPS_DISPATCHER_PASSWORD:-}" \
+        LINEOPS_CHIEF_PASSWORD="${LINEOPS_CHIEF_PASSWORD:-}" LINEOPS_DATA_KEY="${LINEOPS_DATA_KEY:-}"; \
+        setsid nohup "$srv_bin" >>"$RUN_DIR/server.log" 2>&1 & )
     sleep 0.5
-    local pid_srv; pid_srv="$(pgrep -f "node server/index\.mjs" 2>/dev/null | tail -1)"
+    local pid_srv; pid_srv="$(pgrep -f '^\.lineops-run/bin/lineops-server' 2>/dev/null | tail -1)"
     [ -n "$pid_srv" ] && echo "$pid_srv" >"$RUN_DIR/server.pid"
     # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
     ( setsid nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >>"$RUN_DIR/web.log" 2>&1 & )
@@ -551,7 +554,7 @@ status_all() {
         compose_detect
         if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db ps; else plain status; fi
     fi
-    [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Режим Node.js: работает (журналы — $RUN_DIR/)"
+    [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Локальный режим (Go + vite): работает (журналы — $RUN_DIR/)"
     if stt_running; then say "Голос копилота: Whisper на 127.0.0.1:$STT_PORT"; else say "Голос копилота: через браузер (Whisper не запущен)"; fi
     if lineproxy_running; then say "LineProxy туннель: работает на порту $LINEPROXY_PORT"; else say "LineProxy туннель: выключен"; fi
     if relay_running; then say "Туннель через VPS: работает"; fi
@@ -854,7 +857,7 @@ menu() {
             lines_left+=( "$(format_toggle 7 "Через VPS — мобильные извне" "$USE_RELAY")" )
             lines_left+=( "$(format_toggle 8 "Голос без интернета (Whisper)" "$STT")" )
             lines_left+=( "$(format_toggle 9 "PostgreSQL вместо SQLite" "$PG")" )
-            lines_left+=( "$(format_toggle 10 "Без Docker, на чистом Node.js" "$NODE_ONLY")" )
+            lines_left+=( "$(format_toggle 10 "Без Docker: Go-сервер + vite" "$NODE_ONLY")" )
             lines_left+=( "$(format_cycle 11 "Каталог:" "$airports_label")" )
             lines_left+=( "$(format_toggle 12 "Принудительная пересборка (--build)" "$FORCE_BUILD")" )
 
