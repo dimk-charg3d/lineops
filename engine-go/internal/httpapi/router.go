@@ -80,6 +80,9 @@ type deps struct {
 	// rotate, create, delete, room migration) so a concurrent lastUsedAt write
 	// cannot resurrect a rotated hash.
 	keyMu sync.Mutex
+
+	lastFixMu sync.Mutex
+	lastFixes map[string]v1LastFixRecord
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
@@ -211,6 +214,7 @@ func NewRouter(d Deps) http.Handler {
 	r.registerV1Calls(mux)
 	r.registerV1Vehicles(mux)
 	r.registerV1Faults(mux)
+	r.registerV1Workers(mux)
 
 	// APK & idsig static paths with native Range support.
 	for _, apkPath := range []string{"/LineOps.apk", "/dist-apk/LineOps.apk", "/api/apk", "/LineOps.apk.idsig"} {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+
+	"github.com/dimk-charg3d/lineops/engine-go/pkg/core"
 )
 
 // VDNKHGeo constants from src/constants/vdnkh.ts.
@@ -101,6 +103,18 @@ func (e *Engine) findFacility(id string) (AirportElement, bool) {
 	for _, el := range e.snapshot.State.CustomElements {
 		if el.ID == id && (el.Kind == "DUTY_STATION" || el.Kind == "HANGAR_BASE" || el.Kind == "PARKING" || el.Kind == "HANGAR") {
 			return el, true
+		}
+	}
+	if e.snapshot.State.AirfieldMode == "SVO" {
+		for _, f := range core.SVO.Data.Facilities {
+			if f.ID != id {
+				continue
+			}
+			kind := f.Type
+			if kind == "HANGAR" {
+				kind = "HANGAR_BASE"
+			}
+			return AirportElement{ID: f.ID, Label: f.Name, Code: f.Code, Kind: kind, X: f.X, Y: f.Y}, true
 		}
 	}
 	return AirportElement{}, false
