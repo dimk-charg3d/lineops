@@ -170,7 +170,7 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 			writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
 			return
 		}
-		d.addEvent(claims.Login, "login", map[string]any{"role": claims.Role}, claims.Room)
+		d.addEvent(claims.Login, "login", map[string]any{"role": claims.Role, "ip": clientIP(r, d.trusted)}, claims.Room)
 		issued, err := d.issue(claims)
 		if err != nil {
 			d.log.Printf("issue engineer token: %v", err)
