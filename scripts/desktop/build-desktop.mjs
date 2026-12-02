@@ -30,6 +30,8 @@ const OUT = path.join(ROOT, 'dist-desktop');
 const DIST_WEB = path.join(ROOT, 'dist');
 const BUILD_DIR = path.join(ROOT, 'build');
 const PKG_PATH = path.join(ROOT, 'package.json');
+const ENGINE_GO_DIR = path.join(ROOT, 'engine-go');
+const BIN_DIR = path.join(ROOT, 'bin');
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
 
 const VERSION = pkg.version || '1.0.0';
@@ -60,6 +62,22 @@ const targetWin = hasFlag('--win') || (!hasFlag('--linux') && isDist);
 const portableOnly = hasFlag('--portable');
 const packOnly = hasFlag('--pack-only');
 const skipIcons = hasFlag('--skip-icons');
+
+// Проверяем Go-тулчейн сразу: иначе сборка упадёт только после долгой
+// компиляции фронтенда. При --pack-only готовые бинарники не пересобираются.
+const goBinariesReady =
+  fs.existsSync(path.join(BIN_DIR, 'lineops-server')) &&
+  fs.existsSync(path.join(BIN_DIR, 'lineops-server.exe'));
+if (!packOnly || !goBinariesReady) {
+  try {
+    execFileSync('go', ['version'], { cwd: ENGINE_GO_DIR, stdio: 'pipe' });
+  } catch {
+    console.error(
+      'Ошибка: Go toolchain не найден. Установите Go >= 1.26 или соберите bin/lineops-server вручную.'
+    );
+    process.exit(1);
+  }
+}
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -94,6 +112,49 @@ if (!packOnly || !fs.existsSync(seedOut)) {
   execFileSync('node', ['scripts/desktop/seed-stand-db.mjs'], { cwd: ROOT, stdio: 'inherit' });
 }
 
+// 3a. Кросс-компиляция Go-бэкенда LineOps для Linux и Windows.
+// Node-сервер (server/index.mjs) в десктопный пакет больше не входит как бэкенд.
+function buildGoServerBinaries() {
+  const targets = [
+    { goos: 'linux', goarch: 'amd64', out: path.join(BIN_DIR, 'lineops-server'), label: 'linux/amd64' },
+    { goos: 'windows', goarch: 'amd64', out: path.join(BIN_DIR, 'lineops-server.exe'), label: 'windows/amd64' }
+  ];
+
+  if (packOnly && targets.every((t) => fs.existsSync(t.out))) {
+    console.log('Go-бинарники уже собраны (--pack-only), пересборка пропущена.');
+    return targets;
+  }
+
+  console.log('\nСборка Go-бэкенда LineOps (linux/amd64, windows/amd64)...');
+  try {
+    execFileSync('go', ['version'], { cwd: ENGINE_GO_DIR, stdio: 'pipe' });
+  } catch {
+    throw new Error(
+      'Go toolchain не найден. Установите Go >= 1.26 или соберите bin/lineops-server вручную.'
+    );
+  }
+
+  fs.mkdirSync(BIN_DIR, { recursive: true });
+  for (const target of targets) {
+    execFileSync(
+      'go',
+      ['build', '-trimpath', '-o', target.out, './cmd/lineops-server'],
+      {
+        cwd: ENGINE_GO_DIR,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          GOOS: target.goos,
+          GOARCH: target.goarch,
+          CGO_ENABLED: '0'
+        }
+      }
+    );
+    console.log(`  ${target.label} -> ${path.relative(ROOT, target.out)}`);
+  }
+  return targets;
+}
+
 // Функция сборки легковесных портативных архивов (tar.gz и zip)
 function buildPortablePackages() {
   console.log(`\nФормирование портативных пакетов LineOps v${VERSION} (дата: ${RELEASE_DATE})...`);
@@ -105,6 +166,9 @@ function buildPortablePackages() {
   fs.cpSync(DIST_WEB, path.join(stageDir, 'dist'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'desktop'), path.join(stageDir, 'desktop'), { recursive: true });
   fs.cpSync(BUILD_DIR, path.join(stageDir, 'build'), { recursive: true });
+  if (fs.existsSync(BIN_DIR)) {
+    fs.cpSync(BIN_DIR, path.join(stageDir, 'bin'), { recursive: true });
+  }
   if (fs.existsSync(path.join(ROOT, 'server'))) {
     fs.cpSync(path.join(ROOT, 'server'), path.join(stageDir, 'server'), {
       recursive: true,
@@ -225,6 +289,7 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
 }
 
 // Создаем портативные пакеты всегда при упаковке
+buildGoServerBinaries();
 buildPortablePackages();
 
 // 4. Попытка сборки нативных бинарников через electron-builder (если запущен не только --portable)
