@@ -69,7 +69,8 @@ services:
       interval: 2s
       timeout: 2s
       retries: 3
-      start_period: 1s
+      # Холодный старт (база + восстановление смен) не должен считаться провалом
+      start_period: 5s
     # До 5 смен одновременно, мессенджер LineTime и картинки маршрутов для бота
     mem_limit: 384m
     cpus: 0.5

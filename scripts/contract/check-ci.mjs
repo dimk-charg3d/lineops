@@ -28,36 +28,93 @@ const jobSection = (name, next) => {
 };
 const goJob = jobSection('go', 'images');
 
-check('ci: go job missing', goJob.length > 0);
-check('ci: go job builds ./cmd/lineops-server', goJob.includes('./cmd/lineops-server'),
-  'add CGO_ENABLED=0 go build ... ./cmd/lineops-server');
-check('ci: go job still builds ./cmd/lineops-engine', goJob.includes('./cmd/lineops-engine'),
+// Collect the actual commands of every `run:` step. A YAML comment that merely
+// mentions `go build ./cmd/lineops-server` must not satisfy the guard, so the
+// assertions below look only at what CI would execute (shell comments stripped).
+const stripShellComment = line => line.replace(/(^|\s)#.*$/, '');
+const runCommands = section => {
+  const lines = section.split('\n');
+  const commands = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = /^(\s*)(?:-\s+)?run:\s*(.*)$/.exec(lines[i]);
+    if (!match) continue;
+    const keyIndent = match[1].length;
+    const inline = match[2].trim();
+    if (inline && !/^[|>][-+]?$/.test(inline)) {
+      commands.push(stripShellComment(inline));
+      continue;
+    }
+    // Block scalar (`run: |`): take the indented lines, skipping the next key.
+    const block = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const line = lines[j];
+      if (line.trim() === '') {
+        block.push('');
+        continue;
+      }
+      const indent = line.match(/^\s*/)[0].length;
+      if (indent <= keyIndent) break;
+      block.push(stripShellComment(line.trim()));
+    }
+    commands.push(block.join('\n').trim());
+    i = j - 1;
+  }
+  return commands.filter(Boolean);
+};
+const goRuns = runCommands(goJob);
+const runMatches = re => goRuns.some(command => re.test(command));
+
+check('ci: go job builds ./cmd/lineops-server',
+  runMatches(/(^|\s)go\s+build\b[^\n]*\.\/cmd\/lineops-server/),
+  'add a run: step with CGO_ENABLED=0 go build ... ./cmd/lineops-server');
+check('ci: go job still builds ./cmd/lineops-engine',
+  runMatches(/(^|\s)go\s+build\b[^\n]*\.\/cmd\/lineops-engine/),
   'the engine is a separate artifact and must keep building');
-check('ci: go job runs go test -race', /go test\s+-race\b/.test(goJob),
+check('ci: go job runs go test -race',
+  runMatches(/(^|\s)go\s+test\b[^\n]*\s-race(\s|$)/),
   'race detector is required for the Go server');
 
 // --- Production images must not fall back to the Node server ----------------
+// Match the Node binary next to server/index.mjs in any argv form:
+// shell (`node server/index.mjs`), exec form (`["node", "server/index.mjs"]`),
+// with a path (`/usr/bin/node`) or flags in between.
+const runsNodeServer = text => text.split('\n').some(raw => {
+  const tokens = stripShellComment(raw).match(/"[^"]*"|'[^']*'|[^\s,;\[\]{}()]+/g) || [];
+  const argv = tokens.map(token => token.replace(/^["']|["']$/g, ''));
+  const isNode = token => /(^|\/)(node|nodejs)(\.exe)?$/i.test(token);
+  return argv.some((token, i) => isNode(token)
+    && argv.slice(i + 1).some(arg => arg === 'server/index.mjs' || arg.endsWith('/server/index.mjs')));
+});
+
 const productionFiles = [
   'Dockerfile',
   'docker-compose.yml',
   'deploy/docker-compose.prod.yml',
 ];
 for (const file of productionFiles) {
-  const text = read(file);
-  check(`${file}: runs node server/index.mjs`, !/node\s+server\/index\.mjs/.test(text));
+  check(`${file}: runs node server/index.mjs`, !runsNodeServer(read(file)));
 }
-check('.github/workflows/images.yml: builds a Node server image',
-  !/node\s+server\/index\.mjs/.test(workflow));
+check('.github/workflows/images.yml: builds a Node server image', !runsNodeServer(workflow));
 
 // --- Dockerfile api stage: Go binary, version args and a health probe -------
 const dockerfile = read('Dockerfile');
-const apiStart = dockerfile.indexOf(' AS api');
-const apiEnd = dockerfile.indexOf('\n# ──', apiStart + 1);
-const apiStage = apiStart === -1 ? '' : dockerfile.slice(apiStart, apiEnd === -1 ? undefined : apiEnd);
+const stage = name => {
+  const start = dockerfile.indexOf(` AS ${name}`);
+  if (start === -1) return '';
+  const end = dockerfile.indexOf('\n# ──', start + 1);
+  return dockerfile.slice(start, end === -1 ? undefined : end);
+};
+const apiStage = stage('api');
+const goBuildStage = stage('go-build');
 
 check('Dockerfile: api stage missing', apiStage.length > 0);
-check('Dockerfile: api stage builds ./cmd/lineops-server',
-  dockerfile.includes('./cmd/lineops-server'));
+// The go-build stage must compile the server, and the api stage must copy that
+// binary: a build in an unrelated stage cannot satisfy the api image.
+check('Dockerfile: go-build stage builds ./cmd/lineops-server',
+  /RUN\b[^\n]*\bgo\s+build\b[^\n]*\.\/cmd\/lineops-server/.test(goBuildStage));
+check('Dockerfile: api stage copies the Go server binary',
+  /COPY\s+--from=go-build\s+\/out\/lineops-server\b/.test(apiStage));
 check('Dockerfile: api stage CMD is lineops-server',
   /CMD\s+\[\s*"lineops-server"\s*\]/.test(apiStage));
 check('Dockerfile: api stage wires LINEOPS_VERSION to the process',
