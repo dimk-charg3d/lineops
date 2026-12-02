@@ -560,7 +560,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if s.FaultCatalog.Overrides == nil {
 			s.FaultCatalog.Overrides = make(map[string]json.RawMessage)
 		}
-		s.FaultCatalog.Overrides[p.FaultID] = p.Patch
+		s.FaultCatalog.Overrides[p.FaultID] = mergeFaultCatalogPatch(s.FaultCatalog.Overrides[p.FaultID], p.Patch)
 		e.touch()
 		return nil
 
@@ -588,19 +588,39 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if p.FaultID == "" {
 			return CommandError("bad_fault")
 		}
-		delete(s.FaultCatalog.Overrides, p.FaultID)
+		// Node removeCatalogFault(): a custom entry is dropped, a base
+		// position is hidden by merging {hidden:true} into its override, and
+		// an unknown id is a no-op (src/engine/ShiftEngine.ts:3040-3046).
 		kept := s.FaultCatalog.Custom[:0]
+		removedCustom := false
 		for _, item := range s.FaultCatalog.Custom {
 			var head struct {
 				ID string `json:"id"`
 			}
 			if json.Unmarshal(item, &head) == nil && head.ID == p.FaultID {
+				removedCustom = true
 				continue
 			}
 			kept = append(kept, item)
 		}
-		s.FaultCatalog.Custom = kept
-		e.touch()
+		if removedCustom {
+			s.FaultCatalog.Custom = kept
+			delete(s.FaultCatalog.Overrides, p.FaultID)
+			e.touch()
+			return nil
+		}
+		for _, base := range BuiltinFaults() {
+			if base.ID != p.FaultID {
+				continue
+			}
+			if s.FaultCatalog.Overrides == nil {
+				s.FaultCatalog.Overrides = make(map[string]json.RawMessage)
+			}
+			hidden := json.RawMessage(`{"hidden":true}`)
+			s.FaultCatalog.Overrides[p.FaultID] = mergeFaultCatalogPatch(s.FaultCatalog.Overrides[p.FaultID], hidden)
+			e.touch()
+			return nil
+		}
 		return nil
 
 	case CmdResetFaultCatalog:
@@ -650,9 +670,16 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if req.ID == "" {
 			req.ID = e.nextID("req")
 		}
+		for _, existing := range s.Requests {
+			if existing.ID == req.ID {
+				return nil
+			}
+		}
 		req.Status = "NEW"
 		req.ReportedAtSimSec = s.SimClockSec
-		s.Requests = append(s.Requests, req)
+		// Node prepends: the newest request is first in getState().requests
+		// (src/engine/ShiftEngine.ts:3129).
+		s.Requests = append([]DefectRequest{req}, s.Requests...)
 		e.touch()
 		return nil
 
@@ -663,6 +690,9 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		}](cmd.Payload)
 		if err != nil {
 			return err
+		}
+		if p.RequestID == "" || strings.TrimSpace(p.Reason) == "" {
+			return CommandError("bad_command")
 		}
 		for i := range s.Requests {
 			if s.Requests[i].ID == p.RequestID && s.Requests[i].Status == "NEW" {
@@ -1160,8 +1190,30 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 		task.AwaitingApproval = &tTrue
 		task.WaitingReason = "Ждёт решения диспетчера: одобрить бригаду"
 	}
+	// Node submitTask() marks the source request ACCEPTED as part of the same
+	// CREATE_CALL (src/engine/ShiftEngine.ts:3149-3153), so one state snapshot
+	// has both the new call and the decided request.
+	requestIndex := -1
+	if task.RequestID != "" {
+		for i := range s.Requests {
+			if s.Requests[i].ID == task.RequestID && s.Requests[i].Status == "NEW" {
+				requestIndex = i
+				break
+			}
+		}
+		if requestIndex < 0 {
+			return CommandError("unknown_request")
+		}
+	}
 	s.Tasks = append(s.Tasks, task)
 	s.AllHistoricalTasks = append(s.AllHistoricalTasks, task)
+	if requestIndex >= 0 {
+		r := &s.Requests[requestIndex]
+		r.Status = "ACCEPTED"
+		r.TaskID = task.ID
+		nowSim := s.SimClockSec
+		r.DecidedAtSimSec = &nowSim
+	}
 	e.touch()
 	return nil
 }

@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
@@ -83,6 +86,11 @@ func TestV1FaultsAndRequests(t *testing.T) {
 
 		dup := v1Req(t, h, http.MethodPost, "/api/v1/faults", token, nil, faultBody)
 		v1WantError(t, dup, http.StatusConflict, "fault_exists")
+
+		empty := v1Req(t, h, http.MethodPost, "/api/v1/faults", token, nil, map[string]any{
+			"id": "", "name": "Пустой идентификатор", "ata": "29", "category": "B1",
+		})
+		v1WantError(t, empty, http.StatusBadRequest, "bad_fault")
 	})
 
 	t.Run("list and get fault", func(t *testing.T) {
@@ -117,6 +125,48 @@ func TestV1FaultsAndRequests(t *testing.T) {
 		}
 		if body["part"] != nil {
 			t.Fatalf("part = %v, want null", body["part"])
+		}
+	})
+
+	t.Run("patch merges repeated overrides", func(t *testing.T) {
+		first := v1Req(t, h, http.MethodPatch, "/api/v1/faults/fault_hyd_pump", token, nil, map[string]any{
+			"priority": "ROUTINE",
+		})
+		if first.Code != http.StatusOK || v1Body(t, first)["priority"] != "ROUTINE" {
+			t.Fatalf("first patch = %d: %s", first.Code, first.Body.String())
+		}
+		second := v1Req(t, h, http.MethodPatch, "/api/v1/faults/fault_hyd_pump", token, nil, map[string]any{
+			"mel": "B",
+		})
+		if second.Code != http.StatusOK {
+			t.Fatalf("second patch = %d: %s", second.Code, second.Body.String())
+		}
+		body := v1Body(t, second)
+		if body["priority"] != "ROUTINE" || body["mel"] != "B" {
+			t.Fatalf("merged patch lost earlier fields: %v", body)
+		}
+		get := v1Req(t, h, http.MethodGet, "/api/v1/faults/fault_hyd_pump", token, nil, nil)
+		read := v1Body(t, get)
+		if read["priority"] != "ROUTINE" || read["mel"] != "B" {
+			t.Fatalf("stored override = %v", read)
+		}
+	})
+
+	t.Run("fault search synonyms", func(t *testing.T) {
+		lift := v1Req(t, h, http.MethodGet, "/api/v1/faults?q=Подъёмник", token, nil, nil)
+		if lift.Code != http.StatusOK {
+			t.Fatalf("search lift = %d: %s", lift.Code, lift.Body.String())
+		}
+		if !v1ContainsString(v1FaultListIDs(t, v1Body(t, lift)), "fault_aileron_play") {
+			t.Fatalf("Подъёмник did not find LIFT positions: %v", v1Body(t, lift)["items"])
+		}
+		hyd := v1Req(t, h, http.MethodGet, "/api/v1/faults?q=гидросистем", token, nil, nil)
+		if !v1ContainsString(v1FaultListIDs(t, v1Body(t, hyd)), "fault_hyd_pump") {
+			t.Fatalf("гидросистем did not find ATA 29 positions: %v", v1Body(t, hyd)["items"])
+		}
+		leak := v1Req(t, h, http.MethodGet, "/api/v1/faults?q=гидравлика", token, nil, nil)
+		if !v1ContainsString(v1FaultListIDs(t, v1Body(t, leak)), "fault_hydraulic_leak_gear") {
+			t.Fatalf("гидравлика did not find hydraulic positions: %v", v1Body(t, leak)["items"])
 		}
 	})
 
@@ -181,6 +231,23 @@ func TestV1FaultsAndRequests(t *testing.T) {
 		v1WantError(t, readd, http.StatusBadRequest, "bad_fault")
 	})
 
+	t.Run("WS remove fault hides and keeps override", func(t *testing.T) {
+		raw, _ := json.Marshal(map[string]any{"type": "REMOVE_FAULT", "faultId": "fault_hyd_pump"})
+		if err := room.Host.DispatchJSON(raw); err != nil {
+			t.Fatalf("dispatch REMOVE_FAULT: %v", err)
+		}
+		gone := v1Req(t, h, http.MethodGet, "/api/v1/faults/fault_hyd_pump", token, nil, nil)
+		v1WantError(t, gone, http.StatusNotFound, "unknown_fault")
+		st := room.Host.State()
+		var patch map[string]any
+		if err := json.Unmarshal(st.FaultCatalog.Overrides["fault_hyd_pump"], &patch); err != nil {
+			t.Fatalf("override not stored: %v", err)
+		}
+		if patch["hidden"] != true || patch["priority"] != "ROUTINE" || patch["mel"] != "B" {
+			t.Fatalf("override = %v, want hidden + earlier patch", patch)
+		}
+	})
+
 	var requestID, acceptedCallID string
 	t.Run("create request and duplicate externalRef", func(t *testing.T) {
 		body := map[string]any{
@@ -226,6 +293,36 @@ func TestV1FaultsAndRequests(t *testing.T) {
 		}
 	})
 
+	t.Run("request list is newest first", func(t *testing.T) {
+		makeReq := func(ref string) string {
+			rec := v1Req(t, h, http.MethodPost, "/api/v1/requests", token, nil, map[string]any{
+				"source": "PILOT", "stand": "1A", "text": "Очередь заявок " + ref,
+				"externalRef": ref,
+			})
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create %s = %d: %s", ref, rec.Code, rec.Body.String())
+			}
+			id, _ := v1Body(t, rec)["id"].(string)
+			return id
+		}
+		older := makeReq("EXT-T10-ORDER-A")
+		newer := makeReq("EXT-T10-ORDER-B")
+		list := v1Req(t, h, http.MethodGet, "/api/v1/requests?state=NEW", token, nil, nil)
+		ids := v1FaultListIDs(t, v1Body(t, list))
+		olderAt, newerAt := -1, -1
+		for i, id := range ids {
+			if id == older {
+				olderAt = i
+			}
+			if id == newer {
+				newerAt = i
+			}
+		}
+		if newerAt < 0 || olderAt < 0 || newerAt >= olderAt {
+			t.Fatalf("request order = %v (older %d, newer %d)", ids, olderAt, newerAt)
+		}
+	})
+
 	t.Run("accept request creates call", func(t *testing.T) {
 		rec := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+requestID+"/accept", token, nil, map[string]any{
 			"faultId": "fault_tire_pressure",
@@ -250,6 +347,23 @@ func TestV1FaultsAndRequests(t *testing.T) {
 		if view["callState"] == "" {
 			t.Fatalf("accepted request callState missing: %v", view)
 		}
+		// The same engine snapshot must contain both the call and the decided
+		// request: acceptance is part of CmdCreateCall, not a later mutation.
+		st := room.Host.State()
+		decided := false
+		for _, req := range st.Requests {
+			if req.ID == requestID {
+				decided = req.Status == "ACCEPTED" && req.TaskID == acceptedCallID
+			}
+		}
+		if !decided || v1FindTask(st, acceptedCallID) == nil {
+			t.Fatalf("post-accept snapshot request=%v call=%v", st.Requests, v1FindTask(st, acceptedCallID) != nil)
+		}
+
+		reject := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+requestID+"/reject", token, nil, map[string]any{
+			"reason": "поздно",
+		})
+		v1WantError(t, reject, http.StatusNotFound, "unknown_request")
 	})
 
 	t.Run("reject request", func(t *testing.T) {
@@ -261,6 +375,10 @@ func TestV1FaultsAndRequests(t *testing.T) {
 			t.Fatalf("create reject request = %d: %s", created.Code, created.Body.String())
 		}
 		id, _ := v1Body(t, created)["id"].(string)
+		for _, reasonBody := range []map[string]any{{}, {"reason": "   "}} {
+			bad := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+id+"/reject", token, nil, reasonBody)
+			v1WantError(t, bad, http.StatusBadRequest, "bad_command")
+		}
 		rec := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+id+"/reject", token, nil, map[string]any{
 			"reason": "Не по адресу смены",
 		})
@@ -272,10 +390,15 @@ func TestV1FaultsAndRequests(t *testing.T) {
 			t.Fatalf("rejected request = %v", view)
 		}
 
-		again := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+id+"/accept", token, nil, map[string]any{
-			"faultId": "fault_tire_pressure",
+		again := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+id+"/reject", token, nil, map[string]any{
+			"reason": "Повтор",
 		})
 		v1WantError(t, again, http.StatusNotFound, "unknown_request")
+
+		acceptAgain := v1Req(t, h, http.MethodPost, "/api/v1/requests/"+id+"/accept", token, nil, map[string]any{
+			"faultId": "fault_tire_pressure",
+		})
+		v1WantError(t, acceptAgain, http.StatusNotFound, "unknown_request")
 	})
 
 	t.Run("unknown ids", func(t *testing.T) {
@@ -294,6 +417,10 @@ func TestV1FaultsAndRequests(t *testing.T) {
 			rec := v1Req(t, h, tc.method, tc.path, token, nil, tc.body)
 			v1WantError(t, rec, http.StatusNotFound, tc.code)
 		}
+		missing := v1Req(t, h, http.MethodGet, "/api/v1/requests/no-such-request", token, nil, nil)
+		if msg := v1WantError(t, missing, http.StatusNotFound, "unknown_request")["message"]; msg != "Такой заявки нет" {
+			t.Fatalf("unknown_request message = %v", msg)
+		}
 	})
 
 	t.Run("request validation", func(t *testing.T) {
@@ -309,6 +436,18 @@ func TestV1FaultsAndRequests(t *testing.T) {
 			"source": "PILOT", "stand": "1A", "text": "ok",
 		})
 		v1WantError(t, badText, http.StatusBadRequest, "bad_text")
+
+		long := v1Req(t, h, http.MethodPost, "/api/v1/requests", token, nil, map[string]any{
+			"source": "PILOT", "stand": "1A", "text": strings.Repeat("я", 600),
+			"externalRef": "EXT-T10-LONG",
+		})
+		if long.Code != http.StatusCreated {
+			t.Fatalf("long text = %d: %s", long.Code, long.Body.String())
+		}
+		text, _ := v1Body(t, long)["text"].(string)
+		if utf8.RuneCountInString(text) != 500 || !utf8.ValidString(text) {
+			t.Fatalf("long text runes = %d valid=%v", utf8.RuneCountInString(text), utf8.ValidString(text))
+		}
 	})
 
 	t.Run("scope failures", func(t *testing.T) {
