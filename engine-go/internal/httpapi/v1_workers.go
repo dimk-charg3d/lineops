@@ -341,12 +341,7 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 		if phone != "" {
 			worker["phone"] = phone
 		}
-		if number != "" {
-			worker["employeeNumber"] = number
-		}
-		if responds, _ := body["respondsViaApi"].(bool); responds {
-			worker["externalAck"] = true
-		}
+		respondsAck, _ := body["respondsViaApi"].(bool)
 		if groups, ok := body["aircraftGroups"].([]any); ok {
 			for _, group := range groups {
 				if _, known := v1AircraftTypesByGroup[v1Str(group)]; !known {
@@ -387,6 +382,29 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 		if hired == "" {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
 			return 0, nil, false
+		}
+		// Node hires first, then applies the employee number/API flag with a
+		// second UPDATE_WORKER command (server/integration/api.mjs:1246-1248).
+		if number != "" || respondsAck {
+			updates := map[string]any{}
+			if number != "" {
+				updates["employeeNumber"] = number
+			}
+			if respondsAck {
+				updates["externalAck"] = true
+			}
+			updRaw, _ := json.Marshal(map[string]any{
+				"type": string(engine.CmdUpdateWorker), "workerId": hired, "updates": updates,
+			})
+			rejected, err := room.Host.ExecuteExternal(actor, role, updRaw)
+			if rejected != "" {
+				d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+				return 0, nil, false
+			}
+			if err != nil {
+				d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+				return 0, nil, false
+			}
 		}
 		return http.StatusCreated, v1WorkerAfter(room, hired), true
 	})
