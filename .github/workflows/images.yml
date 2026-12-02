@@ -71,7 +71,11 @@ jobs:
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-engine
+      # Ядро и живой сервер собираются отдельно: сервер — то, что уходит в образ api
+      - name: Сборка ядра
+        run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-engine
+      - name: Сборка сервера
+        run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-server
 
   images:
     runs-on: ubuntu-latest
