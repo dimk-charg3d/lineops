@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,5 +223,74 @@ func TestDispatchGPSMCCPhantomEmergencyAndScenarios(t *testing.T) {
 	}
 	if len(eng.State().DeferredDefects) != 1 || eng.State().DeferredDefects[0].Mel != "C" {
 		t.Fatalf("expected 1 MEL C deferred defect, got %+v", eng.State().DeferredDefects)
+	}
+}
+
+func TestGPSPhoneFixKeepsTenMeterFloor(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	workers := eng.State().Workers
+	if len(workers) == 0 {
+		t.Fatal("no workers in golden snapshot")
+	}
+	workerID := workers[0].ID
+	now := time.Now().UnixMilli()
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdGPSFix,
+		Payload: []byte(fmt.Sprintf(`{"workerId":%q,"x":50,"y":50,"accuracyM":10,"atMs":%d}`, workerID, now)),
+	}); err != nil {
+		t.Fatalf("first phone fix: %v", err)
+	}
+	// 8 m in 100 ms is 80 m/s, but the phone/WebSocket engine path keeps the
+	// 10 m floor and must accept this jitter. The API layer rejects it.
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdGPSFix,
+		Payload: []byte(fmt.Sprintf(`{"workerId":%q,"x":50.2,"y":50,"accuracyM":10,"atMs":%d}`, workerID, now+100)),
+	}); err != nil {
+		t.Fatalf("phone jitter must be accepted by the engine: %v", err)
+	}
+}
+
+func TestClosureIDsUseNodeFormat(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdAddClosure,
+		Payload: []byte(`{"kind":"ROAD","targets":["EDGE-CL-1"],"label":"x","reason":"y"}`),
+	}); err != nil {
+		t.Fatalf("ADD_CLOSURE: %v", err)
+	}
+	closures := eng.State().Closures
+	if len(closures) != 1 || closures[0].ID != "CL-1" {
+		t.Fatalf("ADD_CLOSURE id = %+v", closures)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdCreateCall,
+		Payload: []byte(`{"task":{"id":"T-CL-ROUTE","standId":"MS-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`),
+	}); err != nil {
+		t.Fatalf("CREATE_CALL: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdCloseOnRoute,
+		Payload: []byte(`{"taskId":"T-CL-ROUTE"}`),
+	}); err != nil {
+		t.Fatalf("CLOSE_ON_ROUTE: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdRunScenario,
+		Payload: []byte(`{"scenarioId":"closure"}`),
+	}); err != nil {
+		t.Fatalf("RUN_SCENARIO closure: %v", err)
+	}
+	for _, closure := range eng.State().Closures {
+		if !strings.HasPrefix(closure.ID, "CL-") || strings.Contains(closure.ID, "000") {
+			t.Fatalf("closure id %q is not CL-<seq>", closure.ID)
+		}
 	}
 }

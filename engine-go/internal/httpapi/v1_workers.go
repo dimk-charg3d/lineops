@@ -54,6 +54,13 @@ var (
 	v1TrackVehStripRe  = regexp.MustCompile(`^[a-z]+[-_]?`)
 )
 
+// v1LastFixRecord mirrors the last GPS point host.positionFix keeps for the
+// no-floor API outlier check. Phone/WebSocket fixes only pass through the engine.
+type v1LastFixRecord struct {
+	X, Y float64
+	AtMs int64
+}
+
 var v1WorkerStateNames = map[string]string{
 	"FREE_STATIONARY":   "AVAILABLE",
 	"FREE_PATROLLING":   "AVAILABLE",
@@ -892,6 +899,32 @@ func (d *deps) v1WorkerPositionFix(room *hub.Room, workerID string, p map[string
 	if hasAt && !allowStale && st.AirfieldMode != "VDNKH" && d.Now().UnixMilli()-atMs > 5*60*1000 {
 		return "stale_fix"
 	}
+	fixAt := d.Now().UnixMilli()
+	if hasAt {
+		fixAt = atMs
+	}
+	key := room.Code + "\x00" + workerID
+	d.lastFixMu.Lock()
+	prev, hasPrev := d.lastFixes[key]
+	d.lastFixMu.Unlock()
+	if hasPrev {
+		if fixAt < prev.AtMs {
+			return "stale_fix"
+		}
+		dtSec := math.Max(0.1, float64(fixAt-prev.AtMs)/1000.0)
+		if dtSec < 300 {
+			sx, sy := 40.0, 28.0
+			if st.AirfieldMode == "VDNKH" {
+				sx, sy = 22.0, 15.4
+			}
+			distM := math.Hypot((x-prev.X)*sx, (y-prev.Y)*sy)
+			// Node's host positionFix has no 10 m floor (the engine floor is for
+			// phone/WebSocket fixes only).
+			if distM/dtSec > 60.0 {
+				return "outlier_speed"
+			}
+		}
+	}
 	cmd := map[string]any{
 		"type": engine.CmdGPSFix, "workerId": workerID,
 		"x": x, "y": y, "accuracyM": acc,
@@ -906,6 +939,12 @@ func (d *deps) v1WorkerPositionFix(room *hub.Room, workerID string, p map[string
 	if err := room.Host.DispatchJSON(raw); err != nil {
 		return err.Error()
 	}
+	d.lastFixMu.Lock()
+	if d.lastFixes == nil {
+		d.lastFixes = map[string]v1LastFixRecord{}
+	}
+	d.lastFixes[key] = v1LastFixRecord{X: x, Y: y, AtMs: fixAt}
+	d.lastFixMu.Unlock()
 	return ""
 }
 

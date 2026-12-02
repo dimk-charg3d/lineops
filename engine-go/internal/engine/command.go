@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var workerRatingDateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 // CommandError is a wire error code from server/host.mjs COMMAND_ERROR_TEXT.
 type CommandError string
@@ -476,7 +479,9 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if p.ID == "" || p.X < 0 || p.X > 100 || p.Y < 0 || p.Y > 100 {
+		if p.ID == "" || p.X < 0 || p.X > 100 || p.Y < 0 || p.Y > 100 ||
+			strings.TrimSpace(p.AircraftType) == "" || len(p.AircraftType) > 60 ||
+			strings.ContainsAny(p.AircraftType, "<>") {
 			return CommandError("bad_phantom")
 		}
 		if len(s.Phantoms) >= 20 {
@@ -944,12 +949,14 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			ID:          fmt.Sprintf("CL-%d", e.closureSeq),
 			Kind:        p.Kind,
 			Targets:     targets,
-			For:         who,
 			Label:       p.Label,
 			Reason:      p.Reason,
 			FromSimSec:  s.SimClockSec,
 			UntilSimSec: until,
 			Source:      p.Source,
+		}
+		if who != "ALL" {
+			closure.For = who
 		}
 		if len(p.SourceDetail) > 0 && string(p.SourceDetail) != "null" {
 			closure.SourceDetail = append(json.RawMessage(nil), p.SourceDetail...)
@@ -988,7 +995,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		}
 		e.closureSeq++
 		s.Closures = append(s.Closures, Closure{
-			ID:         fmt.Sprintf("CL-%04d", e.closureSeq),
+			ID:         fmt.Sprintf("CL-%d", e.closureSeq),
 			Kind:       "ROAD",
 			Targets:    []string{t.StandID},
 			Label:      "Перекрытие на маршруте к " + t.StandLabel,
@@ -1201,6 +1208,28 @@ func canRemoveWorker(w *Worker) bool {
 		return false
 	}
 	return w.Status == "FREE_STATIONARY" || w.Status == "FREE_PATROLLING"
+}
+
+// validAircraftRatings mirrors the WORKER_EDITABLE.ratings validator from
+// server/host.mjs:395-396.
+func validAircraftRatings(ratings []AircraftRating) bool {
+	if len(ratings) < 1 || len(ratings) > 6 {
+		return false
+	}
+	for _, rating := range ratings {
+		if len(rating.AircraftTypes) > 20 {
+			return false
+		}
+		for _, aircraftType := range rating.AircraftTypes {
+			if len(aircraftType) > 40 {
+				return false
+			}
+		}
+		if !workerRatingDateRe.MatchString(rating.ValidUntil) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) createCall(task OtoTask, auto bool) error {
@@ -1662,17 +1691,15 @@ func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
 				w.ExternalAck = &value
 			}
 		case "ratings":
-			// Node stores whatever the caller sent, but the typed Go state can
-			// only hold an aircraft-rating array. Non-arrays are accepted and
-			// leave the rating untouched.
 			raw, err := json.Marshal(v)
 			if err != nil {
 				return CommandError("bad_worker_update")
 			}
 			var ratings []AircraftRating
-			if json.Unmarshal(raw, &ratings) == nil {
-				w.Ratings = &ratings
+			if json.Unmarshal(raw, &ratings) != nil || !validAircraftRatings(ratings) {
+				return CommandError("bad_worker_update")
 			}
+			w.Ratings = &ratings
 		case "offShift":
 			if b, ok := v.(bool); ok {
 				w.OffShift = &b
