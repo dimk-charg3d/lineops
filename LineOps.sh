@@ -17,7 +17,7 @@
 #   ./LineOps.sh stop | status | logs
 #   --yes                        не спрашивать: ставить недостающее и запускать
 #
-# Порядок: Docker (нет — предложит поставить) → Node.js 22.13+ → офлайн-файл или демо.
+# Порядок: Docker (нет — предложит поставить) → Node.js 22.13+ и Go 1.26+ → офлайн-файл или демо.
 # Порт: LINEOPS_PORT, иначе 80, а если занят — первый свободный из 8080, 8081, 8090.
 # Бот в Telegram — переменными LINEOPS_TELEGRAM_TOKEN и LINEOPS_TELEGRAM_OWNER (.env).
 # ==============================================================================
@@ -224,8 +224,8 @@ lineproxy_start() {
     mkdir -p "$RUN_DIR"
     local lp_cfg="$RUN_DIR/lineproxy.json"
     local upstream="$URL"
-    # Сайт на Node.js только раздаёт страницы, сервер смены слушает отдельно
-    if [ "${MODE:-}" = "Node.js" ]; then upstream="http://127.0.0.1:8787/"; fi
+    # Сайт (vite preview) только раздаёт страницы, Go-сервер смены слушает отдельно
+    if [ "${MODE:-}" = "Go" ] || [ "${MODE:-}" = "Node.js" ]; then upstream="http://127.0.0.1:8787/"; fi
     local host="${LINEPROXY_HOST:-}"
     # Адрес берётся при каждом запуске: на другой сети (Wi-Fi площадки) QR должен вести на новый адрес
     [ -n "$host" ] || host="$(lineproxy_lan_host)"
@@ -413,6 +413,11 @@ pid_is_ours() {
     cwd="$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
     [ "$cwd" = "$PWD" ]
 }
+# Go-бинарник могли запустить как .lineops-run/..., ./... или абсолютным путём;
+# pid_is_ours отсекает такие же серверы из соседних worktree.
+go_server_pids() {
+    pgrep -f '^([^ ]*/)?\.lineops-run/bin/lineops-server( |$)' 2>/dev/null || true
+}
 # Останавливает сервер и сайт, включая оставшиеся от прошлых запусков: иначе новый сервер
 # не займёт порт 8787, а на экране останется старый код
 node_stop() {
@@ -425,7 +430,7 @@ node_stop() {
         fi
     done
     # Go-сервер и оставшиеся от миграции Node-процессы: чужие папки не трогаем
-    for p in $(pgrep -f '^\.lineops-run/bin/lineops-server' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
+    for p in $(go_server_pids) $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null) $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null); do
         if kill -0 "$p" 2>/dev/null; then
             if [[ "$OS" =~ MINGW|MSYS ]] || pid_is_ours "$p"; then pids+=("$p"); fi
         fi
@@ -522,12 +527,14 @@ run_node() {
         LINEOPS_CHIEF_PASSWORD="${LINEOPS_CHIEF_PASSWORD:-}" LINEOPS_DATA_KEY="${LINEOPS_DATA_KEY:-}"; \
         setsid nohup "$srv_bin" >>"$RUN_DIR/server.log" 2>&1 & )
     sleep 0.5
-    local pid_srv; pid_srv="$(pgrep -f '^\.lineops-run/bin/lineops-server' 2>/dev/null | tail -1)"
+    # Только процессы из этой папки: иначе stop одного worktree убил бы сервер соседнего
+    local pid_srv="" pid_web="" p
+    for p in $(go_server_pids); do pid_is_ours "$p" && pid_srv="$p"; done
     [ -n "$pid_srv" ] && echo "$pid_srv" >"$RUN_DIR/server.pid"
     # Все адреса: телефоны инженеров в той же сети открывают сайт по адресу ноутбука
     ( setsid nohup node node_modules/vite/bin/vite.js preview --host 0.0.0.0 --port "$PORT" --strictPort >>"$RUN_DIR/web.log" 2>&1 & )
     sleep 0.5
-    local pid_web; pid_web="$(pgrep -f "node node_modules/vite/bin/vite\.js preview" 2>/dev/null | tail -1)"
+    for p in $(pgrep -f "node node_modules/vite/bin/vite\.js preview" 2>/dev/null); do pid_is_ours "$p" && pid_web="$p"; done
     [ -n "$pid_web" ] && echo "$pid_web" >"$RUN_DIR/web.pid"
     wait_http "$URL" || { warn "Сайт не ответил: см. $RUN_DIR/web.log"; return 1; }
     if wait_http "${URL}api/health" 30; then API="сервер смены отвечает"
@@ -554,7 +561,18 @@ status_all() {
         compose_detect
         if [ ${#COMPOSE[@]} -gt 0 ]; then "${COMPOSE[@]}" --profile db ps; else plain status; fi
     fi
-    [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null && say "Локальный режим (Go + vite): работает (журналы — $RUN_DIR/)"
+    local go_pid="" p
+    [ -f "$RUN_DIR/server.pid" ] && go_pid="$(cat "$RUN_DIR/server.pid" 2>/dev/null || true)"
+    if [ -z "$go_pid" ] || ! kill -0 "$go_pid" 2>/dev/null; then
+        go_pid=""
+        for p in $(go_server_pids); do pid_is_ours "$p" && go_pid="$p"; done
+    fi
+    if [ -n "$go_pid" ]; then say "Go-сервер смены: работает (pid $go_pid, порт 8787, журнал — $RUN_DIR/server.log)"
+    elif [ -f "$RUN_DIR/server.pid" ]; then say "Go-сервер смены: не запущен (устаревший pid-файл)"
+    fi
+    if [ -f "$RUN_DIR/web.pid" ] && kill -0 "$(cat "$RUN_DIR/web.pid")" 2>/dev/null; then
+        say "Сайт (vite preview): работает (журнал — $RUN_DIR/web.log)"
+    fi
     if stt_running; then say "Голос копилота: Whisper на 127.0.0.1:$STT_PORT"; else say "Голос копилота: через браузер (Whisper не запущен)"; fi
     if lineproxy_running; then say "LineProxy туннель: работает на порту $LINEPROXY_PORT"; else say "LineProxy туннель: выключен"; fi
     if relay_running; then say "Туннель через VPS: работает"; fi
@@ -579,9 +597,9 @@ open_offline() {
 start_all() {
     API=""; URL=""
     if [ -z "$NODE_ONLY" ] && ensure_docker && run_docker; then MODE="Docker"
-    elif ensure_node && run_node; then MODE="Node.js"
+    elif ensure_node && run_node; then MODE="Go"
     else
-        warn "Без Docker и Node.js запустить сервер не получится."
+        warn "Без Docker нужны Node.js 22.13+ (сайт) и Go 1.26+ (сервер смены)."
         open_offline; exit 0
     fi
     [ -n "$STT" ] && stt_start
