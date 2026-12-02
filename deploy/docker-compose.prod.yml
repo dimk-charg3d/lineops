@@ -75,6 +75,10 @@ services:
     mem_limit: 384m
     cpus: 0.5
     read_only: true
+    # SQLite creates temp files for migrations/indexes; without a writable /tmp
+    # the read-only root filesystem fails with "disk I/O error (6410)".
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
     logging: &logs
