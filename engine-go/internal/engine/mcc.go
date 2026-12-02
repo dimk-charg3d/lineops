@@ -150,7 +150,9 @@ func (e *Engine) mccFinding(taskID, finding, workerID, note string) error {
 			}
 		}
 		if !found {
-			return CommandError("unknown_worker")
+			// Node checkMccFinding() returns not_yours for a worker outside the
+			// crew (src/engine/ShiftEngine.ts:398-399).
+			return CommandError("not_yours")
 		}
 	} else {
 		workerID = "desk"
