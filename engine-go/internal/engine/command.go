@@ -1210,6 +1210,32 @@ func (e *Engine) cancelCall(taskID, reason string) error {
 		}
 		w.CurrentTaskID = ""
 	}
+	for i := range s.Couriers {
+		c := &s.Couriers[i]
+		if c.TaskID != taskID {
+			continue
+		}
+		// partsDesk.releaseCourierOf(): send the shuttle back to its store.
+		c.TaskID = ""
+		c.LoadSecRemaining = nil
+		c.LoadTotalSec = nil
+		c.SpeedPctPerSimSec = nil
+		c.CurrentSegmentIndex = nil
+		c.PathWaypoints = nil
+		c.Status = "IDLE"
+		for _, el := range s.CustomElements {
+			if el.Kind == "STORE" && el.ID == c.StoreID {
+				route, _ := e.routeToPoint(Point{X: c.X, Y: c.Y}, Point{X: el.X, Y: el.Y}, true)
+				if len(route) > 1 {
+					zero := 0
+					c.Status = "RETURNING"
+					c.PathWaypoints = route
+					c.CurrentSegmentIndex = &zero
+				}
+				break
+			}
+		}
+	}
 	for i := range s.Notifications {
 		n := &s.Notifications[i]
 		if n.TaskID == taskID && (n.Status == "SENT" || n.Status == "ACCEPTED") {

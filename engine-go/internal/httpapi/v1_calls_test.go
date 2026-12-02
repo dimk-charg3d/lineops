@@ -733,6 +733,119 @@ func TestV1CallsContract(t *testing.T) {
 		}
 	})
 
+	t.Run("preview part logistics", func(t *testing.T) {
+		partBody := map[string]any{"stand": "МС-01", "faultId": "fault_chip_detector", "needPart": true}
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, partBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("in-stock preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil {
+			t.Fatalf("in-stock preview has no part: %v", body)
+		}
+		delivery, _ := part["delivery"].(string)
+		if delivery != "COURIER" && delivery != "VIA_STORE" {
+			t.Fatalf("in-stock delivery = %v, want COURIER/VIA_STORE (not ORDER)", part)
+		}
+		eta, _ := part["etaMin"].(float64)
+		if eta <= 0 || eta >= 60 {
+			t.Fatalf("in-stock part.etaMin = %v, want below order lead time", part["etaMin"])
+		}
+		if part["name"] == "" || part["explanation"] == "" {
+			t.Fatalf("in-stock part shape = %v", part)
+		}
+		if body["sla"].(map[string]any)["willMeet"] != true {
+			t.Fatalf("in-stock willMeet = %v", body["sla"])
+		}
+		partName, _ := part["name"].(string)
+
+		// Zero every active store: the same part becomes an ORDER.
+		zeroItems := make([]map[string]any, 0)
+		for _, store := range v1PartsStores(regRoom.Host.State()) {
+			zeroItems = append(zeroItems, map[string]any{"storeId": store.ID, "partName": partName, "qty": 0})
+		}
+		rawStock, _ := json.Marshal(map[string]any{"type": "SET_PARTS_STOCK", "items": zeroItems})
+		v1Dispatch(t, regRoom, string(rawStock))
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, partBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("out-of-stock preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body = v1Body(t, rec)
+		part, _ = body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "ORDER" {
+			t.Fatalf("out-of-stock part = %v", part)
+		}
+		if part["etaMin"] != float64(60) {
+			t.Fatalf("out-of-stock part.etaMin = %v, want 60", part["etaMin"])
+		}
+		if body["sla"].(map[string]any)["willMeet"] != true {
+			t.Fatalf("out-of-stock willMeet = %v", body["sla"])
+		}
+
+		// Tool-only: the tool name is the plan key and must not force ORDER.
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
+			"stand": "МС-01", "faultId": "fault_fuel_quantity",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tool preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body = v1Body(t, rec)
+		part, _ = body["part"].(map[string]any)
+		if part == nil || part["name"] != "тестер топливомера" {
+			t.Fatalf("tool-only part = %v", part)
+		}
+		if part["delivery"] != "COURIER" && part["delivery"] != "VIA_STORE" {
+			t.Fatalf("tool-only delivery = %v", part["delivery"])
+		}
+	})
+
+	t.Run("cancel releases courier", func(t *testing.T) {
+		var snap map[string]any
+		if err := json.Unmarshal([]byte(DefaultSnapshot), &snap); err != nil {
+			t.Fatal(err)
+		}
+		state := snap["state"].(map[string]any)
+		state["tasks"] = []any{map[string]any{
+			"id": "C-COUR", "standId": "MS-01", "standLabel": "Стоянка МС-01",
+			"aircraftType": "Airbus A320-200", "categoryCode": "B1", "categoryLabel": "ATA 32",
+			"defectLabel": "Течь", "priority": "URGENT", "status": "DISPATCHED",
+			"crew": []any{}, "requiredCrew": []any{map[string]any{"categoryCode": "B1", "count": 1}},
+			"slaLimitMinutes": 15, "createdAtSimSec": 1000,
+		}}
+		state["couriers"] = []any{map[string]any{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "STORE_1",
+			"x": 53.16, "y": 39.92, "status": "DELIVERING", "taskId": "C-COUR",
+			"pathWaypoints": []any{map[string]any{"x": 53.16, "y": 39.92}, map[string]any{"x": 63.34, "y": 41.53}},
+		}}
+		rawSnap, _ := json.Marshal(snap)
+		courRoom, err := d.Rooms.Create("COUR1", rawSnap, d.Store)
+		if err != nil {
+			t.Fatalf("create courier room: %v", err)
+		}
+		courToken, err := auth.IssueJWT(auth.Claims{
+			Login: "cour", Role: hub.RoleShiftLead, Room: "COUR1", SID: "cour-sid", Typ: "access",
+		}, d.Secret, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/C-COUR/cancel", courToken, map[string]any{"reason": "courier test"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel courier call = %d: %s", rec.Code, rec.Body.String())
+		}
+		courState := courRoom.Host.State()
+		if len(courState.Couriers) != 1 {
+			t.Fatalf("couriers = %v", courState.Couriers)
+		}
+		c := courState.Couriers[0]
+		if c.TaskID != "" || c.Status == "DELIVERING" || c.Status == "IDLE" && len(c.PathWaypoints) == 0 {
+			t.Fatalf("courier after cancel = %+v", c)
+		}
+		if c.Status != "RETURNING" {
+			t.Fatalf("courier status = %s, want RETURNING (store route exists)", c.Status)
+		}
+	})
+
 	t.Run("preview closed stand", func(t *testing.T) {
 		v1Dispatch(t, regRoom, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["MS-02"],"reason":"Стоянка закрыта для проверки"}`)
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, v1CallBody("МС-02", "Течь гидросистемы", ""))
