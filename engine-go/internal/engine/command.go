@@ -1335,6 +1335,10 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 			return CommandError("unknown_request")
 		}
 	}
+	// Node submitTask() unpauses after both rejections above: a new call on a
+	// paused shift has to start the clock or its notification never gets an
+	// answer (src/engine/ShiftEngine.ts:3150-3153).
+	s.IsPaused = false
 	s.Tasks = append(s.Tasks, task)
 	s.AllHistoricalTasks = append(s.AllHistoricalTasks, task)
 	if requestIndex >= 0 {
