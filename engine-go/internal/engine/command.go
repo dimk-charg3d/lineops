@@ -1595,33 +1595,65 @@ func (e *Engine) assignWorkerToTask(t *OtoTask, workerID string, forceWalk bool)
 	if etaMin > t.MaxEtaMinutes {
 		t.MaxEtaMinutes = etaMin
 	}
-	replySec := s.Regulation.ReplySec
-	if t.Priority == "AOG" && s.Regulation.AogReplySec > 0 {
-		replySec = s.Regulation.AogReplySec
-	}
-	if replySec <= 0 {
-		replySec = 180
-	}
-	s.Notifications = append(s.Notifications, CrewNotification{
-		ID:                e.nextID("ntf"),
-		TaskID:            t.ID,
+	e.addCrewNotification(t, TaskCrewMember{
 		WorkerID:          w.ID,
 		WorkerName:        w.Name,
 		CategoryCode:      w.CategoryCode,
+		StartLocationText: w.BaseID,
+		DistanceMeters:    math.Round(distM),
+		Vehicle:           vehType,
+		VehicleLabel:      vehLabel,
+		EtaMinutes:        etaMin,
+		Waypoints:         w.PathWaypoints,
+	}, s.SimClockSec)
+	return nil
+}
+
+// addCrewNotification mirrors makeNotification() in src/services/crewNotifications.ts.
+// Node builds notifications by diffing crew membership across ticks, so a worker
+// who joins a live call without an assign command (e.g. a withdraw replacement)
+// still gets one. The Go command paths call this helper at the point the crew
+// changes so the API sees the same notification and the feed the same acceptance.
+func (e *Engine) addCrewNotification(t *OtoTask, m TaskCrewMember, now float64) {
+	s := &e.snapshot.State
+	s.Notifications = append(s.Notifications, CrewNotification{
+		ID:                e.nextID("ntf"),
+		TaskID:            t.ID,
+		WorkerID:          m.WorkerID,
+		WorkerName:        m.WorkerName,
+		CategoryCode:      m.CategoryCode,
 		StandLabel:        t.StandLabel,
 		AircraftType:      t.AircraftType,
 		DefectLabel:       t.DefectLabel,
 		Priority:          t.Priority,
-		EtaMinutes:        etaMin,
-		DistanceMeters:    math.Round(distM),
-		VehicleLabel:      vehLabel,
-		StartLocationText: w.BaseID,
-		Waypoints:         w.PathWaypoints,
+		EtaMinutes:        m.EtaMinutes,
+		DistanceMeters:    m.DistanceMeters,
+		VehicleLabel:      m.VehicleLabel,
+		StartLocationText: m.StartLocationText,
+		Waypoints:         m.Waypoints,
 		Status:            "SENT",
-		SentAtSimSec:      s.SimClockSec,
-		AutoAckAtSimSec:   s.SimClockSec + math.Min(12, math.Max(4, replySec*0.05)),
+		SentAtSimSec:      now,
+		AutoAckAtSimSec:   now + autoAckDelaySec(t.ID, m.WorkerID, s.Regulation),
 	})
-	return nil
+}
+
+// autoAckDelaySec ports autoAckDelaySec() from src/services/crewNotifications.ts:
+// a deterministic 4..12 s delay keyed by task+worker, so Node and Go accept the
+// same notification at the same simulation second.
+func autoAckDelaySec(taskID, workerID string, reg Regulation) float64 {
+	var h uint32
+	key := taskID + ":" + workerID
+	for i := 0; i < len(key); i++ {
+		h = h*31 + uint32(key[i])
+	}
+	lo, hi := reg.AutoAckMinSec, reg.AutoAckMaxSec
+	if lo <= 0 {
+		lo = 4
+	}
+	if hi < lo {
+		hi = lo
+	}
+	return lo + float64(h%uint32(hi-lo+1))
 }
 
 // declineAssignment ports ShiftEngine.declineAssignment() (src/engine/ShiftEngine.ts:1934):
@@ -1898,6 +1930,8 @@ func (e *Engine) withdrawNotification(notificationID, reason string) error {
 	best.PathWaypoints = bestMember.Waypoints
 	zero := 0
 	best.CurrentSegmentIndex = &zero
+	awaiting := true
+	best.AwaitingAck = &awaiting
 	count := 1
 	if best.DispatchedCount != nil {
 		count = *best.DispatchedCount + 1
@@ -1915,10 +1949,16 @@ func (e *Engine) withdrawNotification(notificationID, reason string) error {
 	t.RemovedWorkers = append(t.RemovedWorkers, RemovedWorker{
 		WorkerID: decliner.ID, WorkerName: decliner.Name, Reason: closeReason, AtSimSec: now,
 	})
+	// Close the original notice before appending the replacement one: appending
+	// can reallocate s.Notifications and invalidate the notice pointer.
 	notice.Status = "DECLINED"
 	notice.CloseReason = closeReason
 	responded := now
 	notice.RespondedAtSimSec = &responded
+	// Node's crew-notification diff creates a notification for the worker who
+	// joined the crew on the next tick; create it here so the replacement can
+	// accept and the feed reports crew_accepted like Node.
+	e.addCrewNotification(t, bestMember, now)
 	e.planPartsForTask(t.ID)
 	e.touch()
 	return nil
