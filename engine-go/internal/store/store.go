@@ -62,24 +62,52 @@ type Room struct {
 // ChatMessage is one LineTime chat message. Optional media fields use pointers
 // where NULL and zero are meaningfully different (file size, audio duration).
 type ChatMessage struct {
-	ID            string
-	Room          string
-	SenderID      string
-	SenderName    string
-	SenderRole    string
-	Stand         string
-	Tail          string
-	RecipientID   string
-	Text          string
-	PhotoURL      string
-	VideoURL      string
-	FileURL       string
-	FileName      string
-	FileSize      *int64
-	AudioURL      string
-	AudioDuration *float64
-	Transcription string
-	CreatedAt     int64
+	ID                 string
+	Room               string
+	SenderID           string
+	SenderName         string
+	SenderRole         string
+	Stand              string
+	Tail               string
+	RecipientID        string
+	Text               string
+	PhotoURL           string
+	VideoURL           string
+	FileURL            string
+	FileName           string
+	FileSize           *int64
+	AudioURL           string
+	AudioDuration      *float64
+	Transcription      string
+	Edited             bool
+	EditedAt           *int64
+	DeletedForEveryone bool
+	Reactions          json.RawMessage
+	CreatedAt          int64
+}
+
+// Decision is one dispatch decision row from the decisions table. Data is a JSON object.
+type Decision struct {
+	ID              int64
+	TS              int64
+	SimSec          float64
+	TaskID          string
+	Stand           string
+	Priority        string
+	EtaMin          float64
+	IntuitiveEtaMin float64
+	AuditOK         bool
+	Data            json.RawMessage
+	Room            string
+}
+
+// Snapshot is one persisted ShiftEngine snapshot row. Data is a JSON object.
+type Snapshot struct {
+	ID     int64
+	TS     int64
+	SimSec float64
+	Data   json.RawMessage
+	Room   string
 }
 
 // User is one account row. PassHash is the Node-compatible scrypt string;
@@ -99,10 +127,9 @@ type UserStore interface {
 	PutUser(User) error
 }
 
-// Store is the minimal dialect-independent persistence contract for the first
-// vertical slice. List* methods return the newest rows first and clamp limit
-// to [1, 1000]. An empty room argument means "all rooms" for listings and
-// "global record" for HandledCID.
+// Store is the dialect-independent persistence contract. List* methods return
+// the newest rows first and clamp limit to [1, 1000]. An empty room argument
+// means "all rooms" for listings and "global record" for HandledCID.
 type Store interface {
 	// Accounts live in the same users table as the rest of the data.
 	GetUser(login string) (*User, error)
@@ -111,9 +138,13 @@ type Store interface {
 	AddEvent(Event) error
 	ListEvents(room string, limit int) ([]Event, error)
 	AddCommand(Command) error
+	AddDecision(Decision) error
+	SaveSnapshot(Snapshot) error
+	LatestSnapshot(room string) (*Snapshot, error)
 	GetRoom(code string) (*Room, error)
 	UpsertRoom(Room) error
 	SaveChatMessage(ChatMessage) error
+	UpdateChatMessage(ChatMessage) error
 	ListChatMessages(room string, limit int) ([]ChatMessage, error)
 
 	// Handled CID deduplication, normalized by room: a record with an empty

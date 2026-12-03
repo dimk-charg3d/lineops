@@ -1,0 +1,6 @@
+-- 007_chat_updates.sql — columns for persisted LineTime message edits,
+-- deletions and emoji reactions (missing in Node store.mjs/pgStore.mjs).
+-- ensure-column: chat_messages edited INTEGER NOT NULL DEFAULT 0
+-- ensure-column: chat_messages edited_at INTEGER
+-- ensure-column: chat_messages deleted_for_everyone INTEGER NOT NULL DEFAULT 0
+-- ensure-column: chat_messages reactions TEXT NOT NULL DEFAULT '{}'

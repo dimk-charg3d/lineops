@@ -144,8 +144,8 @@ func TestOpenSQLite_CreatesSchemaOnEmptyDB(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 6 {
-		t.Fatalf("schema_migrations: got %d applied, want 6", n)
+	if n != len(migrationOrder) {
+		t.Fatalf("schema_migrations: got %d applied, want %d", n, len(migrationOrder))
 	}
 }
 
@@ -627,5 +627,100 @@ func TestOpenSQLite_ExistingDBSmoke(t *testing.T) {
 	msgs, err := s.ListChatMessages(chatRoom, 5)
 	if err != nil || len(msgs) == 0 {
 		t.Fatalf("ListChatMessages(%q): %d, %v", chatRoom, len(msgs), err)
+	}
+}
+
+func TestSQLiteStore_DecisionsSnapshotsAndChatUpdates(t *testing.T) {
+	t.Setenv("LINEOPS_DATA_KEY", knownKeyHex)
+	dbPath := filepath.Join(t.TempDir(), "s3.db")
+	st, err := OpenSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	s := st.(*sqliteStore)
+
+	// (a) AddDecision + sealed data under AAD decisions.data.
+	if err := s.AddDecision(Decision{
+		TS: 100, SimSec: 12.5, TaskID: "T1", Stand: "104", Priority: "AOG",
+		EtaMin: 4.5, IntuitiveEtaMin: 7.2, AuditOK: true,
+		Data: mustJSON(t, map[string]any{"workerId": "W1"}), Room: "R1",
+	}); err != nil {
+		t.Fatalf("AddDecision: %v", err)
+	}
+	var sealed string
+	if err := s.db.QueryRow(`SELECT data FROM decisions WHERE task_id = 'T1'`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sealed, "enc1:") {
+		t.Fatalf("decisions.data not sealed: %q", sealed)
+	}
+	plain, err := auth.Open(sealed, AADDecisionsData, s.key)
+	if err != nil || !strings.Contains(string(plain), "W1") {
+		t.Fatalf("open decisions.data: %v, %s", err, plain)
+	}
+
+	// (b) SaveSnapshot twice + LatestSnapshot returns the latest one, sealed under snapshots.data.
+	if err := s.SaveSnapshot(Snapshot{TS: 10, SimSec: 1.0, Data: mustJSON(t, map[string]any{"v": 1, "rev": 1}), Room: "R1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSnapshot(Snapshot{TS: 20, SimSec: 2.0, Data: mustJSON(t, map[string]any{"v": 1, "rev": 2}), Room: "R1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSnapshot(Snapshot{TS: 30, SimSec: 3.0, Data: mustJSON(t, map[string]any{"v": 1, "rev": 9}), Room: "R2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT data FROM snapshots WHERE room = 'R1' ORDER BY id DESC LIMIT 1`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sealed, "enc1:") {
+		t.Fatalf("snapshots.data not sealed: %q", sealed)
+	}
+	latest, err := s.LatestSnapshot("R1")
+	if err != nil || latest == nil {
+		t.Fatalf("LatestSnapshot(R1): %+v, %v", latest, err)
+	}
+	if latest.SimSec != 2.0 || !strings.Contains(string(latest.Data), `"rev":2`) {
+		t.Fatalf("LatestSnapshot(R1) wrong row: %+v (%s)", latest, latest.Data)
+	}
+	missing, err := s.LatestSnapshot("NOPE")
+	if err != nil || missing != nil {
+		t.Fatalf("LatestSnapshot(NOPE): %+v, %v", missing, err)
+	}
+
+	// (c) SaveChatMessage -> UpdateChatMessage survives reopen without creating a duplicate row.
+	if err := s.SaveChatMessage(ChatMessage{
+		ID: "m-1", Room: "R1", SenderID: "W1", SenderName: "Иван", SenderRole: "ENGINEER",
+		RecipientID: "desk", Text: "initial", CreatedAt: 1000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	editedAt := int64(2000)
+	if err := s.UpdateChatMessage(ChatMessage{
+		ID: "m-1", Text: "updated", Edited: true, EditedAt: &editedAt,
+		Reactions: mustJSON(t, map[string][]string{"👍": {"desk"}}),
+	}); err != nil {
+		t.Fatalf("UpdateChatMessage: %v", err)
+	}
+	if err := s.UpdateChatMessage(ChatMessage{ID: "missing", Text: "x"}); err == nil {
+		t.Fatal("UpdateChatMessage on missing id succeeded")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st2, err := OpenSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer st2.Close()
+	msgs, err := st2.ListChatMessages("R1", 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("reopen ListChatMessages: %d, %v", len(msgs), err)
+	}
+	if msgs[0].Text != "updated" || !msgs[0].Edited || msgs[0].EditedAt == nil || *msgs[0].EditedAt != 2000 {
+		t.Fatalf("updated message not persisted: %+v", msgs[0])
+	}
+	if !strings.Contains(string(msgs[0].Reactions), "desk") {
+		t.Fatalf("reactions not persisted: %s", msgs[0].Reactions)
 	}
 }
