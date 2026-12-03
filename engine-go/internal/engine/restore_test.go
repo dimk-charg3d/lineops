@@ -40,8 +40,52 @@ func assertJSONEq(t *testing.T, want, got []byte) {
 		t.Fatalf("decode actual JSON: %v", err)
 	}
 	if !reflect.DeepEqual(wantValue, gotValue) {
-		t.Fatalf("JSON mismatch\nwant: %s\ngot:  %s", want, got)
+		t.Fatalf("JSON mismatch at %s", firstJSONDiff("$", wantValue, gotValue))
 	}
+}
+
+func firstJSONDiff(path string, want, got any) string {
+	switch w := want.(type) {
+	case map[string]any:
+		g, ok := got.(map[string]any)
+		if !ok {
+			return path + " (want object, got " + reflect.TypeOf(got).String() + ")"
+		}
+		for k, wv := range w {
+			gv, exists := g[k]
+			if !exists {
+				return path + "." + k + " (missing in got)"
+			}
+			if d := firstJSONDiff(path+"."+k, wv, gv); d != "" {
+				return d
+			}
+		}
+		for k := range g {
+			if _, exists := w[k]; !exists {
+				return path + "." + k + " (extra in got)"
+			}
+		}
+	case []any:
+		g, ok := got.([]any)
+		if !ok {
+			return path + " (want array, got " + reflect.TypeOf(got).String() + ")"
+		}
+		if len(w) != len(g) {
+			return path + " (array len want != got)"
+		}
+		for i := range w {
+			if d := firstJSONDiff(path+"["+string(rune('0'+i%10))+"]", w[i], g[i]); d != "" {
+				return d
+			}
+		}
+	default:
+		if !reflect.DeepEqual(want, got) {
+			wb, _ := json.Marshal(want)
+			gb, _ := json.Marshal(got)
+			return path + " (want=" + string(wb) + ", got=" + string(gb) + ")"
+		}
+	}
+	return ""
 }
 
 func jsonObjectField(t *testing.T, raw json.RawMessage, name string) json.RawMessage {
