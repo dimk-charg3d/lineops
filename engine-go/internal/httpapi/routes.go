@@ -35,25 +35,15 @@ import (
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
 
-// User is one login record. PassHash is the Node-compatible scrypt string;
-// plaintext passwords are never stored.
-type User struct {
-	Login    string `json:"login"`
-	PassHash string `json:"passHash"`
-	Role     string `json:"role"`
-}
-
-// UserStore is the account boundary. store.Store deliberately has no user
-// methods, so this slice keeps accounts in its own small JSON-backed store.
-type UserStore interface {
-	GetUser(login string) (*User, error)
-	PutUser(User) error
-}
+// User and UserStore alias the store package: accounts live in the users table
+// of the same SQLite database, and there is no separate JSON account file.
+type User = store.User
+type UserStore = store.UserStore
 
 // Deps are the runtime dependencies of NewRouter. Zero values get sane
 // defaults; production code supplies all of them.
 type Deps struct {
-	Users     UserStore
+	Users     store.UserStore
 	Store     store.Store
 	Rooms     *hub.RoomManager
 	Secret    []byte
@@ -155,7 +145,9 @@ func (o *ownerRooms) forget(login, code string) {
 func NewRouter(d Deps) http.Handler {
 	r := deps{Deps: d}
 	if r.Users == nil {
-		r.Users = newMemoryUsers()
+		// No in-process account fallback: an unauthenticated stand would be
+		// indistinguishable from a real deployment. Fail loudly at wiring time.
+		panic("httpapi: Deps.Users is required (use store.OpenSQLite)")
 	}
 	if r.Rooms == nil {
 		r.Rooms = hub.NewRoomManager()
@@ -921,98 +913,12 @@ func (d *deps) metricsHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, d.metrics.render())
 }
 
-// --- user store -----------------------------------------------------------
-
-type fileUsers struct {
-	mu     sync.Mutex
-	path   string
-	byID   map[string]User
-	memory bool
-}
-
-// OpenUserStore opens (or creates) a JSON account file. An empty path yields
-// an in-memory store, which is useful for tests and ephemeral stands.
-func OpenUserStore(path string) (UserStore, error) {
-	s := &fileUsers{path: path, byID: map[string]User{}, memory: path == ""}
-	if s.memory {
-		return s, nil
-	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("httpapi: read users: %w", err)
-	}
-	if len(strings.TrimSpace(string(raw))) > 0 {
-		if err := json.Unmarshal(raw, &s.byID); err != nil {
-			return nil, fmt.Errorf("httpapi: decode users %s: %w", path, err)
-		}
-	}
-	if s.byID == nil {
-		s.byID = map[string]User{}
-	}
-	return s, nil
-}
-
-func newMemoryUsers() UserStore {
-	s, _ := OpenUserStore("")
-	return s
-}
-
-func (s *fileUsers) GetUser(login string) (*User, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u, ok := s.byID[strings.ToLower(login)]
-	if !ok {
-		return nil, nil
-	}
-	copy := u
-	return &copy, nil
-}
-
-func (s *fileUsers) PutUser(u User) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.byID[strings.ToLower(u.Login)] = u
-	if s.memory {
-		return nil
-	}
-	raw, err := json.MarshalIndent(s.byID, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".users-*")
-	if err != nil {
-		return fmt.Errorf("httpapi: temp users file: %w", err)
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, s.path); err != nil {
-		return fmt.Errorf("httpapi: save users: %w", err)
-	}
-	return nil
-}
+// --- bootstrap -------------------------------------------------------------
 
 // BootstrapUsers creates the built-in desk accounts. An explicitly configured
 // password always wins; in production an absent password becomes a random one
 // printed once to the log. There is no lineops/lineops default anywhere.
-func BootstrapUsers(users UserStore, prod bool, logger *log.Logger) error {
+func BootstrapUsers(users store.UserStore, prod bool, logger *log.Logger) error {
 	if logger == nil {
 		logger = log.Default()
 	}

@@ -54,7 +54,11 @@ func main() {
 	}
 	addr := flag.String("addr", port, "адрес HTTP и WebSocket")
 	dbPath := flag.String("db", envOr("LINEOPS_DB", "data/lineops.db"), "файл SQLite (:memory: для тестов)")
-	usersPath := flag.String("users", envOr("LINEOPS_USERS", "data/users.json"), "файл учётных записей")
+	// Deprecated: accounts live in the users table of -db. The flag is accepted
+	// but ignored so existing launch scripts keep working; no users.json file
+	// is read or written. scripts/go-smoke.sh is owned by a later task and may
+	// still pass -users, which must not break this task's live smoke run.
+	_ = flag.String("users", "", "deprecated: ignored, accounts are stored in SQLite")
 	staticDir := flag.String("static", envOr("LINEOPS_STATIC", "dist"), "каталог собранного SPA")
 	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию минимальный v1)")
 	prod := flag.Bool("prod", os.Getenv("NODE_ENV") == "production", "production-режим: случайные пароли при первом старте")
@@ -64,19 +68,11 @@ func main() {
 	if err := mkdirParent(*dbPath); err != nil {
 		log.Fatalf("sqlite directory: %v", err)
 	}
-	if err := mkdirParent(*usersPath); err != nil {
-		log.Fatalf("users directory: %v", err)
-	}
 	st, err := store.OpenSQLite(*dbPath)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
-	users, err := httpapi.OpenUserStore(*usersPath)
-	if err != nil {
-		_ = st.Close()
-		log.Fatalf("users: %v", err)
-	}
-	if err := httpapi.BootstrapUsers(users, *prod, log.Default()); err != nil {
+	if err := httpapi.BootstrapUsers(st, *prod, log.Default()); err != nil {
 		_ = st.Close()
 		log.Fatalf("bootstrap users: %v", err)
 	}
@@ -93,7 +89,7 @@ func main() {
 
 	rooms := hub.NewRoomManager()
 	handler := httpapi.NewRouter(httpapi.Deps{
-		Users:          users,
+		Users:          st,
 		Store:          st,
 		Rooms:          rooms,
 		Secret:         secret,

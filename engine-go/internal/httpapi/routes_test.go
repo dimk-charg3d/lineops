@@ -34,12 +34,12 @@ var requestIDPattern = regexp.MustCompile(`^[\w.-]{6,64}$`)
 
 type memUsers struct {
 	mu   sync.Mutex
-	byID map[string]User
+	byID map[string]store.User
 }
 
-func newMemUsers() *memUsers { return &memUsers{byID: map[string]User{}} }
+func newMemUsers() *memUsers { return &memUsers{byID: map[string]store.User{}} }
 
-func (m *memUsers) GetUser(login string) (*User, error) {
+func (m *memUsers) GetUser(login string) (*store.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.byID[strings.ToLower(login)]
@@ -50,7 +50,7 @@ func (m *memUsers) GetUser(login string) (*User, error) {
 	return &copy, nil
 }
 
-func (m *memUsers) PutUser(u User) error {
+func (m *memUsers) PutUser(u store.User) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.byID[strings.ToLower(u.Login)] = u
@@ -69,7 +69,7 @@ func testDeps(t *testing.T) Deps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := users.PutUser(User{Login: "chief", PassHash: hash, Role: hub.RoleShiftLead}); err != nil {
+	if err := users.PutUser(store.User{Login: "chief", PassHash: hash, Role: hub.RoleShiftLead}); err != nil {
 		t.Fatal(err)
 	}
 	static := t.TempDir()
@@ -615,13 +615,13 @@ func TestBootstrapUsersRotatesDemoPasswordInProd(t *testing.T) {
 		t.Fatal(err)
 	}
 	users := newMemUsers()
-	if err := users.PutUser(User{Login: "chief", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
+	if err := users.PutUser(store.User{Login: "chief", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.PutUser(User{Login: "lineops", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
+	if err := users.PutUser(store.User{Login: "lineops", PassHash: demoHash, Role: hub.RoleShiftLead}); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.PutUser(User{Login: "dispatcher", PassHash: strongHash, Role: hub.RoleDispatcher}); err != nil {
+	if err := users.PutUser(store.User{Login: "dispatcher", PassHash: strongHash, Role: hub.RoleDispatcher}); err != nil {
 		t.Fatal(err)
 	}
 	var logBuf bytes.Buffer
@@ -719,8 +719,10 @@ func TestWebSocketHandshakeCarriesRequestID(t *testing.T) {
 }
 
 func TestUserStorePersistsHashes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "users.json")
-	users, err := OpenUserStore(path)
+	// The router's account store is the same SQLite store as Deps.Store: a
+	// restart must keep the scrypt string byte-for-byte.
+	path := filepath.Join(t.TempDir(), "users.db")
+	users, err := store.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,13 +730,17 @@ func TestUserStorePersistsHashes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := users.PutUser(User{Login: "Ivanov", PassHash: hash, Role: hub.RoleDispatcher}); err != nil {
+	if err := users.PutUser(store.User{Login: "Ivanov", PassHash: hash, Role: hub.RoleDispatcher}); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenUserStore(path)
+	if err := users.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	u, err := reopened.GetUser("ivanov")
 	if err != nil || u == nil || u.PassHash != hash || u.Role != hub.RoleDispatcher {
 		t.Fatalf("reloaded user = %+v, err = %v", u, err)

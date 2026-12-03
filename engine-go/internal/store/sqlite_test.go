@@ -479,6 +479,69 @@ func copyRealDB(t *testing.T) string {
 	return dst
 }
 
+func TestGetUser_ExistingDB(t *testing.T) {
+	st, err := OpenSQLite(copyRealDB(t))
+	if err != nil {
+		t.Fatalf("OpenSQLite on existing DB: %v", err)
+	}
+	s := st.(*sqliteStore)
+	defer s.Close()
+
+	// Pick a real account from the copy so the test proves compatibility with
+	// the production table rather than with a fixture we wrote ourselves.
+	var login, passHash, role string
+	if err := s.db.QueryRow(`SELECT login, pass_hash, role FROM users ORDER BY login LIMIT 1`).Scan(&login, &passHash, &role); err != nil {
+		t.Fatalf("read existing user from real DB copy: %v", err)
+	}
+	u, err := s.GetUser(login)
+	if err != nil {
+		t.Fatalf("GetUser(%q): %v", login, err)
+	}
+	if u == nil {
+		t.Fatalf("GetUser(%q) = nil, want stored user", login)
+	}
+	if u.Login != login || u.PassHash != passHash || u.Role != role {
+		t.Fatalf("GetUser(%q) = %+v, want passHash=%q role=%q", login, u, passHash, role)
+	}
+	// Logins are normalized to lower case, as in the old JSON account store.
+	upper, err := s.GetUser(strings.ToUpper(login))
+	if err != nil || upper == nil || upper.PassHash != passHash {
+		t.Fatalf("GetUser(%q) = %+v, err = %v", strings.ToUpper(login), upper, err)
+	}
+}
+
+func TestPutUserGetUser_EmptyDB(t *testing.T) {
+	s := mustStore(t)
+	defer s.Close()
+
+	const hash = "scrypt$0123456789abcdef$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := s.PutUser(User{Login: "Ivanov", PassHash: hash, Role: "DISPATCHER"}); err != nil {
+		t.Fatalf("PutUser: %v", err)
+	}
+	u, err := s.GetUser("ivanov")
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+	if u == nil || u.Login != "ivanov" || u.PassHash != hash || u.Role != "DISPATCHER" {
+		t.Fatalf("stored user = %+v, err = %v", u, err)
+	}
+	// A repeated login must update the row, not create a second account.
+	if err := s.PutUser(User{Login: "ivanov", PassHash: "other-hash", Role: "SHIFT_LEAD"}); err != nil {
+		t.Fatalf("PutUser again: %v", err)
+	}
+	u, err = s.GetUser("Ivanov")
+	if err != nil || u == nil || u.PassHash != "other-hash" || u.Role != "SHIFT_LEAD" {
+		t.Fatalf("updated user = %+v, err = %v", u, err)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM users WHERE login = 'ivanov'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("users rows for ivanov = %d, want 1", count)
+	}
+}
+
 func TestOpenSQLite_ExistingDBSmoke(t *testing.T) {
 	path := copyRealDB(t)
 	st, err := OpenSQLite(path)
