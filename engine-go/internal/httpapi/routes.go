@@ -40,8 +40,10 @@ import (
 type User = store.User
 type UserStore = store.UserStore
 
-// Deps are the runtime dependencies of NewRouter. Zero values get sane
-// defaults; production code supplies all of them.
+// Deps are the runtime dependencies of NewRouter. Users, Store, Rooms and
+// Secret are required for a production server; NewRouter still supplies Rooms
+// and other optional fields when they are zero, but panics on a nil Users —
+// there is no in-process account store to fall back to.
 type Deps struct {
 	Users     store.UserStore
 	Store     store.Store

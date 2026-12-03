@@ -459,6 +459,10 @@ func copyRealDB(t *testing.T) string {
 	if _, err := os.Lstat(src); err != nil {
 		t.Fatalf("real DB unavailable at %s: %v", src, err)
 	}
+	before, err := os.Stat(src) // follow the symlink: the target DB must not change
+	if err != nil {
+		t.Fatalf("stat real DB %s: %v", src, err)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		t.Fatalf("open real DB %s: %v", src, err)
@@ -475,6 +479,14 @@ func copyRealDB(t *testing.T) string {
 	}
 	if err := out.Close(); err != nil {
 		t.Fatalf("close DB copy: %v", err)
+	}
+	after, err := os.Stat(src)
+	if err != nil {
+		t.Fatalf("stat real DB after copy %s: %v", src, err)
+	}
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("real DB changed during copy: before size=%d mtime=%s, after size=%d mtime=%s",
+			before.Size(), before.ModTime(), after.Size(), after.ModTime())
 	}
 	return dst
 }
@@ -539,6 +551,35 @@ func TestPutUserGetUser_EmptyDB(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("users rows for ivanov = %d, want 1", count)
+	}
+}
+
+func TestGetUser_MixedCaseLegacyLogin(t *testing.T) {
+	s := mustStore(t)
+	defer s.Close()
+
+	// Legacy rows were written by Node without a case-insensitive collation,
+	// so insert the mixed-case login directly and read it back in any case.
+	if _, err := s.db.Exec(`INSERT INTO users (login, pass_hash, role) VALUES ('Ivanov', 'upper-hash', 'DISPATCHER')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, lookup := range []string{"Ivanov", "ivanov", "IVANOV"} {
+		u, err := s.GetUser(lookup)
+		if err != nil || u == nil {
+			t.Fatalf("GetUser(%q) = %+v, err = %v", lookup, u, err)
+		}
+		if u.Login != "Ivanov" || u.PassHash != "upper-hash" || u.Role != "DISPATCHER" {
+			t.Fatalf("GetUser(%q) = %+v, want the mixed-case row", lookup, u)
+		}
+	}
+
+	// If both spellings exist, an exact-case match must win over NOCASE.
+	if _, err := s.db.Exec(`INSERT INTO users (login, pass_hash, role) VALUES ('ivanov', 'lower-hash', 'SHIFT_LEAD')`); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.GetUser("ivanov")
+	if err != nil || u == nil || u.PassHash != "lower-hash" || u.Role != "SHIFT_LEAD" {
+		t.Fatalf("exact-case match lost: %+v, err = %v", u, err)
 	}
 }
 

@@ -420,11 +420,16 @@ func (s *sqliteStore) HandledCID(cid, room string) (json.RawMessage, error) {
 // --- users -----------------------------------------------------------------
 
 // GetUser reads one account from the users table created by 001_init.sql.
-// Logins are case-insensitive, as in the previous JSON-backed account store.
-// A missing login is not an error: callers decide whether to create it.
+// The column has BINARY collation, so the lookup uses NOCASE explicitly to
+// reach legacy mixed-case logins; when both spellings exist, the exact-case
+// row wins. A missing login is not an error: callers decide whether to create it.
 func (s *sqliteStore) GetUser(login string) (*User, error) {
 	var u User
-	err := s.db.QueryRow(`SELECT login, pass_hash, role FROM users WHERE login = ?`, strings.ToLower(login)).
+	err := s.db.QueryRow(`
+		SELECT login, pass_hash, role FROM users
+		WHERE login = ? COLLATE NOCASE
+		ORDER BY CASE WHEN login = ? THEN 0 ELSE 1 END
+		LIMIT 1`, login, login).
 		Scan(&u.Login, &u.PassHash, &u.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
