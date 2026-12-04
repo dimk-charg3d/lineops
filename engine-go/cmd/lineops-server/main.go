@@ -19,6 +19,7 @@ import (
 	"github.com/dimk-charg3d/lineops/engine-go/internal/httpapi"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/telegram"
 )
 
 func envOr(key, fallback string) string {
@@ -53,21 +54,24 @@ func main() {
 		port = ":" + port
 	}
 	addr := flag.String("addr", port, "адрес HTTP и WebSocket")
-	dbPath := flag.String("db", envOr("LINEOPS_DB", "data/lineops.db"), "файл SQLite (:memory: для тестов)")
+	dbTarget := envOr("DATABASE_URL", envOr("LINEOPS_DB", "data/lineops.db"))
+	dbPath := flag.String("db", dbTarget, "файл SQLite (:memory:) или postgres:// DSN")
 	// Deprecated compatibility flag: accounts live in the users table of -db.
 	// The value is ignored (no users.json file is read or written), so older
 	// launch commands that still pass -users keep working unchanged.
 	_ = flag.String("users", "", "deprecated: ignored, accounts are stored in SQLite")
 	staticDir := flag.String("static", envOr("LINEOPS_STATIC", "dist"), "каталог собранного SPA")
-	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию минимальный v1)")
+	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию полный v1)")
 	prod := flag.Bool("prod", os.Getenv("NODE_ENV") == "production", "production-режим: случайные пароли при первом старте")
 	trustedProxies := flag.String("trusted-proxies", os.Getenv("LINEOPS_TRUSTED_PROXIES"), "CIDR доверенных прокси (через запятую), которым можно доверять X-Forwarded-For")
 	flag.Parse()
 
-	if err := mkdirParent(*dbPath); err != nil {
-		log.Fatalf("sqlite directory: %v", err)
+	if !strings.HasPrefix(*dbPath, "postgres://") && !strings.HasPrefix(*dbPath, "postgresql://") {
+		if err := mkdirParent(*dbPath); err != nil {
+			log.Fatalf("sqlite directory: %v", err)
+		}
 	}
-	st, err := store.OpenSQLite(*dbPath)
+	st, err := store.Open(*dbPath)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
@@ -107,6 +111,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	_ = telegram.Start(ctx, telegram.Config{
+		Token:  os.Getenv("TELEGRAM_BOT_TOKEN"),
+		Logger: log.Default(),
+	})
 	errCh := make(chan error, 1)
 	go func() {
 		log.Printf("LineOps Copilot server listening on %s (db=%s, static=%s)", *addr, *dbPath, *staticDir)

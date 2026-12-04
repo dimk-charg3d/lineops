@@ -15,14 +15,17 @@ RUN npm ci --no-audit --no-fund
 # Порядок стадий важен для сборщика без BuildKit: он собирает все стадии до целевой,
 # поэтому ядро и сервер идут раньше тестов и сборки сайта (с выкачиванием аэропортов)
 
-# ── ядро смены для сервера: тот же TypeScript, что в браузере, одним модулем ──
-FROM deps AS engine
-COPY . .
-RUN npm run build:engine
+# ── сборка Go-бинарника сервера ───────────────────────────────────────────────
+FROM golang:1.26-alpine AS go-build
+WORKDIR /src
+COPY engine-go/go.mod engine-go/go.sum ./
+RUN go mod download
+COPY engine-go/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lineops-server ./cmd/lineops-server
 
-# ── сервер: смена, журнал команд и решений, снимки, вход, телефоны инженеров ──
+# ── сервер: единый Go-бинарник (HTTP + WS + engine + SQLite/Postgres + TG) ──
 # docker build --target api -t lineops-api .
-FROM node:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS api
+FROM alpine:3.21 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
@@ -32,17 +35,13 @@ LABEL org.opencontainers.image.title="LineOps API" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 WORKDIR /app
 ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db LINEOPS_VERSION=$LINEOPS_VERSION LINEOPS_BUILT_AT=$LINEOPS_BUILT_AT
-# Только зависимости сервера (ws): React и сборка в образ не попадают
-COPY server/package.json server/package-lock.json ./server/
-RUN cd server && npm ci --omit=dev --no-audit --no-fund
-COPY server ./server
-COPY --from=engine /app/server/build ./server/build
-RUN mkdir -p /data && chown node:node /data
-USER node
+RUN adduser -D -u 10001 lineops && mkdir -p /data && chown lineops:lineops /data
+COPY --from=go-build /out/lineops-server /usr/local/bin/lineops-server
+USER lineops
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=2s --timeout=2s --start-period=1s --retries=3 CMD wget -qO- http://127.0.0.1:8787/healthz >/dev/null || exit 1
-CMD ["node", "server/index.mjs"]
+CMD ["lineops-server"]
 
 # ── автотесты (docker compose --profile test run --rm test) ─────────────────
 FROM deps AS test

@@ -132,15 +132,28 @@ class EmbeddedServerGateway {
   }
 
   /**
-   * Разрешение пути к скрипту сервера.
+   * Разрешение пути к Go-бинарнику (приоритетно) или fallback на server/index.mjs.
    */
-  resolveServerScript() {
+  resolveBackendExec() {
+    const binName = process.platform === 'win32' ? 'lineops-server.exe' : 'lineops-server';
+    const binCandidates = [
+      path.join(this.rootDir, 'engine-go', binName),
+      path.join(this.rootDir, 'bin', binName),
+      process.resourcesPath ? path.join(process.resourcesPath, 'bin', binName) : null,
+      process.resourcesPath ? path.join(process.resourcesPath, binName) : null
+    ].filter(Boolean);
+    for (const b of binCandidates) {
+      if (fs.existsSync(b)) return { cmd: b, args: [], cwd: this.rootDir };
+    }
+
     let serverScript = path.join(this.rootDir, 'server/index.mjs');
     if (!fs.existsSync(serverScript) && process.resourcesPath) {
       const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.mjs');
       if (fs.existsSync(unpacked)) serverScript = unpacked;
     }
-    return fs.existsSync(serverScript) ? serverScript : null;
+    return fs.existsSync(serverScript)
+      ? { cmd: process.execPath, args: [serverScript], cwd: path.dirname(path.dirname(serverScript)), isNode: true }
+      : null;
   }
 
   /**
@@ -149,9 +162,9 @@ class EmbeddedServerGateway {
   spawnBackendProcess() {
     if (this.isStopping) return;
 
-    const serverScript = this.resolveServerScript();
-    if (!serverScript) {
-      console.warn('[Desktop Gateway] server/index.mjs не найден, пропуск запуска ядра');
+    const target = this.resolveBackendExec();
+    if (!target) {
+      console.warn('[Desktop Gateway] lineops-server / server/index.mjs не найден, пропуск запуска ядра');
       return;
     }
 
@@ -176,7 +189,7 @@ class EmbeddedServerGateway {
 
     const env = {
       ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
+      ...(target.isNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       NODE_ENV: 'production',
       LINEOPS_PORT: String(this.backendPort),
       LINEOPS_DB: dbPath,
@@ -185,9 +198,8 @@ class EmbeddedServerGateway {
       LINEOPS_LOG_LEVEL: 'info'
     };
 
-    const nodeExec = process.execPath;
-    const proc = spawn(nodeExec, [serverScript], {
-      cwd: path.dirname(path.dirname(serverScript)),
+    const proc = spawn(target.cmd, target.args, {
+      cwd: target.cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe']
     });

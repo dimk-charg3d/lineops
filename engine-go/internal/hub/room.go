@@ -85,6 +85,33 @@ func (m *RoomManager) Close(code string) bool {
 	return room.close("closed")
 }
 
+// ListOpenCodes returns the currently open room codes.
+func (m *RoomManager) ListOpenCodes() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]string, 0, len(m.rooms))
+	for code, room := range m.rooms {
+		if !room.isClosed() {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+// Reopen restores a closed or idle room from its latest snapshot in store.
+func (m *RoomManager) Reopen(code string, st store.Store, fallbackSnapshot []byte) (*Room, error) {
+	if r, ok := m.Get(code); ok {
+		return r, nil
+	}
+	snapBytes := fallbackSnapshot
+	if st != nil {
+		if latest, err := st.LatestSnapshot(code); err == nil && latest != nil && len(latest.Data) > 0 {
+			snapBytes = latest.Data
+		}
+	}
+	return m.Create(code, snapBytes, st)
+}
+
 // CloseAll is for server shutdown.
 func (m *RoomManager) CloseAll() {
 	m.mu.RLock()
@@ -243,6 +270,68 @@ func (h *ShiftHost) clientsSnapshot() []*Client {
 		out = append(out, c)
 	}
 	return out
+}
+
+func (h *ShiftHost) Engine() *engine.Engine { return h.engine }
+
+func (h *ShiftHost) State() engine.State { return h.engine.State() }
+
+func (h *ShiftHost) AirfieldScene() map[string]any {
+	st := h.engine.State()
+	custom := st.AirfieldMode == "CUSTOM" || st.AirfieldMode == "VDNKH"
+	els := any([]any{})
+	conns := any([]any{})
+	if custom {
+		els = st.CustomElements
+		conns = st.CustomConnections
+	}
+	return map[string]any{
+		"mode": st.AirfieldMode, "rev": h.engine.Version(),
+		"elements": els, "connections": conns,
+	}
+}
+
+func (h *ShiftHost) ClientsInfo() []map[string]any {
+	out := make([]map[string]any, 0)
+	for _, c := range h.clientsSnapshot() {
+		id := c.identity()
+		out = append(out, map[string]any{
+			"role": c.Role(), "login": c.Login(), "workerId": c.WorkerID(),
+			"sid": id.SID, "dev": id.Dev, "deviceId": id.DeviceID,
+		})
+	}
+	return out
+}
+
+func (h *ShiftHost) ForceDisconnectSID(sid string) int {
+	if sid == "" {
+		return 0
+	}
+	closed := 0
+	for _, c := range h.clientsSnapshot() {
+		if c.identity().SID == sid {
+			c.enqueue(map[string]any{"t": "session_preempted", "reason": "Сессия отозвана"}, true)
+			c.requestClose(CloseUnauthorized, "revoked")
+			closed++
+		}
+	}
+	return closed
+}
+
+func (h *ShiftHost) DispatchJSON(rawCmd []byte) error {
+	cmd, err := engine.DecodeCommand(rawCmd)
+	if err != nil {
+		return err
+	}
+	before := h.engine.Version()
+	if err := h.engine.Dispatch(cmd); err != nil {
+		return err
+	}
+	if h.engine.Version() != before {
+		h.publishEngineEvents()
+		h.broadcastStateSnapshot()
+	}
+	return nil
 }
 
 func (h *ShiftHost) broadcast(v any, critical bool) {

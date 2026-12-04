@@ -57,6 +57,8 @@ type deps struct {
 	owned     *ownerRooms
 	dummyHash string
 	log       *log.Logger
+	revokedMu sync.RWMutex
+	revoked   map[string]int64
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
@@ -118,24 +120,83 @@ func NewRouter(d Deps) http.Handler {
 	r.metrics = newMetrics(r.Now)
 	r.trusted = parseTrustedProxies(r.TrustedProxies, r.Logger)
 	r.owned = &ownerRooms{byOwner: map[string]string{}}
+	r.revoked = map[string]int64{}
+	r.loadRevoked()
 	if hash, err := auth.HashPassword("x"); err == nil {
 		r.dummyHash = hash // constant work for unknown logins
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", r.health)
 	mux.HandleFunc("GET /api/health", r.health)
 	mux.HandleFunc("POST /api/login", r.login)
 	mux.HandleFunc("POST /api/register", r.register)
+	mux.HandleFunc("POST /api/account/check", r.accountCheck)
+	mux.HandleFunc("POST /api/refresh", r.refresh)
+	mux.HandleFunc("POST /api/logout", r.logout)
+	mux.HandleFunc("POST /api/role", r.switchRole)
+	mux.HandleFunc("GET /api/shift/access", r.shiftAccess)
 	mux.HandleFunc("POST /api/rooms", r.createRoom)
+	mux.HandleFunc("POST /api/rooms/airport", r.roomsAirport)
 	mux.HandleFunc("POST /api/rooms/close", r.closeRoom)
+	mux.HandleFunc("GET /api/workers", r.workersList)
+	mux.HandleFunc("GET /api/scene", r.scene)
+	mux.HandleFunc("GET /api/journal", r.journal)
+	mux.HandleFunc("GET /api/commands", r.commandsList)
+	mux.HandleFunc("GET /api/decisions", r.decisionsList)
+	mux.HandleFunc("GET /api/timeline", r.timeline)
+	mux.HandleFunc("GET /api/shifts", r.shiftsList)
+	mux.HandleFunc("GET /api/shifts/timeline", r.shiftsTimeline)
+	mux.HandleFunc("GET /api/shifts/export", r.shiftsExport)
+	mux.HandleFunc("GET /api/shifts/export.csv", r.shiftsCSV)
+	mux.HandleFunc("GET /api/shift/export.csv", r.shiftsCSV)
+	mux.HandleFunc("GET /api/shift/events.csv", r.eventsCSV)
+	mux.HandleFunc("GET /api/v1/events/export.csv", r.eventsCSV)
+	mux.HandleFunc("POST /api/shifts/resume", r.shiftsResume)
+	mux.HandleFunc("POST /api/weather/metar", r.weatherMetar)
+	mux.HandleFunc("GET /api/requests/form", r.requestsForm)
+	mux.HandleFunc("POST /api/requests", r.requestsSubmit)
+	mux.HandleFunc("GET /api/requests/status", r.requestsStatus)
+	mux.HandleFunc("GET /api/sessions", r.sessionsList)
+	mux.HandleFunc("POST /api/sessions/revoke", r.sessionsRevoke)
+	mux.HandleFunc("POST /api/ai/parse-call", r.aiParseCall)
+	mux.HandleFunc("GET /api/docs", r.docsUI)
+	mux.HandleFunc("GET /api/openapi.json", r.openapiJSON)
 	mux.HandleFunc("GET /api/metrics", r.metricsHandler)
-	for _, path := range []string{"/api/health", "/api/login", "/api/register", "/api/rooms", "/api/rooms/close", "/api/metrics"} {
+
+	// Minimal /api/v1 contract actually used by UI/EngineerApp.
+	mux.HandleFunc("POST /api/v1/track", r.v1Track)
+	mux.HandleFunc("GET /api/v1/keys", r.v1Keys)
+	mux.HandleFunc("POST /api/v1/keys", r.v1Keys)
+	mux.HandleFunc("POST /api/v1/keys/{id}/rotate", r.v1KeyRotate)
+	mux.HandleFunc("DELETE /api/v1/keys/{id}", r.v1KeyDelete)
+	mux.HandleFunc("GET /api/v1/webhooks", r.v1Webhooks)
+	mux.HandleFunc("POST /api/v1/webhooks", r.v1Webhooks)
+	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", r.v1WebhookTest)
+	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", r.v1WebhookDelete)
+	mux.HandleFunc("GET /api/v1/events", r.v1Events)
+	mux.HandleFunc("GET /api/v1/access", r.v1Access)
+	mux.HandleFunc("POST /api/v1/access", r.v1Access)
+
+	// APK & idsig static paths with native Range support.
+	for _, apkPath := range []string{"/LineOps.apk", "/dist-apk/LineOps.apk", "/api/apk", "/LineOps.apk.idsig"} {
+		mux.HandleFunc("GET "+apkPath, r.apkServe)
+		mux.HandleFunc("HEAD "+apkPath, r.apkServe)
+	}
+
+	for _, path := range []string{
+		"/api/health", "/api/login", "/api/register", "/api/account/check",
+		"/api/refresh", "/api/logout", "/api/role", "/api/rooms", "/api/rooms/close",
+		"/api/metrics", "/api/v1/track", "/api/ai/parse-call",
+	} {
 		mux.HandleFunc(path, r.methodNotAllowed)
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, req *http.Request) {
 		writeError(w, req, http.StatusNotFound, "not_found")
 	})
-	hub.RegisterWS(mux, r.Rooms, r.Secret)
+	wsOpts := hub.DefaultOptions()
+	wsOpts.IsRevoked = r.isRevoked
+	hub.RegisterWSWith(mux, r.Rooms, r.Secret, wsOpts)
 	mux.HandleFunc("/", r.static)
 
 	var h http.Handler = mux
