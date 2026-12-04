@@ -78,6 +78,9 @@ const ws = new WebSocket(url);
 const fail = (m) => { console.error(m); process.exit(1); };
 const timer = setTimeout(() => fail('WS timeout: no ready+tick'), 8000);
 let ready = false;
+let gotTick = false;
+let gotAck = false;
+let gotChat = false;
 ws.on('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
 ws.on('message', (raw) => {
   let msg;
@@ -88,8 +91,23 @@ ws.on('message', (raw) => {
     ready = true;
     console.log(`ready: role=${msg.role} room=${msg.room}`);
   }
-  if (msg.t === 'tick' && ready) {
+  if (msg.t === 'tick' && ready && !gotTick) {
+    gotTick = true;
     console.log(`tick: rev=${msg.rev} sim=${msg.sim} w=${msg.w.length} k=${msg.k.length}`);
+    ws.send(JSON.stringify({ t: 'cmd', id: 1, cid: 'smoke-cid-1', cmd: { type: 'SET_PAUSED', paused: true } }));
+    ws.send(JSON.stringify({ t: 'gps', workerId: 'w-b1-01', x: 52.1, y: 36.2, accuracyM: 12 }));
+    ws.send(JSON.stringify({ t: 'chat_msg', id: 'smoke-chat-1', text: 'smoke ok', recipientId: 'all' }));
+  }
+  if (msg.t === 'ack' && msg.id === 1) {
+    if (!msg.ok) return fail(`cmd ack failed: ${msg.error}`);
+    gotAck = true;
+    console.log(`ack: cid=${msg.cid} ok=${msg.ok}`);
+  }
+  if (msg.t === 'chat_msg' && msg.message?.id === 'smoke-chat-1') {
+    gotChat = true;
+    console.log(`chat_msg: id=${msg.message.id} text=${msg.message.text}`);
+  }
+  if (gotTick && gotAck && gotChat) {
     clearTimeout(timer);
     ws.close();
     process.exit(0);
