@@ -1,0 +1,225 @@
+package engine_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
+)
+
+func TestAll54CommandTypesHandled(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	allTypes := []engine.CommandType{
+		engine.CmdSetShiftOperator, engine.CmdCreateCall, engine.CmdGPSFix, engine.CmdGPSClear,
+		engine.CmdSetLiveWorker, engine.CmdAddFaultType, engine.CmdSubmitRequest, engine.CmdRejectRequest,
+		engine.CmdCancelCall, engine.CmdPromoteAOG, engine.CmdSetPriority, engine.CmdRespond,
+		engine.CmdWithdraw, engine.CmdUnassign, engine.CmdManualAssign, engine.CmdApproveCrew,
+		engine.CmdCascadeDecision, engine.CmdUpdateWorker, engine.CmdMoveWorker,
+		engine.CmdToggleWorkerMovementPause, engine.CmdAdjustTaskTimer, engine.CmdVehicleGPSFix,
+		engine.CmdAircraftGPSFix, engine.CmdConfigureShift, engine.CmdSetVehiclePark,
+		engine.CmdAddWorker, engine.CmdRemoveWorker, engine.CmdPlacePhantom, engine.CmdRemovePhantom,
+		engine.CmdSetRegulation, engine.CmdSetFaultCatalog, engine.CmdAddFault, engine.CmdRemoveFault,
+		engine.CmdResetFaultCatalog, engine.CmdArrivedOnSite, engine.CmdFinishWork,
+		engine.CmdApproveCompletion, engine.CmdRejectCompletion, engine.CmdSetPartsStock,
+		engine.CmdSetTaskRequiredCrew, engine.CmdRunScenario, engine.CmdSetWeather,
+		engine.CmdAddClosure, engine.CmdClearClosure, engine.CmdCloseOnRoute,
+		engine.CmdDeclareEmergency, engine.CmdClearEmergency, engine.CmdEmergencyAck,
+		engine.CmdMCCFinding, engine.CmdMCCDecision, engine.CmdSetSpeed, engine.CmdSetPaused,
+		engine.CmdSetManualAck, engine.CmdSetAirfield,
+	}
+	if len(allTypes) != 54 {
+		t.Fatalf("got %d command types, want 54", len(allTypes))
+	}
+	for _, ct := range allTypes {
+		err := eng.Dispatch(engine.Command{Type: ct, Payload: []byte(`{}`)})
+		if err != nil && err.Error() == "unknown_command" {
+			t.Fatalf("command %s returned unknown_command", ct)
+		}
+	}
+	if err := eng.Dispatch(engine.Command{Type: "DOES_NOT_EXIST", Payload: []byte(`{}`)}); err == nil || err.Error() != "unknown_command" {
+		t.Fatalf("unknown command returned %v, want unknown_command", err)
+	}
+}
+
+func TestDispatchCallLifecycleAndCompletion(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdCreateCall,
+		Payload: []byte(`{"task":{"id":"T-LIFE-1","standId":"MS-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`),
+	}); err != nil {
+		t.Fatalf("CREATE_CALL: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdApproveCrew,
+		Payload: []byte(`{"taskId":"T-LIFE-1","workerIds":["w-b1-01"],"by":"disp"}`),
+	}); err != nil {
+		t.Fatalf("APPROVE_CREW: %v", err)
+	}
+
+	st := eng.State()
+	var ntfID string
+	for _, n := range st.Notifications {
+		if n.TaskID == "T-LIFE-1" {
+			ntfID = n.ID
+			break
+		}
+	}
+	if ntfID == "" {
+		t.Fatal("expected CrewNotification after APPROVE_CREW")
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdRespond,
+		Payload: []byte(`{"notificationId":"` + ntfID + `","accept":true}`),
+	}); err != nil {
+		t.Fatalf("RESPOND: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdArrivedOnSite,
+		Payload: []byte(`{"taskId":"T-LIFE-1","workerId":"w-b1-01"}`),
+	}); err != nil {
+		t.Fatalf("ARRIVED_ON_SITE: %v", err)
+	}
+	eng.Advance(0.2)
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdFinishWork,
+		Payload: []byte(`{"taskId":"T-LIFE-1"}`),
+	}); err != nil {
+		t.Fatalf("FINISH_WORK: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdRejectCompletion,
+		Payload: []byte(`{"taskId":"T-LIFE-1","reason":"Доработать","extraWorkSec":30}`),
+	}); err != nil {
+		t.Fatalf("REJECT_COMPLETION: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdApproveCompletion,
+		Payload: []byte(`{"taskId":"T-LIFE-1"}`),
+	}); err == nil || err.Error() != "not_awaiting_close" {
+		t.Fatalf("APPROVE_COMPLETION while WORKING: got %v, want not_awaiting_close", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdFinishWork,
+		Payload: []byte(`{"taskId":"T-LIFE-1"}`),
+	}); err != nil {
+		t.Fatalf("FINISH_WORK 2: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdApproveCompletion,
+		Payload: []byte(`{"taskId":"T-LIFE-1","by":"lead"}`),
+	}); err != nil {
+		t.Fatalf("APPROVE_COMPLETION: %v", err)
+	}
+}
+
+func TestDispatchGPSMCCPhantomEmergencyAndScenarios(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	_ = eng.SetOptions(engine.Options{Now: func() time.Time { return now }})
+
+	// GPS outlier_accuracy (> 250 m)
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdGPSFix,
+		Payload: []byte(`{"workerId":"w-b1-01","x":50,"y":50,"accuracyM":251}`),
+	}); err == nil || err.Error() != "outlier_accuracy" {
+		t.Fatalf("expected outlier_accuracy, got %v", err)
+	}
+	// Valid GPS fix, then stale fix (>30s), then jump (>60 m/s)
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdGPSFix,
+		Payload: []byte(`{"workerId":"w-b1-01","x":50,"y":50,"accuracyM":10}`),
+	}); err != nil {
+		t.Fatalf("valid GPS_FIX: %v", err)
+	}
+	now = now.Add(1 * time.Second)
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdGPSFix,
+		Payload: []byte(`{"workerId":"w-b1-01","x":80,"y":80,"accuracyM":10}`),
+	}); err == nil || err.Error() != "gps_jump" {
+		t.Fatalf("expected gps_jump, got %v", err)
+	}
+	// Signal loss holds worker stationary
+	now = now.Add(35 * time.Second)
+	eng.Advance(0.2)
+	for _, w := range eng.State().Workers {
+		if w.ID == "w-b1-01" && w.Status != "FREE_STATIONARY" {
+			t.Fatalf("expected FREE_STATIONARY on GPS loss, got %s", w.Status)
+		}
+	}
+
+	// Phantom, closure, emergency, scenarios
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdPlacePhantom,
+		Payload: []byte(`{"id":"PH-1","x":45,"y":45,"aircraftType":"Superjet 100"}`),
+	}); err != nil {
+		t.Fatalf("PLACE_PHANTOM: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdRemovePhantom,
+		Payload: []byte(`{"id":"PH-1"}`),
+	}); err != nil {
+		t.Fatalf("REMOVE_PHANTOM: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdRunScenario,
+		Payload: []byte(`{"scenarioId":"airRaid"}`),
+	}); err != nil {
+		t.Fatalf("RUN_SCENARIO airRaid: %v", err)
+	}
+	if eng.State().Emergency == nil {
+		t.Fatal("expected active emergency after airRaid")
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdEmergencyAck,
+		Payload: []byte(`{"workerId":"w-b1-01","sheltered":true}`),
+	}); err != nil {
+		t.Fatalf("EMERGENCY_ACK: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{Type: engine.CmdClearEmergency, Payload: []byte(`{}`)}); err != nil {
+		t.Fatalf("CLEAR_EMERGENCY: %v", err)
+	}
+
+	// MCC DEFER -> DeferredDefect
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdCreateCall,
+		Payload: []byte(`{"task":{"id":"T-MEL-1","standId":"MS-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"ROUTINE","mel":"C","ata":"32"},"auto":true}`),
+	}); err != nil {
+		t.Fatalf("create MEL task: %v", err)
+	}
+	_ = eng.Dispatch(engine.Command{Type: engine.CmdManualAssign, Payload: []byte(`{"taskId":"T-MEL-1","workerId":"w-b1-02"}`)})
+	for _, n := range eng.State().Notifications {
+		if n.TaskID == "T-MEL-1" {
+			_ = eng.Dispatch(engine.Command{Type: engine.CmdRespond, Payload: []byte(`{"notificationId":"` + n.ID + `","accept":true}`)})
+		}
+	}
+	_ = eng.Dispatch(engine.Command{Type: engine.CmdArrivedOnSite, Payload: []byte(`{"taskId":"T-MEL-1","workerId":"w-b1-02"}`)})
+	eng.Advance(1.0)
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdMCCFinding,
+		Payload: []byte(`{"taskId":"T-MEL-1","finding":"CONFIRMED","workerId":"w-b1-02"}`),
+	}); err != nil {
+		t.Fatalf("MCC_FINDING: %v", err)
+	}
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdMCCDecision,
+		Payload: []byte(`{"taskId":"T-MEL-1","decision":"DEFER","by":"chief","placard":true}`),
+	}); err != nil {
+		t.Fatalf("MCC_DECISION DEFER: %v", err)
+	}
+	if len(eng.State().DeferredDefects) != 1 || eng.State().DeferredDefects[0].Mel != "C" {
+		t.Fatalf("expected 1 MEL C deferred defect, got %+v", eng.State().DeferredDefects)
+	}
+}
