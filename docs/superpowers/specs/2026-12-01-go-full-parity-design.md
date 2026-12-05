@@ -20,8 +20,10 @@ Production-образ `api` уже собирает `engine-go/cmd/lineops-serve
 - Go явно регистрирует 13 из 94 method/path entry `/api/v1`; отсутствуют 82.
 - Go игнорирует `LINEOPS_OPEN_STAND`, `LINEOPS_REGISTRATION`, `LINEOPS_DOCS`,
   `LINEOPS_ENGINEER_PIN`, `LINEOPS_VERSION`, `LINEOPS_BUILT_AT`.
-- `LINEOPS_JWT_SECRET` читается Go, но не задаётся в compose; при перезапуске
-  случайный ключ делает выданные токены недействительными.
+- `LINEOPS_JWT_SECRET` читается Go, но не задаётся в compose. Node тоже
+  генерирует ключ подписи при старте (`server/store.mjs:388`), поэтому без
+  явного override Go повторяет это поведение; стабильные сессии между
+  перезапусками требуют отдельного `LINEOPS_JWT_SECRET`.
 - `LineOps.sh` и desktop-сборка по-прежнему запускают/пакуют Node-сервер.
 - CI Go-job собирает `cmd/lineops-engine`, но не `cmd/lineops-server`.
 
@@ -106,7 +108,8 @@ HTTP и WebSocket работают с одним экземпляром `interna
 
 Сохраняем совместимость с Node:
 
-- тот же HS256 JWT и тот же `LINEOPS_JWT_SECRET`;
+- тот же HS256 JWT; `LINEOPS_JWT_SECRET` — опциональный override, без него
+  Go повторяет поведение Node и генерирует ключ при старте;
 - claims `role`, `login`, `room`, `sid`, `jti`, `workerId`;
 - access/refresh token, отзыв сессий;
 - роли `DISPATCHER`, `SHIFT_LEAD`, `ENGINEER`, `INTEGRATION`.
@@ -206,7 +209,9 @@ UI не меняется; live smoke зелёный.
 
 - Расхождение контракта лечится differential-тестами и запретом подгонять UI
   под Go.
-- Старые JWT требуют стабильного `LINEOPS_JWT_SECRET` до переключения.
+- `LINEOPS_JWT_SECRET` не является обязательным для паритета: без него Go
+  повторяет поведение Node. Для сохранения сессий между перезапусками его
+  нужно задать явно.
 - Миграции БД выполняются на копии; перед первым запуском — резервная копия.
 - PostgreSQL требует полного ledger и теста на реальном сервисе.
 - 82 маршрута `/api/v1` — жёсткий gate: нет полного inventory, нет
