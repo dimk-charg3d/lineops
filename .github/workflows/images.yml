@@ -91,12 +91,10 @@ jobs:
         working-directory: .
         run: bash scripts/go-smoke.sh
 
-  # Дифференциальная сверка Node ↔ Go. Пока не блокирует: расходится лента
-  # /api/v1/events (асинхронные тики и аномалии NO_FREE_QUALIFIED); гейт станет
-  # обязательным после закрытия этого расхождения.
+  # Дифференциальная сверка Node ↔ Go: оба сервера стартуют с LINEOPS_TEST_TICK=1
+  # и тикуют только по /api/test/tick, поэтому лента событий детерминирована.
   differential:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

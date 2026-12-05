@@ -50,9 +50,12 @@ type RateLimit struct {
 // tests use shorter deadlines so the contract can be checked without waiting
 // five seconds or allocating 25 MB.
 type Options struct {
-	AuthTimeout   time.Duration
-	Heartbeat     time.Duration
-	TickEvery     time.Duration
+	AuthTimeout time.Duration
+	Heartbeat   time.Duration
+	TickEvery   time.Duration
+	// NoClock keeps TickEvery for explicit Tick() steps but does not start the
+	// background ticker. Used by the differential driver and unit tests.
+	NoClock       bool
 	SmallPayload  int64
 	MaxPayload    int64
 	FloodClose    int

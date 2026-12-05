@@ -98,7 +98,10 @@ func main() {
 	secret := []byte(os.Getenv("LINEOPS_JWT_SECRET"))
 
 	runtimeCfg := httpapi.RuntimeFromEnv()
-	rooms := hub.NewRoomManagerWith(hub.Options{MaxRooms: runtimeCfg.MaxRooms})
+	// LINEOPS_TEST_TICK: differential driver owns the clock and calls /api/test/tick.
+	// TickEvery stays 100 ms so each explicit Tick() advances the same 0.1 s as Node.
+	manualTick := os.Getenv("LINEOPS_TEST_TICK") == "1"
+	rooms := hub.NewRoomManagerWith(hub.Options{MaxRooms: runtimeCfg.MaxRooms, NoClock: manualTick})
 	// Node restores live shifts after a restart (server/rooms.mjs restoreAll).
 	// A broken room is logged and skipped; the server still starts.
 	if err := rooms.RestoreAll(st, snapshot); err != nil {
@@ -114,6 +117,7 @@ func main() {
 		TrustedProxies: splitCIDRs(*trustedProxies),
 		Logger:         log.Default(),
 		Runtime:        runtimeCfg,
+		TestTick:       manualTick,
 	})
 	srv := &http.Server{
 		Addr:              *addr,

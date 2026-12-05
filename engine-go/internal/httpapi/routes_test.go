@@ -88,6 +88,46 @@ func testDeps(t *testing.T) Deps {
 	}
 }
 
+func TestTestTickRoute(t *testing.T) {
+	plain := testServer(t, testDeps(t))
+	res, err := http.Post(plain.URL+"/api/test/tick", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("without TestTick route = %d, want 404", res.StatusCode)
+	}
+
+	d := testDeps(t)
+	d.TestTick = true
+	d.Rooms = hub.NewRoomManagerWith(hub.Options{NoClock: true})
+	room, err := d.Rooms.Create("TICK1", []byte(testSnapshot), d.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := room.Host.State().SimClockSec
+	enabled := testServer(t, d)
+	res = postJSON(t, enabled, "/api/test/tick", "{}", nil)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("with TestTick route = %d, want 200", res.StatusCode)
+	}
+	var body struct {
+		OK    bool `json:"ok"`
+		Ticks int  `json:"ticks"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.OK || body.Ticks != 1 {
+		t.Fatalf("tick body = %#v, want ok=true ticks=1", body)
+	}
+	if after := room.Host.State().SimClockSec; after <= before {
+		t.Fatalf("manual tick did not advance the clock: %v -> %v", before, after)
+	}
+}
+
 func testServer(t *testing.T, deps Deps) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(NewRouter(deps))

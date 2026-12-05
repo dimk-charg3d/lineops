@@ -280,6 +280,8 @@ async function fetchMetarUUEE() {
  */
 export function createApp({
   store, engineerPin, openStand = false, now = Date.now, secret, createEngine, restoreEngine, publishMs, snapshotMs,
+  /** Только для differential: выключить фоновые тики и тикать по HTTP. */
+  testTick = false,
   parseMetar, fetchMetar = fetchMetarUUEE, maxRooms, idleMs, archiveKeep, log = silentLogger, metrics = new Metrics(), heartbeatMs = HEARTBEAT_MS,
   registration = true,
   /** Отдавать ли спецификацию и Swagger UI. На проде выключается (LINEOPS_DOCS=0): карта API не светится наружу */
@@ -1441,6 +1443,15 @@ export function createApp({
     sessions: { getSessions: () => getSessionsData(null), revokeSession }
   });
   ROUTES.push(...integration.routes);
+  if (testTick) {
+    ROUTES.push({
+      method: 'POST', path: '/api/test/tick', auth: null, quiet: true, handler: () => {
+        const list = rooms.list();
+        for (const room of list) room.host.tick();
+        return { ok: true, ticks: list.length };
+      }
+    });
+  }
 
   const routeByPath = new Map();
   // Пути с параметром ({id}) проверяются после точных: /api/v1/calls/preview — не вызов с номером preview
@@ -1807,7 +1818,7 @@ export function createApp({
     server,
     /** Запуск часов смен и HTTP; в тестах часы можно не запускать и вызывать hub.tick() */
     listen: (port, host = '0.0.0.0', { runClock = true } = {}) => new Promise(resolve => {
-      if (runClock) rooms.start();
+      if (runClock && !testTick) rooms.start();
       heartbeat = setInterval(beat, heartbeatMs);
       server.listen(port, host, () => resolve(server.address().port));
     }),
