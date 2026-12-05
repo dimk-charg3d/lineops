@@ -1,112 +1,144 @@
-# Дизайн: чистый Go-бэкенд LineOps (инкрементальная миграция)
+# Дизайн: полный production backend LineOps на Go (поэтапная миграция)
 
-Дата: 2026-11-30. Статус: проект спецификации, ожидает ревью.
+Дата: 2026-12-01. Статус: draft, ожидает ревью пользователя.
 
 ## Контекст и цель
 
-Заменить Node-бэкенд (`server/`) и недоработанный `engine-go/` одним компактным Go-бэкендом с
-сохранением 1:1 совместимости с живым фронтом `src/`, БД `data/lineops.db` и криптографией.
-Принцип: минимум пакетов, никаких кэш-костылей, дублей и мёртвого кода.
+Завершить переход production backend на Go, не меняя внешний вид и поведение интерфейса,
+публичных HTTP/WS контрактов, авторизации, хранилища и офлайн-файла. React/TypeScript остаётся
+UI-клиентом. Go становится единственным production-сервером и источником истины для смены.
+TS-движок временно сохраняется только для прежнего офлайн-режима, пока Go/WASM не сможет
+обслужить полный набор его сценариев; после подтверждённого паритета TS-ядро удаляется.
 
-## Аудит: что реально найдено
+Принцип миграции: не делать big-bang переписывание и не запускать два production backend
+с dual-write. Node-сервер сохраняется локально как источник контрактных тестов до завершения
+паритета, но не остаётся вторым активным источником состояния.
 
-- Один Go-модуль уже есть: `engine-go/`, ~5.7k LOC, `go test ./...` зелёный.
-- **`engine-go/pkg/engine` — не порт живого движка.** Его API: `New`, `AddWorker`, `CreateCall`,
-  `Tick`, `State{CompletedTasks}`. Живой `src/engine/ShiftEngine.ts` — 3865 строк, 54 команды
-  `EngineCommand`; `src/engine/types.ts` — 319 строк `EngineState`/`EngineSnapshot`;
-  `server/host.mjs` обрабатывает 46 команд. Фронт делает `ShiftEngine.restore(remote.state)`.
-- **Parity-фикстуры устарели и узки.** `npx vitest run src/services/__tests__/engineGoParity.test.ts`
-  падает: ETA для ICE разошёлся (17 → 17.8 и т.п.). Покрытие: только ETA и 2 сценария
-  назначения; snapshot/restore и command-паритет не покрыты.
-- **`/api/v1`: переносим только реально вызываемое.** `API_DOCS` в `IntegrationsTab.tsx:154`
-  и `OUTGOING` в `IntegrationModal.tsx` — статические справочники с cURL-примерами, а не
-  запросы; комментарий в `partsLogistics.ts:30` тоже не вызов. Через `call()` и `apiFetch`
-  фронт использует лишь `keys`, `webhooks`, `events`, `access`, `track`. Остальные ~70
-  моковых B2B-роутов `server/integration/api.mjs` в Go не переносим.
-- `data/lineops.db` — 55 МБ; миграции написаны в диалекте Postgres.
-- Node ~33k LOC, живой TS ~44k LOC: перенос — работа на несколько недель, не одна фаза.
+## Аудит: текущая точка
+
+- Production Docker target `api` уже собирает `engine-go/cmd/lineops-server`; его entrypoint
+  подключает `internal/httpapi`, `internal/hub`, `internal/engine` и `internal/store`.
+- Go production router покрывает основной `/api/*` и небольшой `/api/v1`-набор (`track`, keys,
+  webhooks, events, access), но не весь функционал старого Node API.
+- В `server/integration/api.mjs` зарегистрировано **94 метода/пути** публичного B2B API.
+  Они описаны в Integrations UI/OpenAPI и проверяются `server/integration.test.mjs`; отсутствие
+  прямого вызова из SPA не делает эти маршруты ненужными. Все 94 входят в контракт миграции,
+  включая совместимые aliases `/api/v1/road_block*`.
+- `engine-go/pkg/server` + `pkg/engine` обслуживают отдельные standalone/desktop targets и не
+  подключены к production `cmd/lineops-server`. Первый этап не переписывает эти приложения.
+- `cmd/lineops-wasm` сейчас предоставляет только `plan`, `eta`, `stands`; полного API смены для
+  замены браузерного `ShiftEngine` там ещё нет.
+- `src/engine/ShiftEngine.ts` остаётся источником офлайн-режима и части UI типов/адаптеров.
+  Его нельзя удалить до полной Go/WASM-поддержки, паритетных тестов и удаления всех импортов.
+- `data/lineops.db` содержит существующие production-данные; SQLite и PostgreSQL должны
+  сохранять совместимость, включая шифрование, миграции и формат snapshots.
+- Полный Vitest на текущем checkout показал 222 failures в 46 файлах; часть ошибок
+  воспроизводится в отдельных TS-тестах. Эти сбои нужно классифицировать отдельно и нельзя
+  выдавать за регресс Go-миграции без подтверждения.
 
 ## Решения
 
 1. **Базовая директория:** оставить `engine-go/` как единственный модуль; `backend/` не создавать.
-2. **Порядок:** инкрементальные вертикальные срезы, каждое меняет дерево зелёным.
-3. **Первичный контракт:** `docs/go-migration-contract.md` (собран по живому коду).
-4. **Удаления** (`server/`, `src/domain/`, `vite.engine.config.ts`, ветка `Rust`, `git push`)
-   только после отдельного явного подтверждения.
+2. **Production runtime:** продолжить текущий Go entrypoint `cmd/lineops-server`; не подключать к
+   нему параллельно `pkg/server` и не создавать второй HTTP server.
+3. **Каноничное production ядро:** `internal/engine` + `internal/hub`; `internal/httpapi` вызывает
+   команды того же engine instance. `pkg/engine`/`pkg/server` standalone и desktop остаются вне
+   первого production API migration scope.
+4. **Полный контракт:** перенести все действующие Node `/api/*`, WS-типы и все 94 route entries
+   `/api/v1` из `server/integration/api.mjs`, включая documented external integrations и aliases.
+   Сверяться с живым кодом и тестами, не считать `API_DOCS` единственным списком контракта.
+5. **Порядок:** инкрементальные вертикальные срезы; каждый сохраняет UI/API поведение и оставляет
+   Go checks зелёными. Node используется как тестовый oracle, без production dual-write.
+6. **Offline:** существующий TS-движок не менять на первом серверном этапе. После полного server
+   parity отдельно расширить Go/WASM до полного offline shift contract; TS core удалять только
+   после проверки всех offline сценариев и исчезновения runtime-импортов.
+7. **Удаления** `server/`, TS engine, `desktop/embeddedServer.cjs`, `src/domain/`,
+   `vite.engine.config.ts`, ветки `Rust`, `git push` — только после отдельного явного подтверждения.
 
 ## Архитектура (целевая)
 
 ```
 engine-go/
-  cmd/lineops-server/main.go     # один бинарник: HTTP + WS + engine + store + Telegram
-  internal/core                  # граф, Дейкстра, ETA, венгерский, квалификация, эскалация
-  internal/engine                # EngineCommand/EngineState 1:1 с src/engine/types.ts
-  internal/auth                  # scrypt, HS256 JWT, enc1: AES-256-GCM + AAD
-  internal/store                 # интерфейс Store; SQLite (modernc) + Postgres (pgxpool)
-  internal/hub                   # RoomManager, ShiftHost (тик 100 мс, SLA в тике), /ws, LineTime
-  internal/httpapi               # только живые ручки + /api/metrics + openapi.json
-  internal/telegram              # long-poll, включается по TELEGRAM_BOT_TOKEN
-  migrations/                    # общие SQL-миграции (SQLite + Postgres диалекты)
+  cmd/lineops-server/main.go     # единственный production backend binary
+  internal/engine                # состояние и команды смены; production source of truth
+  internal/hub                   # RoomManager, ShiftHost, WebSocket, LineTime
+  internal/httpapi               # полный Node-compatible /api + /api/v1 contract
+  internal/auth                  # Node-compatible credentials/JWT/sealing
+  internal/store                 # SQLite + PostgreSQL; совместимые schema/data migrations
+  internal/telegram              # Telegram integration
 ```
 
-`server/proxy/lineproxy.mjs` (`dist-proxy/lineproxy.mjs`) остаётся автономным бандлом;
-отдельный `cmd/lineproxy` — только по отдельному запросу.
+React/Vite frontend остаётся на TypeScript и ходит в единый Go API/WS. `server/proxy/lineproxy.mjs`
+(`dist-proxy/lineproxy.mjs`) остаётся автономным бандлом; отдельный `cmd/lineproxy` — только по
+отдельному запросу. `pkg/engine`/`pkg/server`/`pkg/core` не являются production dependencies этой
+схемы и остаются для standalone/desktop вне первого этапа.
 
-## Вертикальные срезы и criteria готовности
+## Этапы и criteria готовности
 
-### Срез 0 — фикстуры и контракт (текущий)
-- Обновить `eta_parity.json` / `shift_parity.json` из живого TS.
-- Добавить **новый** golden-фикстурный тест: сериализовать `EngineState` из реального TS
-  `ShiftEngine` после набора команд и требовать байтового совпадения при `restore` в Go.
-- Документ контракта готов. Ожидаемый красный `go test ./pkg/core` после обновления ETA —
-  это TDD-сигнал для среза 1, не повод откатывать фикстуры.
+### Этап 0 — точный контракт и baseline
+- Обновить `docs/go-migration-contract.md`: разделить browser-used API и полный внешний API.
+- Зафиксировать route inventory из `server/app.mjs`, `server/integration/api.mjs` (94
+  method/path entries), `server/host.mjs`, статических/APK routes, метрик, docs, AI и Telegram.
+- Сохранить Node integration suite как oracle и сопоставить каждую проверку/route с Go-тестом.
+- Отдельно triage текущих 222 Vitest failures; не объявлять их вызванными Go без воспроизведения.
 
-### Срез 1 — ядро и JSON-совместимость
-- Новый `internal/engine` строится вокруг `EngineCommand`/`EngineState`/`EngineSnapshot`,
-  а не вокруг `OtoTask`. Перенести 54 команды, режимы `SVO`/`VDNKH`/`CUSTOM`, GPS-пайплайн,
-  FSM полуавтомата, MEL/HIL/MCC, ресурсы и инциденты.
-- Починить ETA в `internal/core` под свежий `eta_parity.json`.
-- Приёмка: `go test -race ./internal/core/... ./internal/engine/...`, зелёные точечные
-  parity-тесты, round-trip `Snapshot → Restore` на JSON из TS.
+### Этап 1 — единый Go production API
+- Довести `internal/httpapi` до parity со всеми live Node `/api/*` routes и всеми 94
+  `/api/v1` entries. Группировать handlers по доменам, сохраняя request/response JSON, HTTP status,
+  error codes, scopes, idempotency, pagination/cursors, audit/events и aliases.
+- Все операции смены выполнять через production `internal/hub`/`internal/engine`, чтобы HTTP и WS
+  не имели независимых копий состояния или бизнес-правил.
+- Критерий: все routes из inventory зарегистрированы; contract tests для success, validation,
+  role/scope denial, missing resources и repeated/idempotent requests проходят на Go.
 
-### Срез 2 — крипто и хранение
-- Байт-совместимые `scrypt`, JWT, `enc1:`; векторы из Node `auth.mjs`/`seal.mjs`.
-- Единый `Store` без кэшей и silent drop; SQLite + Postgres; диалекты миграций;
-  запись `updateChatMessage`.
-- Приёмка: `go test -race ./internal/auth/... ./internal/store/...`, read-only smoke на копии
-  `data/lineops.db`.
+### Этап 2 — storage, auth и интеграционные проверки
+- Сохранить byte compatibility криптографии и backward compatibility существующей SQLite DB;
+  проверить PostgreSQL migrations/store на реальном service в CI.
+- Покрыть архивы, chat edits, integration keys/scopes, webhook lifecycle, events, externalRef и
+  idempotency сохранностью после reopen/restart там, где Node API это обещает.
+- Критерий: Go integration suite проходит на SQLite и PostgreSQL; копия существующей базы читается
+  и обновляется без потери данных; `go test -race ./...` и `go vet ./...` проходят.
 
-### Срез 3 — transports (WS + HTTP)
-- `internal/hub`: RoomManager, ShiftHost 100 мс, SLA в тике, дедуп по `cid`, роли, rate limits,
-  все живые WS-типы из контракта (без `easter_egg`).
-- `internal/httpapi` + `cmd/lineops-server`: сначала `/api/health`, логин/регистрация,
-  `/api/rooms`, `/ws`; затем остальные ручки по группам; `/api/v1`-слой — по списку контракта.
-- Безопасность: никакого дефолтного `lineops/lineops` в prod, никакого автосоздания комнаты
-  с ролью `SHIFT_LEAD` на `/api/v1/track`.
-- Приёмка: `go test -race ./...`, differential HTTP/WS сценарий Node vs Go.
+### Этап 3 — deployment parity
+- Production API остаётся одним Go binary (`cmd/lineops-server`); Node не обслуживает запросы
+  параллельно и не делает dual-write.
+- Перед обновлением deployment: route smoke для UI + B2B, auth, SQLite/Postgres, WS, статических
+  APK/Range routes, health/readiness. Нужен rollback на предыдущий image/tag.
+- Критерий: UI и документированные внешние API-клиенты работают без изменения контрактов;
+  в prod не требуется `node server/index.mjs`.
 
-### Срез 4 — Telegram и интеграции
-- Тонкий long-poll клиент; привязка к комнате/инженеру; QR/PIN; уведомления.
-- `POST /api/ai/parse-call` — прокси к OpenAI-compatible/Ollama, 503 без конфига, бренд
-  **LineOps Copilot**, компактный маппинг ATA.
+### Этап 4 — полный офлайн-режим на Go/WASM (отдельный срез после server parity)
+- Расширить `cmd/lineops-wasm` с текущих `plan`/`eta`/`stands` до полного shift engine contract:
+  snapshot/restore, команды, тик/пауза/скорость, сценарии и все функции, нужные однофайловому
+  `LineOps.html`.
+- Переключать офлайн UI через тот же typed adapter/API, а не создавать новый контракт.
+- Критерий: golden/differential tests TS vs Go/WASM и e2e офлайн-файл без сети проходят по основным
+  сценариям; все runtime imports TS `ShiftEngine` из production UI удалены.
+- Только после этой приёмки удалять TS business engine. React/TypeScript UI сохраняется.
 
-### Срез 5 — инфраструктура и зачистка (после зелёного прогона и подтверждения)
-- Dockerfile multi-stage, один `docker-compose.yml`, короткий `LineOps.sh`, Makefile,
-  `desktop/embeddedServer.cjs` → Go-бинарник, workflow с `go test -race`/`go vet`.
-- Только после подтверждения: удалить `server/` (кроме proxy), `src/domain/`,
-  `vite.engine.config.ts`, `server/build/engine.mjs`, ветку `Rust`.
+### Вне первого migration scope
+- Внешний вид и React UI не переписываются.
+- `server/proxy/lineproxy.mjs` остаётся автономным.
+- `cmd/lineops-engine`, `cmd/lineops-desktop`, `pkg/engine` и `pkg/server` не переписываются
+  в Этапах 1–3; консолидация standalone/desktop обсуждается отдельно.
+- Исходники `server/` и TS core не удалять до parity и отдельного подтверждения пользователя.
 
 ## Риски
 
-- Байтовая совместимость `EngineState` — главный риск; без golden-фикстуры из TS падение
-  `restore()` на фронте будет незаметным для Go-тестов.
-- 55 МБ БД с диалектными особенностями: непроверенный smoke на копии может скрыть потери записей.
-- `/api/v1`: не принимать строки из `API_DOCS` за реальные вызовы — сверяться только с
-  `call()` и `apiFetch`.
-- Ограничение правил: полный `vitest run` не запускать; только `tsc --noEmit`, `npm run build`,
-  точечные `vitest run <файл>` и `go test -race ./...`.
+- Полный B2B API — это реальный внешний контракт: удаление маршрутов только потому, что SPA их не
+  вызывает, ломает интеграторов. Источники истины — действующий route registry и тесты.
+- `EngineState` byte compatibility: без golden fixtures незаметно ломается `restore()` и offline UI.
+- Go production (`internal/engine`) и standalone Go (`pkg/engine`) имеют разные API; смешивание
+  их в production без отдельной миграции создаст третью вариацию поведения.
+- Текущий Go/WASM недостаточен для офлайна; удаление TS core до завершения Этапа 4 нарушит режим
+  одного файла без сети.
+- 55 МБ SQLite DB и PostgreSQL migrations требуют тестов на копии/CI service, не на оригинале.
+- В Vitest зафиксированы failures до изменений frontend; они требуют отдельного baseline triage,
+  а не маскировки/широкого переписывания в рамках backend migration.
 
 ## Проверка (финальный отчёт)
 
-`go test -race ./...`, `go vet ./...`, `npx tsc --noEmit`, `npm run build`, live HTTP/WS smoke,
-список LOC по пакетам и список файлов, готовых к удалению после подтверждения.
+Результат: 100% route inventory parity (включая все 94 external `/api/v1` entries), Go contract
+tests, PostgreSQL integration tests, `go test -race ./...`, `go vet ./...`, `npx tsc --noEmit`,
+`npm run build`, live HTTP/WS/B2B smoke, offline Go/WASM e2e после Этапа 4. Отдельно перечислить
+оставшиеся TS runtime dependencies и файлы, безопасные к удалению только после подтверждения.

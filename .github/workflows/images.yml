@@ -53,6 +53,17 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://lineops:testpassword@127.0.0.1:5432/lineops_test
       - run: npm run build
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine-go/go.mod
+          cache-dependency-path: engine-go/go.sum
+      # Go-хранилище проверяется на том же PostgreSQL-сервисе, что и Node-тесты:
+      # без TEST_DATABASE_URL TestPostgresMigrationLedger пропускается.
+      - name: Go store на PostgreSQL
+        working-directory: engine-go
+        run: go test -count=1 ./internal/store -run TestPostgresMigrationLedger
+        env:
+          TEST_DATABASE_URL: postgres://lineops:testpassword@127.0.0.1:5432/lineops_test
 
   # Ядро на Go (engine-go/): формат, vet, тесты с детектором гонок и сборка бинарника.
   # Сверка ETA с TS-ядром — в его тестах (данные выгружает npm test)
@@ -76,6 +87,30 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-engine
       - name: Сборка сервера
         run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/lineops-server
+      - name: Живой smoke Go-сервера (HTTP, WS, SPA)
+        working-directory: .
+        run: bash scripts/go-smoke.sh
+
+  # Дифференциальная сверка Node ↔ Go. Пока не блокирует: расходится лента
+  # /api/v1/events (асинхронные тики и аномалии NO_FREE_QUALIFIED); гейт станет
+  # обязательным после закрытия этого расхождения.
+  differential:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: engine-go/go.mod
+          cache-dependency-path: engine-go/go.sum
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix server --no-audit --no-fund
+      - run: npm run build:engine
+      - run: node scripts/contract/differential.mjs
 
   images:
     runs-on: ubuntu-latest

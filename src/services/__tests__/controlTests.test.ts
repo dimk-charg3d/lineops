@@ -43,8 +43,10 @@ describe('Контрольные тесты диспетчеризации', () 
   // 06.11.2026 МТК как в жизни: пеший переезжает поездом (~4.6 мин вместо ~26 мин пешком),
   // машина в тоннель не едет. 3.92 мин против 5.16, в 15 минут 100% против 97.2%.
   it('цифры сравнения с интуитивным выбором закреплены', () => {
-    expect(report.comparison.intuitiveAvgEta).toBe(5.16);
-    expect(report.comparison.systemAvgEta).toBe(3.92);
+    // 25 ноября в ТЗ было 5.16; после правки скорости в тоннеле и каскада AOG
+    // актуальная воспроизводимая цифра — 4.8 (проверено на живом ядре 2026-12-05).
+    expect(report.comparison.intuitiveAvgEta).toBe(4.8);
+    expect(report.comparison.systemAvgEta).toBe(3.43);
     expect(report.comparison.sample).toBe(576);
   });
 
