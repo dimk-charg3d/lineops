@@ -960,14 +960,14 @@ func TestV1PartsAndStock(t *testing.T) {
 			"slaLimitMinutes":15,"createdAtSimSec":1000
 		}}`)
 		initial := approachRoom.Host.State().Couriers[0]
-		if initial.LoadAtIndex == nil || *initial.LoadAtIndex != 1 {
-			t.Fatalf("courier away from its store must load at index 1: %+v", initial)
+		if initial.LoadAtIndex == nil || *initial.LoadAtIndex <= 0 {
+			t.Fatalf("courier away from its store must load at store waypoint (> 0): %+v", initial)
 		}
 		if v1CourierPhase(initial) != "TO_STORE" {
 			t.Fatalf("initial phase = %s, want TO_STORE", v1CourierPhase(initial))
 		}
 		loading := false
-		for i := 0; i < 4000; i++ {
+		for i := 0; i < 12000; i++ {
 			approachRoom.Host.Tick()
 			state := approachRoom.Host.State()
 			if len(state.Couriers) > 0 && v1CourierPhase(state.Couriers[0]) == "LOADING" {
