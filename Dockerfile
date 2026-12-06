@@ -16,7 +16,7 @@ RUN npm ci --no-audit --no-fund
 # поэтому ядро и сервер идут раньше тестов и сборки сайта (с выкачиванием аэропортов)
 
 # ── сборка Go-бинарника сервера ───────────────────────────────────────────────
-FROM golang:1.26-alpine AS go-build
+FROM golang:1.27-alpine AS go-build
 WORKDIR /src
 COPY engine-go/go.mod engine-go/go.sum ./
 RUN go mod download
