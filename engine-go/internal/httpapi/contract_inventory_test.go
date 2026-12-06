@@ -16,6 +16,7 @@ func TestRouteInventoryIncludesAllNodeRoutes(t *testing.T) {
 		API []string `json:"api"`
 		V1  []string `json:"v1"`
 		WS  []string `json:"ws"`
+		WSX []string `json:"wsExcluded"`
 	}
 	if err := json.Unmarshal(raw, &inv); err != nil {
 		t.Fatal(err)
@@ -36,5 +37,13 @@ func TestRouteInventoryIncludesAllNodeRoutes(t *testing.T) {
 	}
 	if len(inv.API) == 0 || len(inv.WS) == 0 {
 		t.Fatal("api/ws inventory is empty")
+	}
+	for _, want := range []string{"WS /ws in:easter_egg", "WS /ws out:easter_egg"} {
+		if !slices.Contains(inv.WSX, want) {
+			t.Errorf("wsExcluded missing %s", want)
+		}
+		if slices.Contains(inv.WS, want) {
+			t.Errorf("ws must not contain excluded %s", want)
+		}
 	}
 }
