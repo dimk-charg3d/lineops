@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 )
 
@@ -62,6 +63,11 @@ func (d *deps) saveShiftAccess(access map[string]shiftAccessEntry) error {
 	return d.Store.SetMeta(shiftAccessMetaKey, string(b))
 }
 
+// openShiftAccess creates the access record for a new room: a PIN (generated
+// when empty) and the opening login as its first member. It is create-only by
+// contract: joining an existing room must use grantShiftMember, and re-opening
+// must not call this function. For an existing code it preserves the stored
+// PIN and members instead of overwriting them as Node's openAccess does.
 func (d *deps) openShiftAccess(code, login, pin string) (shiftAccessEntry, error) {
 	if pin != "" && !validShiftPin(pin) {
 		return shiftAccessEntry{}, errBadShiftPin
@@ -92,6 +98,9 @@ func (d *deps) isShiftMember(code, login string) bool {
 	defer d.accessMu.Unlock()
 	access, err := d.loadShiftAccess()
 	if err != nil {
+		if lg := d.shiftLogger(); lg != nil {
+			lg.Printf("shift access %s: %v", code, err)
+		}
 		return false
 	}
 	for _, m := range access[code].Members {
@@ -119,6 +128,13 @@ func (d *deps) grantShiftMember(code, login string) error {
 	entry.Members = withShiftMember(entry.Members, login)
 	access[code] = entry
 	return d.saveShiftAccess(access)
+}
+
+func (d *deps) shiftLogger() *log.Logger {
+	if d.log != nil {
+		return d.log
+	}
+	return d.Logger
 }
 
 func withShiftMember(members []string, login string) []string {

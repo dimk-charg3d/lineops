@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -48,5 +51,23 @@ func TestShiftAccessConcurrentGrantsKeepEveryMember(t *testing.T) {
 	entry := access["RACE"]
 	if entry.Pin != "1234" || len(entry.Members) != 21 {
 		t.Fatalf("entry = %+v, want pin 1234 and 21 members", entry)
+	}
+}
+
+func TestIsShiftMemberFailsClosedAndLogsCorruptAccess(t *testing.T) {
+	d := &deps{Deps: testDeps(t)}
+	if _, err := d.openShiftAccess("CORR", "chief", "1234"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SetMeta(shiftAccessMetaKey, "{not json"); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	d.log = log.New(&buf, "", 0)
+	if d.isShiftMember("CORR", "chief") {
+		t.Fatal("corrupt room_access must fail closed")
+	}
+	if !strings.Contains(buf.String(), shiftAccessMetaKey) {
+		t.Fatalf("log = %q, want it to name %s", buf.String(), shiftAccessMetaKey)
 	}
 }
