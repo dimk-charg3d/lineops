@@ -58,6 +58,7 @@ describe('Статусная модель: AWAITING_CLOSE и одобрение 
 
     engine.dispatch({ type: 'CREATE_CALL', task: callFor('TASK-CRS-1') });
     expect(runUntil(run, () => engine.getState().tasks.find(t => t.id === 'TASK-CRS-1')?.status === 'WORKING')).toBe(true);
+    engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'SEMI', requireCloseApproval: true } });
 
     const workingTask = engine.getState().tasks.find(t => t.id === 'TASK-CRS-1');
     expect(workingTask?.status).toBe('WORKING');
@@ -117,5 +118,16 @@ describe('Статусная модель: AWAITING_CLOSE и одобрение 
     // Снятый инженер освобождается
     const worker = engine.getState().workers.find(w => w.id === workerId);
     expect(['FREE_STATIONARY', 'FREE_PATROLLING', 'RETURNING_TO_BASE']).toContain(worker?.status);
+  });
+
+  it('в режиме AUTO закрытие происходит сразу в COMPLETED без AWAITING_CLOSE', () => {
+    const { engine, run } = makeEngine();
+    engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO', requireCloseApproval: true } });
+    engine.dispatch({ type: 'CREATE_CALL', task: callFor('TASK-AUTO-CRS') });
+    expect(runUntil(run, () => engine.getState().tasks.find(t => t.id === 'TASK-AUTO-CRS')?.status === 'WORKING')).toBe(true);
+
+    engine.dispatch({ type: 'FINISH_WORK', taskId: 'TASK-AUTO-CRS' });
+    const done = engine.getState().allHistoricalTasks.find(t => t.id === 'TASK-AUTO-CRS');
+    expect(done?.status).toBe('COMPLETED');
   });
 });

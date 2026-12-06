@@ -383,7 +383,7 @@ func (e *Engine) updateTasks(dtSec float64) {
 			if t.Mcc != nil {
 				done := e.stepMcc(t, rate, dtSec, partReady, mccOn, workerByID)
 				if done {
-					if s.Regulation.RequireCloseApproval && t.Closure == "" {
+					if e.needsCloseApproval() && t.Closure == "" {
 						if t.Status != "AWAITING_CLOSE" {
 							t.Status = "AWAITING_CLOSE"
 							nowSim := s.SimClockSec
@@ -406,7 +406,7 @@ func (e *Engine) updateTasks(dtSec float64) {
 				target *= 1.5
 			}
 			if t.ElapsedWorkSec >= target {
-				if s.Regulation.RequireCloseApproval {
+				if e.needsCloseApproval() {
 					t.Status = "AWAITING_CLOSE"
 					nowSim := s.SimClockSec
 					t.AwaitingCloseAtSimSec = &nowSim

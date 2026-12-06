@@ -648,11 +648,15 @@ export class ShiftEngine {
   }
 
   /** Работы закончены по сообщению извне (от инженера или системы ТОиР) */
+  private needsCloseApproval(): boolean {
+    return this.regulation.dispatchMode !== 'AUTO' && this.regulation.requireCloseApproval !== false;
+  }
+
   private finishWork(taskId: string) {
     const task = this.tasks.find(t => t.id === taskId);
     if (!task || (task.status !== 'WORKING' && task.status !== 'AWAITING_CLOSE')) return;
 
-    if (this.regulation.requireCloseApproval !== false) {
+    if (this.needsCloseApproval()) {
       this.tasks = this.tasks.map(t => (t.id === taskId ? {
         ...t,
         status: 'AWAITING_CLOSE' as const,
@@ -2757,7 +2761,7 @@ export class ShiftEngine {
           elapsedWorkSec = step.elapsedWorkSec;
           closure = step.closure ?? closure;
           if (step.done) {
-            if (this.regulation.requireCloseApproval !== false && !closure) {
+            if (this.needsCloseApproval() && !closure) {
               status = 'AWAITING_CLOSE';
               if (task.status !== 'AWAITING_CLOSE') {
                 this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
@@ -2772,7 +2776,7 @@ export class ShiftEngine {
           const target = task.targetWorkSec || 40.0;
           elapsedWorkSec += rate;
           if (elapsedWorkSec >= target * 1.5) {
-            if (this.regulation.requireCloseApproval !== false) {
+            if (this.needsCloseApproval()) {
               status = 'AWAITING_CLOSE';
               if (task.status !== 'AWAITING_CLOSE') {
                 this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
@@ -2784,7 +2788,7 @@ export class ShiftEngine {
         } else {
           elapsedWorkSec += rate;
           if (elapsedWorkSec >= (task.targetWorkSec || 40.0)) {
-            if (this.regulation.requireCloseApproval !== false) {
+            if (this.needsCloseApproval()) {
               status = 'AWAITING_CLOSE';
               if (task.status !== 'AWAITING_CLOSE') {
                 this.toast(`Работы на стоянке ${task.standLabel} завершены бригадой. Ожидается подтверждение закрытия диспетчером.`);
@@ -3666,9 +3670,14 @@ export class ShiftEngine {
     const changes = describeRegulationChanges(prev, this.regulation);
     if (changes.length === 0) return;
     if (prev.walkKmH !== this.regulation.walkKmH || prev.vehicleKmH !== this.regulation.vehicleKmH) this.applyEnvironment();
-    // В автомат: ждущие одобрения вызовы разбирает ядро
-    if (this.regulation.dispatchMode === 'AUTO' && this.tasks.some(t => t.awaitingApproval)) {
-      this.tasks = this.tasks.map(t => (t.awaitingApproval ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
+    // В автомат: ждущие одобрения вызовы и закрытия разбирает ядро
+    if (this.regulation.dispatchMode === 'AUTO') {
+      if (this.tasks.some(t => t.awaitingApproval)) {
+        this.tasks = this.tasks.map(t => (t.awaitingApproval ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
+      }
+      for (const t of this.tasks.filter(x => x.status === 'AWAITING_CLOSE')) {
+        this.approveCompletion(t.id, 'автомат');
+      }
     }
     this.toast(`Регламент изменён. ${changes.join('; ')}.`, 6000);
     this.touch();
