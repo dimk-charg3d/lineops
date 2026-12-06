@@ -180,6 +180,7 @@ git commit -m "feat: add persisted shift access and PIN handling"
 - Create: `engine-go/internal/httpapi/login_flow_test.go`
 - Modify: `engine-go/internal/httpapi/auth.go:109-203`
 - Modify: `engine-go/internal/httpapi/auth.go:280-313`
+- Modify: `engine-go/internal/httpapi/routes_test.go:352-389` — replace the old `TestRegisterRejectsShiftLeadAndAllowsDispatcher` with the new contract test.
 
 **Interfaces:**
 - Consumes: Task 2 `openShiftAccess`, `isShiftMember`, `grantShiftMember`.
@@ -233,6 +234,7 @@ Replace the unconditional `SHIFT_LEAD` rejection in `auth.go:131-140` with:
 - `body.Resume` / existing owned room: reuse it.
 - Dispatcher with no room and no create: `409 shift_required`.
 - Registration with `role: SHIFT_LEAD` and `create: true` must be allowed.
+- Replace `TestRegisterRejectsShiftLeadAndAllowsDispatcher` in `routes_test.go` with a test that requires `SHIFT_LEAD` creation to succeed.
 
 `shiftsOf` returns `[]map[string]any{{"code": code, "lead": owner == login}}` for open rooms owned by the login; login `lineops` sees all rooms.
 
