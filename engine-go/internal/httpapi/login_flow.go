@@ -85,7 +85,7 @@ func (d *deps) createShift(login, role, pin string) (enteredShift, *apiError) {
 	if pin != "" && !validShiftPin(pin) {
 		return enteredShift{}, &apiError{http.StatusBadRequest, "bad_pin"}
 	}
-	code, err := d.newRoom(login)
+	code, err := d.freshRoom(login)
 	if err != nil {
 		d.shiftLogger().Printf("create room: %v", err)
 		return enteredShift{}, &apiError{http.StatusServiceUnavailable, "no_free_rooms"}

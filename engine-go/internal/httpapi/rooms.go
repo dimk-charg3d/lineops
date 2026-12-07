@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -90,15 +91,28 @@ func (d *deps) closeRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *deps) newRoom(login string) (string, error) {
+	return d.allocateRoom(login, true)
+}
+
+// freshRoom always allocates a new code. An explicit create must not reuse the
+// login's current shift: Node's create() calls createRoomFor() unconditionally
+// (server/app.mjs:702-711), so the old room and its PIN stay untouched.
+func (d *deps) freshRoom(login string) (string, error) {
+	return d.allocateRoom(login, false)
+}
+
+func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 	d.owned.mu.Lock()
 	defer d.owned.mu.Unlock()
 	// A returning login reuses its still-open shift instead of accumulating
 	// rooms (server/app.mjs:1298-1345 pickRoomFor).
-	if code := d.owned.byOwner[login]; code != "" {
-		if _, ok := d.Rooms.Get(code); ok {
-			return code, nil
+	if reuse {
+		if code := d.owned.byOwner[login]; code != "" {
+			if _, ok := d.Rooms.Get(code); ok {
+				return code, nil
+			}
+			delete(d.owned.byOwner, login)
 		}
-		delete(d.owned.byOwner, login)
 	}
 	var last error
 	for i := 0; i < 8; i++ {
@@ -158,8 +172,21 @@ func (d *deps) shiftAccess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	access, err := d.loadShiftAccess()
+	if err != nil {
+		d.log.Printf("shift access %s: %v", claims.Room, err)
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	var pin any
+	members := []string{}
+	if entry, ok := access[claims.Room]; ok {
+		pin = entry.Pin
+		members = append(members, entry.Members...)
+		sort.Strings(members)
+	}
 	writeJSON(w, r, http.StatusOK, map[string]any{
-		"room": claims.Room, "pin": nil, "members": []string{claims.Login},
+		"room": claims.Room, "pin": pin, "members": members,
 	})
 }
 
@@ -564,18 +591,18 @@ func (d *deps) openapiJSON(w http.ResponseWriter, r *http.Request) {
 		"openapi": "3.0.3",
 		"info":    map[string]any{"title": "LineOps API", "version": "1.0.0"},
 		"paths": map[string]any{
-			"/api/health":           map[string]any{},
-			"/api/login":            map[string]any{},
-			"/api/register":         map[string]any{},
-			"/api/refresh":          map[string]any{},
-			"/api/logout":           map[string]any{},
-			"/api/rooms":            map[string]any{},
-			"/api/v1/track":         map[string]any{},
-			"/api/v1/keys":          map[string]any{},
-			"/api/v1/webhooks":      map[string]any{},
-			"/api/v1/events":        map[string]any{},
-			"/api/v1/access":        map[string]any{},
-			"/api/ai/parse-call":    map[string]any{},
+			"/api/health":        map[string]any{},
+			"/api/login":         map[string]any{},
+			"/api/register":      map[string]any{},
+			"/api/refresh":       map[string]any{},
+			"/api/logout":        map[string]any{},
+			"/api/rooms":         map[string]any{},
+			"/api/v1/track":      map[string]any{},
+			"/api/v1/keys":       map[string]any{},
+			"/api/v1/webhooks":   map[string]any{},
+			"/api/v1/events":     map[string]any{},
+			"/api/v1/access":     map[string]any{},
+			"/api/ai/parse-call": map[string]any{},
 		},
 	})
 }
