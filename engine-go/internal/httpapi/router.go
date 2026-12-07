@@ -119,6 +119,7 @@ func NewRouter(d Deps) http.Handler {
 	}
 	r.limiter = &loginLimiter{limit: r.LoginLimit, window: r.LoginWindow, now: r.Now}
 	r.metrics = newMetrics(r.Now)
+	r.log = r.Logger
 	r.trusted = parseTrustedProxies(r.TrustedProxies, r.Logger)
 	r.owned = &ownerRooms{byOwner: map[string]string{}}
 	r.revoked = map[string]int64{}

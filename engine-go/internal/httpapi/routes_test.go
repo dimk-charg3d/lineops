@@ -349,44 +349,51 @@ func TestClientIPParsesIPv6Remote(t *testing.T) {
 	}
 }
 
-func TestRegisterRejectsShiftLeadAndAllowsDispatcher(t *testing.T) {
-	srv := testServer(t, testDeps(t))
-	resp := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD"}`, nil)
-	if resp.StatusCode != http.StatusBadRequest {
+func TestRegisterShiftLeadCreatesShiftAndDispatcherNeedsPin(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	srv := testServer(t, d)
+
+	resp := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true,"pin":"2468"}`, nil)
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("SHIFT_LEAD registration status = %d", resp.StatusCode)
 	}
-	body, _ := decodeEnvelope(t, resp)
-	if body["error"] != "bad_role" {
-		t.Fatalf("error = %v", body["error"])
+	body := decodeJSON(t, resp)
+	room, _ := body["room"].(string)
+	if body["role"] != hub.RoleShiftLead || body["pin"] != "2468" || room == "" || body["registered"] != true {
+		t.Fatalf("SHIFT_LEAD registration body = %v", body)
 	}
-
-	resp = postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER"}`, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("dispatcher registration status = %d", resp.StatusCode)
-	}
-	var issued struct {
-		Token        string `json:"token"`
-		RefreshToken string `json:"refreshToken"`
-		SID          string `json:"sid"`
-		Registered   bool   `json:"registered"`
-		Role         string `json:"role"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&issued); err != nil {
-		t.Fatal(err)
-	}
-	if issued.Token == "" || issued.RefreshToken == "" || issued.SID == "" || !issued.Registered || issued.Role != hub.RoleDispatcher {
-		t.Fatalf("issued = %+v", issued)
-	}
-	if _, err := auth.ParseAccessToken(issued.Token, []byte("test-secret")); err != nil {
+	token, _ := body["token"].(string)
+	refresh, _ := body["refreshToken"].(string)
+	if _, err := auth.ParseAccessToken(token, []byte("test-secret")); err != nil {
 		t.Fatalf("issued access token: %v", err)
 	}
-	if _, err := auth.ParseRefreshToken(issued.RefreshToken, []byte("test-secret")); err != nil {
+	if _, err := auth.ParseRefreshToken(refresh, []byte("test-secret")); err != nil {
 		t.Fatalf("issued refresh token: %v", err)
 	}
 
+	// A dispatcher cannot open a shift: on a closed server they join by room+PIN.
+	resp = postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER"}`, nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("dispatcher registration without a room status = %d", resp.StatusCode)
+	}
+	if envelope := decodeJSON(t, resp); envelope["error"] != "shift_required" {
+		t.Fatalf("dispatcher registration error = %v", envelope["error"])
+	}
+
+	resp = postJSON(t, srv, "/api/register", `{"login":"disp","password":"password1","role":"DISPATCHER","room":"`+room+`","pin":"2468"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("dispatcher join status = %d", resp.StatusCode)
+	}
+
+	// Once joined, the dispatcher behaves like a member and logs in without a PIN.
 	resp = postJSON(t, srv, "/api/login", `{"login":"disp","password":"password1"}`, nil)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("login status = %d", resp.StatusCode)
+		t.Fatalf("dispatcher login status = %d", resp.StatusCode)
+	}
+	issued := decodeJSON(t, resp)
+	if issued["role"] != hub.RoleDispatcher || issued["room"] != room {
+		t.Fatalf("dispatcher login = %v, want room %s", issued, room)
 	}
 }
 
