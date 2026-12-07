@@ -1,11 +1,18 @@
 package httpapi
 
 import (
-	"crypto/subtle"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"net/http"
+	"os"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
 
@@ -160,5 +167,120 @@ func safePinEqual(given, stored string) bool {
 	if stored == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(given), []byte(stored)) == 1
+	// Hash both sides first, like Node's safeEqual: comparing the raw strings
+	// with subtle.ConstantTimeCompare still leaks their lengths.
+	mac := hmac.New(sha256.New, []byte("cmp"))
+	_, _ = mac.Write([]byte(given))
+	givenSum := mac.Sum(nil)
+	mac.Reset()
+	_, _ = mac.Write([]byte(stored))
+	return hmac.Equal(givenSum, mac.Sum(nil))
+}
+
+// shiftID is the external identity printed on a worker card or encoded in a
+// Telegram deep link: the code carries the room, the rest names the worker.
+type shiftID struct {
+	Room     string
+	WorkerID string
+	Lead     bool
+}
+
+var (
+	shiftLeadIDPattern   = regexp.MustCompile(`^([A-Z0-9А-ЯЁ]{4})[\s_-]*(LEAD|НАЧ|НАЧАЛЬНИК)$`)
+	shiftWorkerIDPattern = regexp.MustCompile(`^([A-Z0-9А-ЯЁ]{4})[\s_-]+(B1|B2|A|В1|В2|А)[\s_-]*(\d{1,2})$`)
+)
+
+// parseShiftID mirrors server/ids.mjs:31-40. It accepts K7Q2-B1-07,
+// k7q2 b1 7, K7Q2_B1-07 and K7Q2_LEAD; the returned worker ID always has the
+// internal w-b1-07 shape.
+func parseShiftID(raw string) (shiftID, bool) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if m := shiftLeadIDPattern.FindStringSubmatch(s); m != nil {
+		return shiftID{Room: m[1], Lead: true}, true
+	}
+	m := shiftWorkerIDPattern.FindStringSubmatch(s)
+	if m == nil {
+		return shiftID{}, false
+	}
+	// Categories typed in the Russian layout: В1/В2/А mean B1/B2/A.
+	cat := strings.ToLower(strings.NewReplacer("В", "B", "А", "A").Replace(m[2]))
+	n, err := strconv.Atoi(m[3])
+	if err != nil {
+		return shiftID{}, false
+	}
+	return shiftID{Room: m[1], WorkerID: fmt.Sprintf("w-%s-%02d", cat, n)}, true
+}
+
+const engineerPinMetaKey = "engineer_pin"
+
+// engineerPin is Node's startup PIN (server/index.mjs:119-127): an explicit
+// environment value always wins; otherwise the PIN is generated once and kept
+// in meta so it survives restarts. It is never logged.
+func (d *deps) engineerPin() string {
+	if pin := os.Getenv("LINEOPS_ENGINEER_PIN"); pin != "" {
+		return pin
+	}
+	if d.Store == nil {
+		return ""
+	}
+	d.accessMu.Lock()
+	defer d.accessMu.Unlock()
+	stored, err := d.Store.GetMeta(engineerPinMetaKey)
+	if err != nil {
+		if lg := d.shiftLogger(); lg != nil {
+			lg.Printf("engineer pin: %v", err)
+		}
+		return ""
+	}
+	if stored != "" {
+		return stored
+	}
+	pin := base64.RawURLEncoding.EncodeToString(randomBytes(9))
+	if err := d.Store.SetMeta(engineerPinMetaKey, pin); err != nil {
+		if lg := d.shiftLogger(); lg != nil {
+			lg.Printf("store engineer pin: %v", err)
+		}
+		return ""
+	}
+	return pin
+}
+
+// engineerLogin mirrors the non-account branch of Node's /api/login
+// (server/app.mjs:1323-1339): the login is either an external shift ID or a
+// bare worker ID plus body.room, the room must know that worker, and the
+// password is either LINEOPS_ENGINEER_PIN or the shift PIN.
+func (d *deps) engineerLogin(body credentials) (auth.Claims, bool) {
+	parsed, hasShiftID := parseShiftID(body.Login)
+	workerID := strings.TrimSpace(body.Login)
+	roomCode := normalizeShiftCode(body.Room)
+	if hasShiftID {
+		roomCode = parsed.Room
+		workerID = parsed.WorkerID
+	}
+	room, roomOK := d.Rooms.Get(roomCode)
+	ok := false
+	if roomOK && workerID != "" && room.Host.HasWorker(workerID) {
+		ok = safePinEqual(body.Password, d.engineerPin())
+		if !ok {
+			access, err := d.loadShiftAccess()
+			if err != nil {
+				if lg := d.shiftLogger(); lg != nil {
+					lg.Printf("shift access %s: %v", roomCode, err)
+				}
+			} else if entry, found := access[roomCode]; found {
+				ok = safePinEqual(body.Password, entry.Pin)
+			}
+		}
+	}
+	if !ok {
+		// Unknown worker, unknown room and wrong PIN all take the same path
+		// as an unknown account: a dummy password hash, then invalid_credentials.
+		_ = auth.VerifyPassword(d.dummyHash, body.Password)
+		return auth.Claims{}, false
+	}
+	claims := auth.Claims{
+		Role: hub.RoleEngineer, Login: workerID, WorkerID: workerID, Room: room.Code,
+	}
+	devFrom(&claims, body.Device.ID, body.Device.Label)
+	return claims, true
 }

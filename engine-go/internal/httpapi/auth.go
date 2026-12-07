@@ -126,7 +126,8 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	login := strings.TrimSpace(body.Login)
 	if register {
 		login = strings.ToLower(login)
-		if !loginIDPattern.MatchString(login) || reservedLogins[login] {
+		_, isShiftID := parseShiftID(login)
+		if !loginIDPattern.MatchString(login) || reservedLogins[login] || isShiftID {
 			writeError(w, r, http.StatusBadRequest, "bad_login")
 			return
 		}
@@ -152,6 +153,25 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	}
 	if user != nil {
 		stored = user.PassHash
+	}
+	// A login that is not an account is an engineer entry: shift ID or bare
+	// worker ID plus room, then the engineer PIN or the room PIN. Registration
+	// never reaches this branch.
+	if user == nil && !register {
+		claims, ok := d.engineerLogin(body)
+		if !ok {
+			writeError(w, r, http.StatusUnauthorized, "invalid_credentials")
+			return
+		}
+		d.addEvent(claims.Login, "login", map[string]any{"role": claims.Role}, claims.Room)
+		issued, err := d.issue(claims)
+		if err != nil {
+			d.log.Printf("issue engineer token: %v", err)
+			writeError(w, r, http.StatusInternalServerError, "internal")
+			return
+		}
+		writeJSON(w, r, http.StatusOK, issued)
+		return
 	}
 	// Registration has no existing password to check: the validation above is
 	// the only gate. Login always verifies, including against a dummy hash for
@@ -497,6 +517,9 @@ func (d *deps) issue(c auth.Claims) (map[string]any, error) {
 	}
 	if c.DeviceID != "" {
 		out["deviceId"] = c.DeviceID
+	}
+	if c.WorkerID != "" {
+		out["workerId"] = c.WorkerID
 	}
 	return out, nil
 }
