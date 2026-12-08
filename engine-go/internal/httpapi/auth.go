@@ -221,9 +221,9 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	var apiErr *apiError
 	switch {
 	case d.Runtime.OpenStand && register:
-		entered, apiErr = d.openStandEnter(login, "")
+		entered, apiErr = d.openStandPick(login, "")
 	case d.Runtime.OpenStand:
-		entered, apiErr = d.openStandEnter(login, body.Room)
+		entered, apiErr = d.openStandEnter(login, body)
 	default:
 		entered, apiErr = d.enterShift(login, role, body)
 	}

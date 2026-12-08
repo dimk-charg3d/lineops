@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"math"
 	"net/http"
 	"strings"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
 
@@ -34,9 +36,31 @@ func (d *deps) healthCounts() (engineers, desks int) {
 	return engineers, desks
 }
 
+// healthz is Node's plain liveness probe (server/app.mjs:924).
+func (d *deps) healthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+// shiftHealth is host.health().shift from server/host.mjs:848-855.
+func shiftHealth(state engine.State) map[string]any {
+	active := 0
+	for _, task := range state.Tasks {
+		if task.Status != "COMPLETED" {
+			active++
+		}
+	}
+	return map[string]any{
+		"simClockSec": math.Round(state.SimClockSec),
+		"workers":     len(state.Workers),
+		"activeCalls": active,
+	}
+}
+
 func (d *deps) health(w http.ResponseWriter, r *http.Request) {
 	claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret)
-	if err != nil || claims.Room == "" {
+	if err != nil {
 		claims = auth.Claims{}
 	}
 	engineers, desks := d.healthCounts()
@@ -54,14 +78,15 @@ func (d *deps) health(w http.ResponseWriter, r *http.Request) {
 		"maxRooms":     d.Runtime.MaxRooms,
 		"engineers":    engineers,
 		"desks":        desks,
-		"uptimeSec":    int64(d.metrics.uptime().Seconds()),
+		"uptimeSec":    int64(math.Round(d.metrics.uptime().Seconds())),
 	}
-	if claims.Role == hub.RoleDispatcher || claims.Role == hub.RoleShiftLead {
-		asked := strings.ToUpper(r.URL.Query().Get("room"))
-		if asked != "" && asked == claims.Room {
-			if room, ok := d.Rooms.Get(claims.Room); ok {
-				body["room"] = room.Code
-			}
+	// Room details need a token for that room, of any role (Node uses bearer
+	// directly, server/app.mjs:930-935).
+	asked := strings.ToUpper(r.URL.Query().Get("room"))
+	if asked != "" && asked == claims.Room {
+		if room, ok := d.Rooms.Get(claims.Room); ok {
+			body["room"] = room.Code
+			body["shift"] = shiftHealth(room.Host.State())
 		}
 	}
 	writeJSON(w, r, http.StatusOK, body)

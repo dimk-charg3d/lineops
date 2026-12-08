@@ -85,48 +85,85 @@ func (d *deps) enterShift(login, role string, body credentials) (enteredShift, *
 	return enteredShift{}, &apiError{http.StatusConflict, "shift_required"}
 }
 
-// openStandEnter resolves a desk entry on an open stand (server/app.mjs:
-// 1311-1316): an explicit room is joined as-is, otherwise the account gets its
-// own dispatcher shift. There is no PIN and no membership gate — the stand is
-// intentionally open.
-func (d *deps) openStandEnter(login, requested string) (enteredShift, *apiError) {
-	if code := normalizeShiftCode(requested); code != "" {
+// openStandOwner is Node's ownerOf (server/app.mjs:584-587): the built-in desk
+// accounts are shared, everyone else owns their own shifts.
+func openStandOwner(login string) string {
+	switch login {
+	case "", "dispatcher", "chief", "lineops":
+		return ""
+	default:
+		return login
+	}
+}
+
+// openStandSharesLive is Node's sharesLive for the open-stand branch: only an
+// owner reuses its live room; built-ins (empty owner) get a new room per entry.
+func openStandSharesLive(owner string) bool { return owner != "" }
+
+// openStandEnter resolves a desk login on an open stand (server/app.mjs:
+// 1311-1316): an explicit room is joined without a PIN, otherwise pickRoomFor
+// runs with the account's owner.
+func (d *deps) openStandEnter(login string, body credentials) (enteredShift, *apiError) {
+	if code := normalizeShiftCode(body.Room); code != "" {
 		room, ok := d.Rooms.Get(code)
 		if !ok {
 			return enteredShift{}, &apiError{http.StatusGone, "room_closed"}
 		}
 		return enteredShift{Room: room.Code}, nil
 	}
-	return d.openStandRoom(login)
+	return d.openStandPick(openStandOwner(login), normalizeShiftCode(body.Resume))
 }
 
-// openStandRoom is pickRoomFor(ctx, null, login) on an open stand: the login's
-// own live room is reused, otherwise a dispatcher room is created without a
-// room code or PIN (server/app.mjs:1281-1285, 604-607).
-func (d *deps) openStandRoom(login string) (enteredShift, *apiError) {
-	// Room ownership survives a restart in the rooms table, so look there
-	// before falling back to the process-local owner index.
-	if d.Store != nil {
-		newest, last := "", int64(0)
-		for _, code := range d.Rooms.ListOpenCodes() {
-			stored, err := d.Store.GetRoom(code)
-			if err != nil || stored == nil || stored.Owner != login {
-				continue
-			}
-			if newest == "" || stored.LastDeskAt > last {
-				newest, last = code, stored.LastDeskAt
-			}
+// openStandPick mirrors RoomManager.pickRoomFor (server/app.mjs:611-635):
+// a live resume hint wins, the owner's live room is reused when sharesLive,
+// otherwise a fresh room is created. Archived resume is owner-only and needs
+// Task 6's restore work, so a closed hint falls through here.
+func (d *deps) openStandPick(owner, hint string) (enteredShift, *apiError) {
+	if hint != "" {
+		if room, ok := d.Rooms.Get(hint); ok {
+			return enteredShift{Room: room.Code, Resumed: "live", From: hint}, nil
 		}
-		if newest != "" {
-			return enteredShift{Room: newest}, nil
+		// A closed shift may only be resumed by its owner; reopening archived
+		// shifts is deferred with Task 6, so fall through to a new one.
+	}
+	if openStandSharesLive(owner) {
+		code, err := d.ownedOpenRoom(owner)
+		if err != nil {
+			d.shiftLogger().Printf("open stand room lookup %s: %v", owner, err)
+			return enteredShift{}, &apiError{http.StatusInternalServerError, "internal"}
+		}
+		if code != "" {
+			return enteredShift{Room: code, Resumed: "live", From: code}, nil
 		}
 	}
-	code, err := d.newRoom(login)
+	code, err := d.freshRoom(owner)
 	if err != nil {
 		d.shiftLogger().Printf("open stand room: %v", err)
 		return enteredShift{}, &apiError{http.StatusServiceUnavailable, "no_free_rooms"}
 	}
 	return enteredShift{Room: code}, nil
+}
+
+// ownedOpenRoom is pickRoomFor's live-room search: the owner's newest open
+// room. Ownership is read from the rooms table so it survives a restart.
+func (d *deps) ownedOpenRoom(owner string) (string, error) {
+	if d.Store == nil {
+		return "", nil
+	}
+	newest, last := "", int64(0)
+	for _, code := range d.Rooms.ListOpenCodes() {
+		stored, err := d.Store.GetRoom(code)
+		if err != nil {
+			return "", err
+		}
+		if stored == nil || stored.Owner != owner {
+			continue
+		}
+		if newest == "" || stored.LastDeskAt > last || (stored.LastDeskAt == last && code < newest) {
+			newest, last = code, stored.LastDeskAt
+		}
+	}
+	return newest, nil
 }
 
 func (d *deps) createShift(login, role, pin string) (enteredShift, *apiError) {

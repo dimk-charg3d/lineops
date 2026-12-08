@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"io"
 	"net/http"
 	"testing"
 )
@@ -192,6 +193,134 @@ func TestOpenStandRegistrationAndLogin(t *testing.T) {
 	}
 	if loginBody["role"] != "DISPATCHER" {
 		t.Fatalf("login role = %v, want DISPATCHER", loginBody["role"])
+	}
+}
+
+func TestHealthzIsPlainText(t *testing.T) {
+	srv := testServer(t, testDeps(t))
+	resp, err := srv.Client().Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Fatalf("content-type = %q", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "ok\n" {
+		t.Fatalf("body = %q", body)
+	}
+}
+
+func TestOpenStandBuiltInGetsANewRoomPerLogin(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	d.Runtime = RuntimeConfig{OpenStand: true, Registration: true, Docs: true, MaxRooms: 5}
+	srv := testServer(t, d)
+
+	first := decodeJSON(t, postJSON(t, srv, "/api/login", `{"login":"chief","password":""}`, nil))
+	second := decodeJSON(t, postJSON(t, srv, "/api/login", `{"login":"chief","password":""}`, nil))
+	firstRoom, _ := first["room"].(string)
+	secondRoom, _ := second["room"].(string)
+	if firstRoom == "" || secondRoom == "" {
+		t.Fatalf("rooms = %q, %q", firstRoom, secondRoom)
+	}
+	if firstRoom == secondRoom {
+		t.Fatalf("built-in open-stand login reused room %s; want a new room per entry", firstRoom)
+	}
+}
+
+func TestOpenStandResumeFields(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	d.Runtime = RuntimeConfig{OpenStand: true, Registration: true, Docs: true, MaxRooms: 5}
+	srv := testServer(t, d)
+
+	reg := decodeJSON(t, postJSON(t, srv, "/api/register", `{"login":"open1","password":"password1"}`, nil))
+	room, _ := reg["room"].(string)
+	if room == "" {
+		t.Fatalf("register room = %v", reg["room"])
+	}
+
+	resumed := decodeJSON(t, postJSON(t, srv, "/api/login", `{"login":"open1","password":"","resume":"`+room+`"}`, nil))
+	if resumed["room"] != room || resumed["resumed"] != "live" || resumed["resumedFrom"] != room {
+		t.Fatalf("resume response = %v", resumed)
+	}
+
+	explicit := decodeJSON(t, postJSON(t, srv, "/api/login", `{"login":"open1","password":"","room":"`+room+`"}`, nil))
+	if explicit["room"] != room {
+		t.Fatalf("explicit room = %v", explicit["room"])
+	}
+	if _, ok := explicit["resumed"]; ok {
+		t.Fatalf("explicit room must not set resumed: %v", explicit)
+	}
+}
+
+func TestHealthIncludesShiftForEngineerToken(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	srv := testServer(t, d)
+
+	lead := decodeJSON(t, postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true,"pin":"2468"}`, nil))
+	room, _ := lead["room"].(string)
+	if room == "" {
+		t.Fatalf("lead room = %v", lead["room"])
+	}
+	eng := postJSON(t, srv, "/api/login", `{"login":"w1","password":"2468","room":"`+room+`"}`, nil)
+	engBody := decodeJSON(t, eng)
+	token, _ := engBody["token"].(string)
+	if token == "" {
+		t.Fatalf("engineer login = %v", engBody)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/health?room="+room, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body := decodeJSON(t, resp)
+	if body["room"] != room {
+		t.Fatalf("room = %v, want %s", body["room"], room)
+	}
+	shift, ok := body["shift"].(map[string]any)
+	if !ok {
+		t.Fatalf("shift = %v", body["shift"])
+	}
+	if shift["simClockSec"] != float64(1000) {
+		t.Fatalf("simClockSec = %v", shift["simClockSec"])
+	}
+	if shift["workers"] != float64(1) {
+		t.Fatalf("workers = %v", shift["workers"])
+	}
+	if shift["activeCalls"] != float64(0) {
+		t.Fatalf("activeCalls = %v", shift["activeCalls"])
+	}
+}
+
+func TestRoomCreationNotHardCappedByMaxRooms(t *testing.T) {
+	d := testDeps(t)
+	d.LoginLimit = 20
+	d.Runtime = RuntimeConfig{Registration: true, Docs: true, MaxRooms: 1}
+	srv := testServer(t, d)
+
+	first := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true}`, nil)
+	if first.StatusCode != http.StatusOK {
+		t.Fatalf("first create status = %d", first.StatusCode)
+	}
+	second := postJSON(t, srv, "/api/login", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true}`, nil)
+	if second.StatusCode != http.StatusOK {
+		t.Fatalf("second create status = %d: %v", second.StatusCode, decodeJSON(t, second))
+	}
+	if _, ok := decodeJSON(t, second)["room"].(string); !ok {
+		t.Fatal("second create returned no room")
 	}
 }
 
