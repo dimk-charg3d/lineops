@@ -85,6 +85,50 @@ func (d *deps) enterShift(login, role string, body credentials) (enteredShift, *
 	return enteredShift{}, &apiError{http.StatusConflict, "shift_required"}
 }
 
+// openStandEnter resolves a desk entry on an open stand (server/app.mjs:
+// 1311-1316): an explicit room is joined as-is, otherwise the account gets its
+// own dispatcher shift. There is no PIN and no membership gate — the stand is
+// intentionally open.
+func (d *deps) openStandEnter(login, requested string) (enteredShift, *apiError) {
+	if code := normalizeShiftCode(requested); code != "" {
+		room, ok := d.Rooms.Get(code)
+		if !ok {
+			return enteredShift{}, &apiError{http.StatusGone, "room_closed"}
+		}
+		return enteredShift{Room: room.Code}, nil
+	}
+	return d.openStandRoom(login)
+}
+
+// openStandRoom is pickRoomFor(ctx, null, login) on an open stand: the login's
+// own live room is reused, otherwise a dispatcher room is created without a
+// room code or PIN (server/app.mjs:1281-1285, 604-607).
+func (d *deps) openStandRoom(login string) (enteredShift, *apiError) {
+	// Room ownership survives a restart in the rooms table, so look there
+	// before falling back to the process-local owner index.
+	if d.Store != nil {
+		newest, last := "", int64(0)
+		for _, code := range d.Rooms.ListOpenCodes() {
+			stored, err := d.Store.GetRoom(code)
+			if err != nil || stored == nil || stored.Owner != login {
+				continue
+			}
+			if newest == "" || stored.LastDeskAt > last {
+				newest, last = code, stored.LastDeskAt
+			}
+		}
+		if newest != "" {
+			return enteredShift{Room: newest}, nil
+		}
+	}
+	code, err := d.newRoom(login)
+	if err != nil {
+		d.shiftLogger().Printf("open stand room: %v", err)
+		return enteredShift{}, &apiError{http.StatusServiceUnavailable, "no_free_rooms"}
+	}
+	return enteredShift{Room: code}, nil
+}
+
 func (d *deps) createShift(login, role, pin string) (enteredShift, *apiError) {
 	if role != hub.RoleShiftLead {
 		return enteredShift{}, &apiError{http.StatusForbidden, "lead_only"}

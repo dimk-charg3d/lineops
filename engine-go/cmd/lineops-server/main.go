@@ -100,6 +100,7 @@ func main() {
 		StaticDir:      *staticDir,
 		TrustedProxies: splitCIDRs(*trustedProxies),
 		Logger:         log.Default(),
+		Runtime:        httpapi.RuntimeFromEnv(),
 	})
 	srv := &http.Server{
 		Addr:              *addr,

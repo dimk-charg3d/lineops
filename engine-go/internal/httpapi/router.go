@@ -47,6 +47,11 @@ type Deps struct {
 
 	// Logger is optional; it receives startup and panic diagnostics.
 	Logger *log.Logger
+
+	// Runtime is the deployment configuration (env flags, version, room cap).
+	// Callers that need registration/docs enabled must set it explicitly;
+	// cmd/lineops-server passes RuntimeFromEnv().
+	Runtime RuntimeConfig
 }
 
 type deps struct {
@@ -113,6 +118,12 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if r.StaticDir == "" {
 		r.StaticDir = "dist"
+	}
+	if r.Runtime.Version == "" {
+		r.Runtime.Version = "dev"
+	}
+	if r.Runtime.MaxRooms <= 0 {
+		r.Runtime.MaxRooms = DefaultMaxRooms
 	}
 	if r.Logger == nil {
 		r.Logger = log.Default()

@@ -84,6 +84,7 @@ func testDeps(t *testing.T) Deps {
 		Snapshot:  []byte(testSnapshot),
 		StaticDir: static,
 		Now:       time.Now,
+		Runtime:   RuntimeConfig{Registration: true, Docs: true},
 	}
 }
 
