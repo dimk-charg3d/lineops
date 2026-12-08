@@ -1,10 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 )
@@ -180,5 +184,118 @@ func TestEngineerPinGeneratedAndPersistedOnce(t *testing.T) {
 	t.Setenv("LINEOPS_ENGINEER_PIN", "explicit")
 	if pin := d.engineerPin(); pin != "explicit" {
 		t.Fatalf("LINEOPS_ENGINEER_PIN not honoured: %q", pin)
+	}
+}
+
+func TestEngineerTokenLifetimes(t *testing.T) {
+	t.Setenv("LINEOPS_ENGINEER_PIN", "demo")
+	srv := testServer(t, testDeps(t))
+	lead := postJSON(t, srv, "/api/register", `{"login":"lead","password":"password1","role":"SHIFT_LEAD","create":true}`, nil)
+	var leadBody map[string]any
+	_ = json.NewDecoder(lead.Body).Decode(&leadBody)
+	room, _ := leadBody["room"].(string)
+	if room == "" {
+		t.Fatal("lead room is empty")
+	}
+	// Desk lifetimes must not change.
+	if got := jwtLifetime(t, leadBody["token"].(string)); got != 12*time.Hour {
+		t.Fatalf("desk access lifetime = %v, want 12h", got)
+	}
+	if got := jwtLifetime(t, leadBody["refreshToken"].(string)); got != 30*24*time.Hour {
+		t.Fatalf("desk refresh lifetime = %v, want 30d", got)
+	}
+
+	resp := postJSON(t, srv, "/api/login", `{"login":"w1","password":"demo","room":"`+room+`"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("engineer login status = %d", resp.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	token, _ := body["token"].(string)
+	refreshToken, _ := body["refreshToken"].(string)
+	if got := jwtLifetime(t, token); got != 8*time.Hour {
+		t.Fatalf("engineer access lifetime = %v, want 8h", got)
+	}
+	if got := jwtLifetime(t, refreshToken); got != 12*time.Hour {
+		t.Fatalf("engineer refresh lifetime = %v, want 12h", got)
+	}
+
+	// Refreshing must keep the engineer lifetimes, not fall back to desk ones.
+	payload, _ := json.Marshal(map[string]string{"refreshToken": refreshToken})
+	refreshed := postJSON(t, srv, "/api/refresh", string(payload), nil)
+	if refreshed.StatusCode != http.StatusOK {
+		t.Fatalf("engineer refresh status = %d", refreshed.StatusCode)
+	}
+	var refreshedBody map[string]any
+	_ = json.NewDecoder(refreshed.Body).Decode(&refreshedBody)
+	if got := jwtLifetime(t, refreshedBody["token"].(string)); got != 8*time.Hour {
+		t.Fatalf("refreshed engineer access lifetime = %v, want 8h", got)
+	}
+	if got := jwtLifetime(t, refreshedBody["refreshToken"].(string)); got != 12*time.Hour {
+		t.Fatalf("refreshed engineer refresh lifetime = %v, want 12h", got)
+	}
+}
+
+func jwtLifetime(t *testing.T, token string) time.Duration {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("token has %d parts, want 3", len(parts))
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode token payload: %v", err)
+	}
+	var payload struct {
+		IAT int64 `json:"iat"`
+		EXP int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("parse token payload: %v", err)
+	}
+	if payload.EXP == 0 {
+		t.Fatal("token has no exp")
+	}
+	return time.Duration(payload.EXP-payload.IAT) * time.Second
+}
+
+func TestEngineerPinGeneratedLogsOnce(t *testing.T) {
+	t.Setenv("LINEOPS_ENGINEER_PIN", "")
+	base := testDeps(t)
+	var first bytes.Buffer
+	d := &deps{Deps: base, log: log.New(&first, "", 0)}
+	pin := d.engineerPin()
+	if pin == "" {
+		t.Fatal("generated engineer PIN is empty")
+	}
+	want := "PIN инженеров сгенерирован: " + pin + " (задайте LINEOPS_ENGINEER_PIN, чтобы выбрать свой)"
+	if !strings.Contains(first.String(), want) {
+		t.Fatalf("log = %q, want %q", first.String(), want)
+	}
+	// A second call must not repeat the message.
+	d.engineerPin()
+	if got := strings.Count(first.String(), "PIN инженеров сгенерирован:"); got != 1 {
+		t.Fatalf("generated PIN logged %d times, want 1: %q", got, first.String())
+	}
+
+	// An already persisted PIN is not a new generation.
+	var second bytes.Buffer
+	existing := &deps{Deps: base, log: log.New(&second, "", 0)}
+	if got := existing.engineerPin(); got != pin {
+		t.Fatalf("existing PIN = %q, want %q", got, pin)
+	}
+	if second.Len() != 0 {
+		t.Fatalf("existing PIN was logged: %q", second.String())
+	}
+
+	// An explicit environment PIN wins and is never logged.
+	t.Setenv("LINEOPS_ENGINEER_PIN", "explicit")
+	var third bytes.Buffer
+	fromEnv := &deps{Deps: base, log: log.New(&third, "", 0)}
+	if got := fromEnv.engineerPin(); got != "explicit" {
+		t.Fatalf("environment PIN = %q, want explicit", got)
+	}
+	if third.Len() != 0 {
+		t.Fatalf("environment PIN was logged: %q", third.String())
 	}
 }

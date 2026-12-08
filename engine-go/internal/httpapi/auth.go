@@ -36,9 +36,11 @@ var defaultSnapshot []byte
 var DefaultSnapshot = string(defaultSnapshot)
 
 const (
-	accessTTL  = 12 * time.Hour      // server/app.mjs:42
-	refreshTTL = 30 * 24 * time.Hour // server/app.mjs:50
-	maxBody    = 4096                // server/app.mjs:161
+	accessTTL          = 12 * time.Hour      // server/app.mjs:42
+	refreshTTL         = 30 * 24 * time.Hour // server/app.mjs:50
+	engineerAccessTTL  = 8 * time.Hour       // server/app.mjs:44
+	engineerRefreshTTL = 12 * time.Hour      // server/app.mjs:51
+	maxBody            = 4096                // server/app.mjs:161
 )
 
 var (
@@ -497,11 +499,17 @@ func (d *deps) issue(c auth.Claims) (map[string]any, error) {
 	refresh := access
 	refresh.Typ = "refresh"
 	refresh.JTI = hex.EncodeToString(randomBytes(8))
-	token, err := auth.IssueJWT(access, d.Secret, accessTTL)
+	// Engineer phones get the shorter Node lifetimes (server/app.mjs:389-390).
+	// Every issue() caller inherits this: login, refresh and room re-entry.
+	accessLifetime, refreshLifetime := accessTTL, refreshTTL
+	if c.Role == hub.RoleEngineer {
+		accessLifetime, refreshLifetime = engineerAccessTTL, engineerRefreshTTL
+	}
+	token, err := auth.IssueJWT(access, d.Secret, accessLifetime)
 	if err != nil {
 		return nil, err
 	}
-	refreshToken, err := auth.IssueJWT(refresh, d.Secret, refreshTTL)
+	refreshToken, err := auth.IssueJWT(refresh, d.Secret, refreshLifetime)
 	if err != nil {
 		return nil, err
 	}
