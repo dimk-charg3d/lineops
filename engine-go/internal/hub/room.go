@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
@@ -50,6 +51,7 @@ type Room struct {
 	mu          sync.Mutex
 	closed      bool
 	closeReason string
+	onClose     func(*Room, string)
 	// lastDeskAt is the last desk activity in milliseconds, used to pick the
 	// oldest idle room for eviction. atomic keeps reads lock-free.
 	lastDeskAt atomic.Int64
@@ -83,7 +85,7 @@ func (m *RoomManager) create(code string, snapshot []byte, st store.Store, enfor
 			return nil, err
 		}
 	}
-	room := &Room{Code: code, Host: newShiftHost(code, eng, st, m.opts)}
+	room := &Room{Code: code, Host: newShiftHost(code, eng, st, m.opts), onClose: m.opts.OnClose}
 	// Idle time is counted from now, like Node's restoreAll/reopen
 	// (server/rooms.mjs:74,172): the desk could not return while the process
 	// was down, so a stored timestamp must not make the room look abandoned.
@@ -171,13 +173,32 @@ func (m *RoomManager) Get(code string) (*Room, bool) {
 
 // Close stops the clock and kicks every client with room_closed / 4410.
 func (m *RoomManager) Close(code string) bool {
+	return m.CloseWithReason(code, "closed")
+}
+
+// CloseWithReason is Close with the archive reason used by Node
+// (closed_by_desk, idle, evicted).
+func (m *RoomManager) CloseWithReason(code, reason string) bool {
 	m.mu.RLock()
 	room, ok := m.rooms[strings.ToUpper(strings.TrimSpace(code))]
 	m.mu.RUnlock()
 	if !ok {
 		return false
 	}
-	return room.close("closed")
+	return room.close(reason)
+}
+
+// SetOnClose installs the archive callback on the manager and every room that
+// already exists. NewRouter uses it to persist the final snapshot and summary.
+func (m *RoomManager) SetOnClose(fn func(*Room, string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.opts.OnClose = fn
+	for _, room := range m.rooms {
+		room.mu.Lock()
+		room.onClose = fn
+		room.mu.Unlock()
+	}
 }
 
 // ListOpenCodes returns the currently open room codes.
@@ -198,6 +219,13 @@ func (m *RoomManager) Reopen(code string, st store.Store, fallbackSnapshot []byt
 	if r, ok := m.Get(code); ok {
 		return r, nil
 	}
+	// A closed room stays in the manager map (Get filters it); Create would
+	// reject its code as already existing unless the dead entry is removed.
+	m.mu.Lock()
+	if dead, ok := m.rooms[strings.ToUpper(strings.TrimSpace(code))]; ok && dead.isClosed() {
+		delete(m.rooms, strings.ToUpper(strings.TrimSpace(code)))
+	}
+	m.mu.Unlock()
 	snapBytes := fallbackSnapshot
 	if st != nil {
 		if latest, err := st.LatestSnapshot(code); err == nil && latest != nil && len(latest.Data) > 0 {
@@ -282,8 +310,18 @@ func (r *Room) close(reason string) bool {
 	}
 	r.closed = true
 	r.closeReason = reason
+	onClose := r.onClose
 	r.mu.Unlock()
 
+	// Archive before the clock stops: Node saves the final snapshot and
+	// summary while the engine is still live (server/rooms.mjs:127-142).
+	// Shutdown ("closed") keeps the room open in storage: Node stops the host
+	// and saves a snapshot, so RestoreAll can bring the shift back on boot.
+	if reason == "closed" {
+		r.Host.SaveSnapshot()
+	} else if onClose != nil {
+		onClose(r, reason)
+	}
 	r.Host.Stop()
 	r.Host.broadcast(map[string]any{"t": "room_closed", "reason": reason}, true)
 	for _, c := range r.Host.clientsSnapshot() {
@@ -492,6 +530,74 @@ func (h *ShiftHost) DispatchJSON(rawCmd []byte) error {
 		h.broadcastStateSnapshot()
 	}
 	return nil
+}
+
+// ExecuteExternal runs an integration/API command exactly like Node's
+// host.execute(): permission check, command_rejected/command_failed events,
+// and a commands audit row with the caller's login and role. rejected is the
+// command error code when the role may not run the command; err is an engine
+// failure. Both are empty on success.
+func (h *ShiftHost) ExecuteExternal(actor, role string, rawCmd []byte) (rejected string, err error) {
+	cmd, decodeErr := engine.DecodeCommand(rawCmd)
+	if decodeErr != nil {
+		return "bad_command", nil
+	}
+	state := h.engine.State()
+	c := &Client{}
+	c.setIdentity(auth.Claims{Login: actor, Role: role})
+	c.role.Store(role)
+	nowMs := h.opts.Now().UnixMilli()
+	if code := checkCommandPermission(c, cmd, state); code != "" {
+		h.addEvent(nowMs, actor, "command_rejected", map[string]any{
+			"type": string(cmd.Type), "code": code, "role": role,
+		})
+		return code, nil
+	}
+	before := h.engine.Version()
+	if dispatchErr := h.engine.Dispatch(cmd); dispatchErr != nil {
+		h.addEvent(nowMs, actor, "command_failed", map[string]any{
+			"type": string(cmd.Type), "error": dispatchErr.Error(),
+		})
+		return "", dispatchErr
+	}
+	if h.store != nil && cmd.Type != engine.CmdSetManualAck {
+		_ = h.store.AddCommand(store.Command{
+			TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
+			Role: role, Type: string(cmd.Type), Payload: rawCmd, Room: h.code,
+		})
+	}
+	if h.engine.Version() != before {
+		h.publishEngineEvents()
+		h.broadcastStateSnapshot()
+	}
+	return "", nil
+}
+
+func (h *ShiftHost) addEvent(ts int64, actor, typ string, data map[string]any) {
+	if h.store == nil {
+		return
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	_ = h.store.AddEvent(store.Event{TS: ts, Actor: actor, Type: typ, Data: raw, Room: h.code})
+}
+
+// SaveSnapshot persists the current engine snapshot. Node calls this every
+// snapshotMs and once more while closing a shift (server/host.mjs:586-590).
+func (h *ShiftHost) SaveSnapshot() {
+	if h.store == nil {
+		return
+	}
+	raw, err := json.Marshal(h.engine.Snapshot())
+	if err != nil {
+		return
+	}
+	simSec := h.engine.State().SimClockSec
+	_ = h.store.SaveSnapshot(store.Snapshot{
+		TS: h.opts.Now().UnixMilli(), SimSec: simSec, Data: raw, Room: h.code,
+	})
 }
 
 func (h *ShiftHost) broadcast(v any, critical bool) {

@@ -66,6 +66,10 @@ type Options struct {
 	MaxRooms  int
 	Now       func() time.Time
 	IsRevoked func(jti, sid string) bool
+	// OnClose runs after a room is marked closed but before its clock stops, so
+	// the integration layer can persist the final snapshot and archive summary
+	// (Node rooms.close does this in server/rooms.mjs:127-142).
+	OnClose func(*Room, string)
 }
 
 // DefaultOptions returns the values from server/app.mjs:56,86,97-99,107.

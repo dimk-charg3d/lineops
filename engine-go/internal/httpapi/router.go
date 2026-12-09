@@ -65,6 +65,8 @@ type deps struct {
 	revokedMu sync.RWMutex
 	revoked   map[string]int64
 	accessMu  sync.Mutex
+	anomalyMu sync.Mutex
+	anomaly   map[string]map[string]v1RouteWatch
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing
@@ -136,7 +138,9 @@ func NewRouter(d Deps) http.Handler {
 	r.trusted = parseTrustedProxies(r.TrustedProxies, r.Logger)
 	r.owned = &ownerRooms{byOwner: map[string]string{}}
 	r.revoked = map[string]int64{}
+	r.anomaly = map[string]map[string]v1RouteWatch{}
 	r.loadRevoked()
+	r.Rooms.SetOnClose(r.persistRoomClose)
 	if hash, err := auth.HashPassword("x"); err == nil {
 		r.dummyHash = hash // constant work for unknown logins
 	}

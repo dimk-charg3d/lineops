@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
+	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
@@ -103,7 +103,7 @@ func (d *deps) v1Shift(w http.ResponseWriter, r *http.Request) {
 			atRisk++
 		}
 	}
-	anomalies := v1AnomalyCounts(st)
+	anomalies := v1CountAnomalies(d.v1ShiftAnomalies(room.Code, st))
 	available := 0
 	offShift := 0
 	for _, wk := range st.Workers {
@@ -300,9 +300,14 @@ func (d *deps) v1ShiftWeather(w http.ResponseWriter, r *http.Request) {
 		cmd["source"] = body.Source
 	}
 	raw, _ := json.Marshal(cmd)
-	if err := room.Host.DispatchJSON(raw); err != nil {
-		code := err.Error()
-		d.v1Error(w, r, v1CommandStatus(code), code, nil)
+	actor, role := d.v1ActorRole(claims, false)
+	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+	if rejected != "" {
+		d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+		return
+	}
+	if err != nil {
+		d.v1Error(w, r, http.StatusBadRequest, "engine_error", nil)
 		return
 	}
 	out := map[string]any{"mode": body.Mode}
@@ -345,9 +350,14 @@ func (d *deps) v1Regulation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdSetRegulation), "regulation": next})
-	if err := room.Host.DispatchJSON(raw); err != nil {
-		code := err.Error()
-		d.v1Error(w, r, v1CommandStatus(code), code, nil)
+	actor, role := d.v1ActorRole(claims, false)
+	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+	if rejected != "" {
+		d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+		return
+	}
+	if err != nil {
+		d.v1Error(w, r, http.StatusBadRequest, "engine_error", nil)
 		return
 	}
 	d.v1JSON(w, http.StatusOK, map[string]any{
@@ -404,9 +414,14 @@ func (d *deps) v1VehicleParks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdSetVehiclePark), "parkings": body.Items})
-	if err := room.Host.DispatchJSON(raw); err != nil {
-		code := err.Error()
-		d.v1Error(w, r, v1CommandStatus(code), code, nil)
+	actor, role := d.v1ActorRole(claims, true)
+	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+	if rejected != "" {
+		d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+		return
+	}
+	if err != nil {
+		d.v1Error(w, r, http.StatusBadRequest, "engine_error", nil)
 		return
 	}
 	next := room.Host.State().VehiclePool
@@ -451,23 +466,33 @@ func (d *deps) v1WriteJournal(w http.ResponseWriter, r *http.Request, code strin
 		d.v1Error(w, r, http.StatusBadRequest, "bad_query", "format: json, csv, ndjson")
 		return
 	}
-	rows := d.v1JournalRows(r, code, limit, since, kinds, r.URL.Query().Get("actor"))
+	merged := d.v1JournalMerge(code, limit, since, kinds, r.URL.Query().Get("actor"))
 	switch format {
 	case "csv":
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="lineops-`+code+`.csv"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+v1JournalFilename(code, d.Now())+`.csv"`)
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, v1JournalCSV(rows))
+		_, _ = io.WriteString(w, v1JournalCSV(merged))
 	case "ndjson":
 		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		for _, row := range rows {
-			b, _ := json.Marshal(row)
+		for _, row := range merged {
+			b, _ := json.Marshal(v1TimelineRawJSON(row))
 			_, _ = w.Write(append(b, '\n'))
 		}
 	default:
+		rows := d.v1JournalRows(r, code, limit, since, kinds, r.URL.Query().Get("actor"))
 		d.v1JSON(w, http.StatusOK, v1List(rows))
 	}
+}
+
+// v1JournalFilename mirrors app.mjs:768-769:
+// lineops-<room>-YYYY-MM-DD-HH-MM.
+func v1JournalFilename(code string, now time.Time) string {
+	stamp := now.UTC().Format("2006-01-02T15:04")
+	stamp = strings.ReplaceAll(stamp, "T", "-")
+	stamp = strings.ReplaceAll(stamp, ":", "-")
+	return "lineops-" + code + "-" + stamp
 }
 
 func parseAllDigits(s string) (int64, error) {
@@ -576,27 +601,7 @@ func (d *deps) v1ShiftMetaForRoom(code string) v1ShiftMeta {
 		}
 	}
 	if room, ok := d.Rooms.Get(code); ok {
-		desks := map[string]bool{}
-		engineers := map[string]bool{}
-		for _, c := range room.Host.ClientsInfo() {
-			role, _ := c["role"].(string)
-			switch role {
-			case "DISPATCHER", "SHIFT_LEAD":
-				if login, _ := c["login"].(string); login != "" {
-					desks[login] = true
-				}
-			case "ENGINEER":
-				if wid, _ := c["workerId"].(string); wid != "" {
-					engineers[wid] = true
-				}
-			}
-		}
-		meta.Desks = make([]string, 0, len(desks))
-		for login := range desks {
-			meta.Desks = append(meta.Desks, login)
-		}
-		sort.Strings(meta.Desks)
-		meta.Engineers = len(engineers)
+		meta.Desks, meta.Engineers = v1HostArchiveInfo(room.Host)
 	}
 	return meta
 }

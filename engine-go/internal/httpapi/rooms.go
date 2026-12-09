@@ -50,7 +50,7 @@ func (d *deps) closeRoom(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !d.Rooms.Close(claims.Room) {
+	if !d.Rooms.CloseWithReason(claims.Room, "closed_by_desk") {
 		writeError(w, r, http.StatusNotFound, "room_closed")
 		return
 	}
