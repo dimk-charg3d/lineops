@@ -145,6 +145,10 @@ type Store interface {
 	LatestSnapshot(room string) (*Snapshot, error)
 	GetRoom(code string) (*Room, error)
 	ListRooms(closedOnly bool, owner string, limit int) ([]Room, error)
+	// ListOpenRooms returns every room with closed_at IS NULL, newest first.
+	// RestoreAll uses it to bring live shifts back after a restart; unlike
+	// ListRooms it is never limited, because every open room must return.
+	ListOpenRooms() ([]Room, error)
 	UpsertRoom(Room) error
 	GetMeta(key string) (string, error)
 	SetMeta(key, value string) error

@@ -90,7 +90,13 @@ func main() {
 	}
 	secret := []byte(os.Getenv("LINEOPS_JWT_SECRET"))
 
-	rooms := hub.NewRoomManager()
+	runtimeCfg := httpapi.RuntimeFromEnv()
+	rooms := hub.NewRoomManagerWith(hub.Options{MaxRooms: runtimeCfg.MaxRooms})
+	// Node restores live shifts after a restart (server/rooms.mjs restoreAll).
+	// A broken room is logged and skipped; the server still starts.
+	if err := rooms.RestoreAll(st, snapshot); err != nil {
+		log.Printf("restore rooms: %v", err)
+	}
 	handler := httpapi.NewRouter(httpapi.Deps{
 		Users:          st,
 		Store:          st,
@@ -100,7 +106,7 @@ func main() {
 		StaticDir:      *staticDir,
 		TrustedProxies: splitCIDRs(*trustedProxies),
 		Logger:         log.Default(),
-		Runtime:        httpapi.RuntimeFromEnv(),
+		Runtime:        runtimeCfg,
 	})
 	srv := &http.Server{
 		Addr:              *addr,

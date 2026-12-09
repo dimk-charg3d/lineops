@@ -490,6 +490,39 @@ func (s *sqliteStore) ListRooms(closedOnly bool, owner string, limit int) ([]Roo
 	return out, rows.Err()
 }
 
+func (s *sqliteStore) ListOpenRooms() ([]Room, error) {
+	rows, err := s.db.Query(`
+		SELECT code, created_at, last_desk_at, closed_at, COALESCE(close_reason, ''),
+		       COALESCE(owner, ''), COALESCE(summary, '')
+		FROM rooms WHERE closed_at IS NULL
+		ORDER BY created_at DESC, code DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: ListOpenRooms: %w", err)
+	}
+	defer rows.Close()
+	out := []Room{}
+	for rows.Next() {
+		var r Room
+		var closed sql.NullInt64
+		var summary string
+		if err := rows.Scan(&r.Code, &r.CreatedAt, &r.LastDeskAt, &closed, &r.CloseReason, &r.Owner, &summary); err != nil {
+			return nil, fmt.Errorf("store: ListOpenRooms: %w", err)
+		}
+		if closed.Valid {
+			v := closed.Int64
+			r.ClosedAt = &v
+		}
+		if summary != "" {
+			r.Summary, err = s.openJSON(summary, AADRoomsSummary)
+			if err != nil {
+				return nil, fmt.Errorf("store: rooms.%s: %w", r.Code, err)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (s *sqliteStore) GetMeta(key string) (string, error) {
 	var raw string
 	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&raw)

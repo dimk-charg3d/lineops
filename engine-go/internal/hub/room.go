@@ -2,10 +2,13 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
@@ -16,12 +19,19 @@ import (
 // deliberately performed inside ShiftHost.Tick(), not by a separate scheduler.
 const slaThresholdSec = 900
 
+// ErrNoFreeRooms means every open room still has a desk client, so Node's
+// capacity rule (server/rooms.mjs #makeRoom) refuses to evict one.
+var ErrNoFreeRooms = errors.New("hub: no free rooms")
+
 // RoomManager owns the live shifts. Create/Get/Close are the only mutators;
 // Get never returns a closed room.
 type RoomManager struct {
 	mu    sync.RWMutex
 	rooms map[string]*Room
 	opts  Options
+	// createMu serializes create/evict decisions: two concurrent creates must
+	// not both decide there is room and evict two shifts.
+	createMu sync.Mutex
 }
 
 // NewRoomManager uses the contract timings (including the 100 ms tick).
@@ -37,12 +47,21 @@ type Room struct {
 	Code string
 	Host *ShiftHost
 
-	mu     sync.Mutex
-	closed bool
+	mu          sync.Mutex
+	closed      bool
+	closeReason string
+	// lastDeskAt is the last desk activity in milliseconds, used to pick the
+	// oldest idle room for eviction. atomic keeps reads lock-free.
+	lastDeskAt atomic.Int64
 }
 
-// Create restores a TS-compatible snapshot and starts the host clock.
+// Create restores a TS-compatible snapshot and starts the host clock. A full
+// manager first evicts the oldest room without a desk client.
 func (m *RoomManager) Create(code string, snapshot []byte, st store.Store) (*Room, error) {
+	return m.create(code, snapshot, st, true)
+}
+
+func (m *RoomManager) create(code string, snapshot []byte, st store.Store, enforceCapacity bool) (*Room, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	if code == "" {
 		return nil, fmt.Errorf("hub: empty room code")
@@ -51,16 +70,84 @@ func (m *RoomManager) Create(code string, snapshot []byte, st store.Store) (*Roo
 	if err != nil {
 		return nil, fmt.Errorf("hub: restore room %s: %w", code, err)
 	}
-	room := &Room{Code: code, Host: newShiftHost(code, eng, st, m.opts)}
-	m.mu.Lock()
-	if _, exists := m.rooms[code]; exists {
-		m.mu.Unlock()
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	m.mu.RLock()
+	_, exists := m.rooms[code]
+	m.mu.RUnlock()
+	if exists {
 		return nil, fmt.Errorf("hub: room %s already exists", code)
 	}
+	if enforceCapacity {
+		if err := m.makeRoom(); err != nil {
+			return nil, err
+		}
+	}
+	room := &Room{Code: code, Host: newShiftHost(code, eng, st, m.opts)}
+	room.lastDeskAt.Store(m.opts.Now().UnixMilli())
+	// A returning room may already have a newer desk timestamp in the store.
+	// Prefer it so eviction order survives a restart.
+	if st != nil {
+		if stored, err := st.GetRoom(code); err == nil && stored != nil && stored.LastDeskAt > room.lastDeskAt.Load() {
+			room.lastDeskAt.Store(stored.LastDeskAt)
+		}
+	}
+	room.Host.onDesk = func() { room.lastDeskAt.Store(m.opts.Now().UnixMilli()) }
+	m.mu.Lock()
 	m.rooms[code] = room
 	m.mu.Unlock()
 	room.Host.Start()
 	return room, nil
+}
+
+// makeRoom mirrors server/rooms.mjs #makeRoom. The caller holds createMu.
+func (m *RoomManager) makeRoom() error {
+	m.mu.RLock()
+	open := make([]*Room, 0, len(m.rooms))
+	for _, room := range m.rooms {
+		if !room.isClosed() {
+			open = append(open, room)
+		}
+	}
+	m.mu.RUnlock()
+	if len(open) < m.opts.MaxRooms {
+		return nil
+	}
+	var idle *Room
+	for _, room := range open {
+		if room.Host.deskCount() > 0 {
+			continue
+		}
+		if idle == nil || room.LastDeskAt() < idle.LastDeskAt() {
+			idle = room
+		}
+	}
+	if idle == nil {
+		return fmt.Errorf("%w: all %d rooms have a desk client", ErrNoFreeRooms, len(open))
+	}
+	idle.close("evicted")
+	m.archiveEvicted(idle)
+	return nil
+}
+
+// archiveEvicted persists the close so a restart does not restore a shift that
+// was already displaced. Other close reasons are archived by their caller:
+// shutdown keeps rooms open, and the desk close path writes its own reason.
+func (m *RoomManager) archiveEvicted(room *Room) {
+	st := room.Host.store
+	if st == nil {
+		return
+	}
+	stored, err := st.GetRoom(room.Code)
+	if err != nil || stored == nil {
+		return
+	}
+	now := m.opts.Now().UnixMilli()
+	stored.ClosedAt = &now
+	stored.CloseReason = "evicted"
+	if err := st.UpsertRoom(*stored); err != nil {
+		log.Printf("hub: persist evicted room %s: %v", room.Code, err)
+	}
 }
 
 // Get returns the live room, or false if the code is unknown or closed.
@@ -112,6 +199,46 @@ func (m *RoomManager) Reopen(code string, st store.Store, fallbackSnapshot []byt
 	return m.Create(code, snapBytes, st)
 }
 
+// RestoreAll brings every open room back after a restart, using its latest
+// snapshot and falling back to fallbackSnapshot when the store has none. It
+// never evicts: Node restores all open rooms even past maxRooms, and a failure
+// on one room must not hide the others. Individual restore errors are logged
+// and skipped; only listing the open rooms can fail the call.
+func (m *RoomManager) RestoreAll(st store.Store, fallbackSnapshot []byte) error {
+	if st == nil {
+		return fmt.Errorf("hub: RestoreAll needs a store")
+	}
+	open, err := st.ListOpenRooms()
+	if err != nil {
+		return fmt.Errorf("hub: list open rooms: %w", err)
+	}
+	for _, stored := range open {
+		code := strings.ToUpper(strings.TrimSpace(stored.Code))
+		if code == "" {
+			continue
+		}
+		m.mu.RLock()
+		_, known := m.rooms[code]
+		m.mu.RUnlock()
+		if known {
+			continue
+		}
+		snapshot := fallbackSnapshot
+		if latest, err := st.LatestSnapshot(code); err == nil && latest != nil && len(latest.Data) > 0 {
+			snapshot = latest.Data
+		}
+		room, err := m.create(code, snapshot, st, false)
+		if err != nil {
+			log.Printf("hub: restore room %s: %v", code, err)
+			continue
+		}
+		if stored.LastDeskAt > room.LastDeskAt() {
+			room.lastDeskAt.Store(stored.LastDeskAt)
+		}
+	}
+	return nil
+}
+
 // CloseAll is for server shutdown.
 func (m *RoomManager) CloseAll() {
 	m.mu.RLock()
@@ -131,6 +258,16 @@ func (r *Room) isClosed() bool {
 	return r.closed
 }
 
+// LastDeskAt returns the last desk activity timestamp in milliseconds.
+func (r *Room) LastDeskAt() int64 { return r.lastDeskAt.Load() }
+
+// CloseReason is the reason passed to the first close; empty while open.
+func (r *Room) CloseReason() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closeReason
+}
+
 func (r *Room) close(reason string) bool {
 	r.mu.Lock()
 	if r.closed {
@@ -138,6 +275,7 @@ func (r *Room) close(reason string) bool {
 		return false
 	}
 	r.closed = true
+	r.closeReason = reason
 	r.mu.Unlock()
 
 	r.Host.Stop()
@@ -155,6 +293,9 @@ type ShiftHost struct {
 	engine *engine.Engine
 	store  store.Store
 	opts   Options
+	// onDesk fires when a desk client connects so the Room can refresh its
+	// LastDeskAt for capacity eviction.
+	onDesk func()
 
 	mu       sync.Mutex
 	clients  map[*Client]struct{}
@@ -231,6 +372,11 @@ func (h *ShiftHost) Tick() {
 
 // AddClient sends the first full state only after ws.go has queued ready.
 func (h *ShiftHost) AddClient(c *Client) {
+	if c.Role() == RoleDispatcher || c.Role() == RoleShiftLead {
+		if h.onDesk != nil {
+			h.onDesk()
+		}
+	}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
 	h.revision++
@@ -395,6 +541,23 @@ func (h *ShiftHost) engineerIDs() []string {
 		}
 	}
 	return out
+}
+
+// deskCount counts web desk clients. A Telegram lead bot does not keep a shift
+// alive, matching deskCount() in server/rooms.mjs:87-90.
+func (h *ShiftHost) deskCount() int {
+	count := 0
+	for _, c := range h.clientsSnapshot() {
+		role := c.Role()
+		if role != RoleDispatcher && role != RoleShiftLead {
+			continue
+		}
+		if strings.HasPrefix(c.Login(), "tg:") {
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 func (h *ShiftHost) deskList() []any {
