@@ -31,7 +31,9 @@ const runFlow = (seed: number, simMinutes: number) => {
 
 const runFlowSeeded = (seed: number, simMinutes: number) => {
   let clock = 1_760_000_000_000;
-  const engine = new ShiftEngine({ now: () => clock, rand: mulberry(seed), simSpeed: 5 });
+  const engine = new ShiftEngine({ now: () => clock, rand: mulberry(seed), simSpeed: 5, airfieldMode: 'SVO' });
+  // Поток измеряет пропускную способность, а не ожидание диспетчера: работаем в автомате
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'hellish' });
   const initial = openCount(engine);
   const samples: number[] = [];

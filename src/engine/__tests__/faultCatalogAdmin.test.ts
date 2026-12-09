@@ -3,7 +3,11 @@ import { ShiftEngine } from '../ShiftEngine';
 import { buildCallTask } from '../../services/callFactory';
 import { FAULT_CATALOG, faultsOf, setFaultCatalog } from '../../constants/faultCatalog';
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => {
+  const e = new ShiftEngine({ now: () => 0, rand: () => 0.5, airfieldMode: 'SVO' });
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+  return e;
+};
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 describe('каталог неисправностей как данные смены', () => {

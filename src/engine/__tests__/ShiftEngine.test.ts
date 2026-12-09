@@ -14,7 +14,8 @@ const mulberry = (seed: number) => () => {
 /** Детерминированный движок: свои часы, своя случайность, Math.random тоже зафиксирован */
 const makeEngine = () => {
   let clock = 1_760_000_000_000;
-  const engine = new ShiftEngine({ now: () => clock, rand: mulberry(42), simSpeed: 5 });
+  const engine = new ShiftEngine({ now: () => clock, rand: mulberry(42), simSpeed: 5, airfieldMode: 'SVO' });
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const events: EngineEvent[] = [];
   engine.on(e => events.push(e));
   const run = (realSec: number) => {

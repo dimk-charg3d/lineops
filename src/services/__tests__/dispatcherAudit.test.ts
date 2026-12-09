@@ -79,9 +79,12 @@ describe('шаг 4: каскадное снятие с работ', () => {
     const low: OtoTask = { ...task(narrow, { id: 'LOW', status: 'WORKING', elapsedWorkSec: 0, targetWorkSec: 1800 }), crew: [calculateWorkerToStandEta(victim, narrow)] };
     const aog = task(wide, { id: 'AOG', priority: 'AOG', aircraftType: 'Boeing 777-300ER', defectLabel: 'ATA 72 — Двигатель', elapsedQueueSec: 14 * 60 });
     const out = plan([aog, low], [victim]);
-    expect(out.dispatchedTasks.AOG?.status).toBe('DISPATCHED');
-    expect(out.dispatchedTasks.LOW?.status).toBe('QUEUED');
-    expect(out.notifications.some(n => n.includes('зарезервирована'))).toBe(false);
+    // Инженер уже у борта: система не снимает его сама, а предлагает каскад начальнику смены
+    expect(out.cascadeProposals.AOG).toMatchObject({ workerId: victim.id, lowTaskId: 'LOW' });
+    expect(out.dispatchedTasks.AOG?.status).toBe('QUEUED');
+    expect(out.dispatchedTasks.LOW).toBeUndefined();
+    // Каскад только предложен: резерв не снят до решения начальника смены
+    expect(out.notifications.some(n => n.includes('зарезервирована'))).toBe(true);
   });
 
   it('резерв в пределах норматива остаётся: инженер доделает и успеет', () => {
@@ -114,8 +117,9 @@ describe('шаг 4: каскадное снятие с работ', () => {
     const unrated = at(f, wide, { status: 'FREE_STATIONARY', ratings: NARROW_ONLY });
     const aog = task(wide, { id: 'AOG', priority: 'AOG', aircraftType: 'Boeing 777-300ER', defectLabel: 'ATA 72 — Двигатель', elapsedQueueSec: 14 * 60 });
     const out = plan([aog, low], [victim, unrated]);
-    // Шаг 2 вызов оставит в очереди (единственный свободный без допуска) — а вот каскад должен сработать
-    expect(out.dispatchedTasks.AOG?.status).toBe('DISPATCHED');
-    expect(out.dispatchedTasks.AOG?.crew[0].workerId).toBe(victim.id);
+    // Шаг 2 вызов оставит в очереди (единственный свободный без допуска) — а вот каскад должен сработать:
+    // инженер у борта, поэтому это предложение начальнику смены, а не автоматическое снятие
+    expect(out.cascadeProposals.AOG?.workerId).toBe(victim.id);
+    expect(out.dispatchedTasks.AOG?.status).toBe('QUEUED');
   });
 });

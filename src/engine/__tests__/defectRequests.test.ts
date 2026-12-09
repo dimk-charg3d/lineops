@@ -3,7 +3,11 @@ import { ShiftEngine } from '../ShiftEngine';
 import { suggestFaults, FAULT_CATALOG, filterFaults, setCustomFaults } from '../../constants/faultCatalog';
 import { buildCallTask } from '../../services/callFactory';
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => {
+  const e = new ShiftEngine({ now: () => 0, rand: () => 0.5, airfieldMode: 'SVO' });
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+  return e;
+};
 
 describe('заявка о неисправности извне', () => {
   const submit = (e: ShiftEngine) => {

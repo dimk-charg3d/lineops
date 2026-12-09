@@ -91,7 +91,8 @@ describe('архив смен через HTTP', () => {
     store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
     app = createApp({
       store, engineerPin: '4321', secret: 's', openStand: true, now: () => clock,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), ...opts
+      // Вызовы в этих тестах — на стоянках Шереметьево (SVO_STAND_GROUPS).
+      createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }), restoreEngine: s => ShiftEngine.restore(s), ...opts
     });
     const port = await app.listen(0, '127.0.0.1', { runClock: false });
     return `http://127.0.0.1:${port}`;

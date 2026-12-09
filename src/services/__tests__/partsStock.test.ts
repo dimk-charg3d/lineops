@@ -24,7 +24,9 @@ const callFor = (id: string, standId: string, defectId: string, priority: OtoTas
 };
 const engineAt = () => {
   let clock = 1_760_000_000_000;
-  const e = new ShiftEngine({ now: () => clock, rand: mulberry(4), simSpeed: 5 });
+  const e = new ShiftEngine({ now: () => clock, rand: mulberry(4), simSpeed: 5, airfieldMode: 'SVO' });
+  // Тесты про логистику детали, а не про одобрение бригады диспетчером
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const run = (realSec: number) => { for (let t = 0; t < realSec; t += 0.25) { clock += 250; e.advance(0.25); } };
   return { e, run };
 };

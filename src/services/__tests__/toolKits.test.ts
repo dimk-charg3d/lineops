@@ -16,7 +16,9 @@ afterEach(() => activateRegulation(DEFAULT_REGULATION));
 
 const engineAt = () => {
   let clock = 1_760_000_000_000;
-  const e = new ShiftEngine({ now: () => clock, simSpeed: 5 });
+  const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, simSpeed: 5 });
+  // Полный автомат: по умолчанию SEMI ждёт одобрения диспетчера и бригада не назначается
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const run = (realSec: number) => { for (let t = 0; t < realSec; t += 0.5) { clock += 500; e.advance(0.5); } };
   return { e, run };
 };

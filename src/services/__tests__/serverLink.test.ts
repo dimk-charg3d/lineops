@@ -33,7 +33,10 @@ describe('клиент против настоящего сервера', () => 
     store.putUser('dispatcher', hashPassword('pw'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '1111', secret: 's', publishMs: 50,
-      createEngine: () => new ShiftEngine(), restoreEngine: (snap: any) => ShiftEngine.restore(snap)
+      // Стенд Шереметьево из constants: стоянки SVO_STAND_GROUPS есть только на этой схеме.
+      // Полный автомат: иначе SEMI ждёт одобрения диспетчера и у вызова нет бригады
+      createEngine: () => { const e = new ShiftEngine({ airfieldMode: 'SVO' }); e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } }); return e; },
+      restoreEngine: (snap: any) => ShiftEngine.restore(snap)
     });
     const port = await app.listen(0, '127.0.0.1');
     return `http://127.0.0.1:${port}/`;

@@ -85,6 +85,8 @@ describe('кабинет начальника смены: права и ката
       id: 'T-AFTER', stand: host.engine.getStands()[0], faultId: 'fault_chip_detector',
       catalog: state.faultCatalog, regulation: state.regulation
     });
+    // Автоматическое назначение: проверяем состав бригады, а не ожидание одобрения полуавтомата.
+    host.engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
     host.onMessage(lead, { t: 'cmd', id: 2, cmd: { type: 'CREATE_CALL', task } });
     const call = host.engine.getState().tasks.find(t => t.id === 'T-AFTER');
     expect(acks.find(a => a.id === 2)).toMatchObject({ ok: true });

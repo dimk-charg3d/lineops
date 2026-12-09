@@ -8,7 +8,11 @@ import { aircraftGroupOf, evaluateWorker, normalizeAircraftType, siblingAircraft
 import { explainCandidates } from '../../services/candidateExplain';
 import type { Worker } from '../../types';
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => {
+  const e = new ShiftEngine({ now: () => 0, rand: () => 0.5, airfieldMode: 'SVO' });
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+  return e;
+};
 const stand = SVO_STANDS[5];
 const faultId = filterFaults('')[0].id;
 const call = (id: string) => buildCallTask({ id, stand, faultId });
@@ -134,7 +138,8 @@ describe('выбор кандидата и прогноз', () => {
 
   it('вызов в очереди показывает прогноз: кто и когда освободится и будет у борта', () => {
     let clock = 0;
-    const e = new ShiftEngine({ now: () => clock, rand: () => 0.5, simSpeed: 5 });
+    const e = new ShiftEngine({ now: () => clock, rand: () => 0.5, simSpeed: 5, airfieldMode: 'SVO' });
+    e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
     e.dispatch({ type: 'CREATE_CALL', task: single('T-1') });
     const busyId = e.getState().tasks.find(t => t.id === 'T-1')!.crew[0].workerId;
     for (const w of e.getState().workers) if (w.id !== busyId) e.dispatch({ type: 'UPDATE_WORKER', workerId: w.id, updates: { offShift: true } });
@@ -143,6 +148,6 @@ describe('выбор кандидата и прогноз', () => {
     e.dispatch({ type: 'CREATE_CALL', task: { ...single('T-2'), standId: SVO_STANDS[9].id, standLabel: `Стоянка ${SVO_STANDS[9].label}` } });
     const t2 = e.getState().tasks.find(t => t.id === 'T-2')!;
     expect(t2.status).toBe('QUEUED');
-    expect(t2.waitingReason ?? '').toMatch(/освободится через \d+ мин|завершает ТО/);
+    expect(t2.waitingReason ?? '').toMatch(/у борта через ~\d+ мин|завершает ТО/);
   });
 });
