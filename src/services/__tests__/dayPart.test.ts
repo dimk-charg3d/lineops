@@ -145,9 +145,7 @@ describe('день и ночь в ядре смены: наступают сам
     expect(getWeatherSpeeds().vehicleKmH).toBe(15);
   });
 
-  // TODO(bug): кэш маршрутов computeCustomAirfieldRoute не учитывает скорости погоды/времени суток,
-  // поэтому после первого расчёта ETA не меняется при смене дня и ночи (assertions оставлены как есть)
-  it.skip('ночью одинаковый вызов едет дольше, чем днём', () => {
+  it('ночью одинаковый вызов едет дольше, чем днём', () => {
     const eta = (shiftStartHour: number) => {
       vi.spyOn(Math, 'random').mockReturnValue(0.3);
       const e = new ShiftEngine({ rand: () => 0.3, shiftStartHour });

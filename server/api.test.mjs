@@ -505,13 +505,16 @@ describe('перебор кодов смены и сведения о смене
 });
 
 describe('отказы команд: код и текст', () => {
-  // TODO(bug): COMMAND_ERROR_TEXT не содержит not_awaiting_close (APPROVE_COMPLETION/REJECT_COMPLETION возвращают его без текста);
-  // заодно regex ловит GPS-причины phone_connected/outlier_*, которые не являются отказами команд.
-  it.skip('у каждого кода отказа, который может вернуть сервер, есть текст по-русски', async () => {
+  it('у каждого кода отказа, который может вернуть сервер, есть текст по-русски', async () => {
     const { readFileSync } = await import('node:fs');
     const { COMMAND_ERROR_TEXT } = await import('./host.mjs');
-    const src = readFileSync(new URL('./host.mjs', import.meta.url), 'utf8') + readFileSync(new URL('./app.mjs', import.meta.url), 'utf8');
-    const codes = new Set([...src.matchAll(/return '([a-z_]+)'|'([a-z_]+)' : null|\? null : '([a-z_]+)'|reply\(false, '([a-z_]+)'\)|error: '(rate_limited)'/g)].map(m => m.slice(1).find(Boolean)));
+    const host = readFileSync(new URL('./host.mjs', import.meta.url), 'utf8');
+    const app = readFileSync(new URL('./app.mjs', import.meta.url), 'utf8');
+    // Коды отказа команды возвращают только проверки #check…#validate и явные reply(false, …);
+    // GPS-причины из positionFix (phone_connected, outlier_*) командами не являются.
+    const checkRegion = host.slice(host.indexOf('#check(client, cmd)'), host.indexOf('#validCrew('));
+    const codes = new Set([...checkRegion.matchAll(/return '([a-z_]+)'|'([a-z_]+)' : null|\? null : '([a-z_]+)'/g)].map(m => m.slice(1).find(Boolean)));
+    for (const m of (host + app).matchAll(/reply\(false, '([a-z_]+)'\)|error: '(rate_limited)'/g)) codes.add(m[1] ?? m[2]);
     expect(codes.size).toBeGreaterThan(10);
     for (const c of codes) expect(COMMAND_ERROR_TEXT[c], c).toMatch(/[а-я]/i);
   });

@@ -36,7 +36,7 @@ const waitsForPart = (t: OtoTask) => (t.status === 'DISPATCHED' || (t.status ===
 
 /** Что логистике видно из смены и что ей можно менять */
 export interface PartsHost {
-  readonly isCustomMode: boolean;
+  readonly isVdnkhMode: boolean;
   tasks: OtoTask[];
   workers: Worker[];
   couriers: Courier[];
@@ -55,9 +55,9 @@ export interface PartsHost {
 export class PartsDesk {
   constructor(private readonly host: PartsHost) {}
 
-  /** Деталь нужна только на Шереметьево (на полигоне ВДНХ для демо детали отключены) */
+  /** Деталь нужна там, где размечены склады (на полигоне ВДНХ для демо детали отключены) */
   withPart(task: OtoTask): OtoTask {
-    if (this.host.isCustomMode || activePartsStores().length === 0) {
+    if (this.host.isVdnkhMode || activePartsStores().length === 0) {
       const { part, tool, partPlan, partHold, ...rest } = task;
       return rest as OtoTask;
     }
@@ -69,7 +69,7 @@ export class PartsDesk {
 
   /** Работы можно начинать: деталь не нужна, уже у борта или её несёт сам инженер бригады */
   partReady(task: OtoTask): boolean {
-    if (this.host.isCustomMode) return true;
+    if (this.host.isVdnkhMode || activePartsStores().length === 0) return true;
     return partAtStand(task);
   }
 
@@ -204,7 +204,7 @@ export class PartsDesk {
    * деталь получает уже маршрут через склад.
    */
   planLogistics() {
-    if (this.host.isCustomMode) return;
+    if (this.host.isVdnkhMode || activePartsStores().length === 0) return;
     // Ядро назначения может заменить сотрудника в уже назначенной бригаде (рядом
     // освободился более быстрый). Если выбыл тот, кто нёс деталь, план устарел:
     // без пересмотра работы начались бы без детали

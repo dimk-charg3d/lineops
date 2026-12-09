@@ -3439,8 +3439,17 @@ export class ShiftEngine {
     const ids = [...new Set(workerIds)].slice(0, 20);
     const walkSet = new Set(walkWorkerIds ?? []);
     const reason = edited ? `Выбор диспетчера (${by})` : undefined;
-    if (task.status === 'DISPATCHED' && task.crew.length > 0) {
-      this.declineAssignment(taskId, task.crew[0].workerId, reason || 'Переназначение бригады', true, true);
+    if (task.status === 'DISPATCHED') {
+      // Повторное одобрение уже отправленного вызова без явной правки состава — no-op:
+      // снимать и заново собирать ту же бригаду нельзя (иначе drainQueue успевает отправить старую).
+      if (!edited) return;
+      // Правку состава применяем как чистую замену. Пока снимаем старую бригаду, держим вызов
+      // флагом ожидания: иначе drainQueue внутри declineAssignment в полуавтомате снова отправит её,
+      // и новый состав смешается со старым.
+      this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: true } : t));
+      if (task.crew.length > 0) {
+        this.declineAssignment(taskId, task.crew[0].workerId, reason || 'Переназначение бригады', true, true);
+      }
     }
     this.tasks = this.tasks.map(t => (t.id === taskId ? { ...t, awaitingApproval: undefined, waitingReason: undefined } : t));
     for (const id of ids) this.manuallyAssignTask(taskId, id, true, reason, walkSet.has(id));
@@ -3727,7 +3736,7 @@ export class ShiftEngine {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const e = this;
     return {
-      get isCustomMode() { return e.isCustomMode; },
+      get isVdnkhMode() { return e.airfieldMode === 'VDNKH'; },
       get tasks() { return e.tasks; },
       set tasks(v) { e.tasks = v; },
       get workers() { return e.workers; },

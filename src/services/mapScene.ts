@@ -114,6 +114,13 @@ export interface MapScene {
 const toLogical = (p: Pt): Pt => ({ x: (p.x / 100) * FIELD_W, y: (p.y / 100) * FIELD_H });
 
 /**
+ * Узел — стоянка: id из модели (элементы вида STAND, у OSM это UUWW_B1 / ULLI_A01)
+ * или префикс схемы Шереметьево (STAND_1A). По нему съезд к борту рисуется тонким пунктиром.
+ */
+const isStandId = (id: string | undefined, standIds: ReadonlySet<string>): boolean =>
+  !!id && (standIds.has(id) || id.startsWith('STAND_'));
+
+/**
  * Размер значков поверх карты (сотрудники, базы, подписи) при густоте стоянок k.
  * Обычная расстановка — 1; когда стоянки стоят вплотную, значки уменьшаются вместе с плашками,
  * но не исчезают: нижняя граница 0.35.
@@ -226,11 +233,12 @@ export function buildSvoScene(): MapScene {
   const pos = new Map<string, Pt>();
   SVO_NODES.forEach(n => pos.set(n.id, toLogical(n)));
   SVO_FACILITIES.forEach(f => pos.set(f.id, toLogical(f)));
+  const standIds = new Set(SVO_NODES.filter(n => n.type === 'STAND').map(n => n.id));
   const roads: SceneRoad[] = SVO_EDGES
     .filter(e => pos.has(e.from) && pos.has(e.to))
     .map(e => ({
       a: pos.get(e.from)!, b: pos.get(e.to)!, tunnel: e.type === 'TUNNEL', key: e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`,
-      ...(e.from.startsWith('STAND_') || e.to.startsWith('STAND_') ? { spur: true } : {})
+      ...(isStandId(e.from, standIds) || isStandId(e.to, standIds) ? { spur: true } : {})
     }));
 
   // ВПП тянутся за пределы перрона на километры: в границы входят только стоянки, базы и здания,
@@ -392,6 +400,7 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
     }
   }
 
+  const standIds = new Set(elements.filter(e => e.kind === 'STAND').map(e => e.id));
   const roads: SceneRoad[] = [];
   for (const c of connections) {
     const pts = c.points && c.points.length >= 2
@@ -414,7 +423,7 @@ function buildMarkedCustomScene(elements: AirportElement[], connections: Airport
         closed: c.closed,
         tunnel: c.kind === 'TUNNEL',
         key: c.id,
-        ...('from' in c && (c.from?.toString().startsWith('STAND_') || c.to?.toString().startsWith('STAND_')) ? { spur: true } : {}),
+        ...(isStandId(c.from, standIds) || isStandId(c.to, standIds) ? { spur: true } : {}),
         ...(isSpur ? { spur: true } : {})
       });
     }
