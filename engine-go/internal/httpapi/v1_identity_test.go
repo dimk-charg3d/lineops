@@ -247,7 +247,7 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	parkID, _ := first["id"].(string)
 	capacity, _ := first["capacity"].(float64)
 	rec = v1Req(t, h, http.MethodPatch, "/api/v1/vehicle-parks", token, nil, map[string]any{
-		"items": []any{map[string]any{"id": parkID, "capacity": capacity + 2}},
+		"items": []any{map[string]any{"id": parkID, "capacity": capacity + 2, "kinds": map[string]any{"FUEL_TRUCK": 1}}},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch vehicle-parks = %d: %s", rec.Code, rec.Body.String())
@@ -262,6 +262,12 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest || v1Body(t, rec)["error"] != "unknown_parking" {
 		t.Fatalf("unknown parking = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = v1Req(t, h, http.MethodPatch, "/api/v1/vehicle-parks", token, nil, map[string]any{
+		"items": []any{map[string]any{"id": parkID, "capacity": 999}},
+	})
+	if rec.Code != http.StatusBadRequest || v1Body(t, rec)["error"] != "bad_shift" {
+		t.Fatalf("vehicle-park bounds = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Weather round-trip and validation.
@@ -278,7 +284,7 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 		t.Fatalf("shift.weather = %v", v1Body(t, rec)["weather"])
 	}
 	rec = v1Req(t, h, http.MethodPut, "/api/v1/shift/weather", token, nil, map[string]any{"mode": "SUN"})
-	if rec.Code != http.StatusBadRequest || v1Body(t, rec)["error"] != "engine_error" {
+	if rec.Code != http.StatusBadRequest || v1Body(t, rec)["error"] != "bad_weather" {
 		t.Fatalf("bad weather = %d: %s", rec.Code, rec.Body.String())
 	}
 
@@ -300,7 +306,17 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	}
 	// Operator IPs must never leave the integration journal (app.mjs:749-751).
 	if err := d.Store.AddEvent(store.Event{
-		TS: now, Actor: "lead", Type: "login", Data: json.RawMessage(`{"ip":"10.1.2.3","reason":"ok"}`), Room: room,
+		TS: now, Actor: "lead", Type: "login",
+		Data: json.RawMessage(`{"ip":"10.1.2.3","role":"DISPATCHER","device":1,"deviceName":"desk"}`), Room: room,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	priorityPayload, _ := json.Marshal(map[string]any{
+		"type": "SET_PRIORITY", "taskId": "T-1", "priority": "AOG", "by": "ENGINEER",
+	})
+	if err := d.Store.AddCommand(store.Command{
+		TS: now, SimSec: 100, Actor: "lead", Role: "SHIFT_LEAD", Type: "SET_PRIORITY",
+		Payload: priorityPayload, Room: room,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +345,7 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	}
 	rows, _ := journal["items"].([]any)
 	sawCommand, sawAt := false, false
-	sawWeather, sawRegulation, sawPark, sawFailed, sawIP, sawDecision := false, false, false, false, false, false
+	sawWeather, sawRegulation, sawPark, sawRejectWeather, sawRejectPark, sawPriority, sawLogin, sawIP, sawDecision := false, false, false, false, false, false, false, false, false
 	for _, raw := range rows {
 		row, _ := raw.(map[string]any)
 		text, _ := row["text"].(string)
@@ -354,19 +370,39 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 			}
 		case row["kind"] == "command" && row["type"] == "SET_VEHICLE_PARK":
 			sawPark = true
-			if !strings.Contains(text, parkID) {
+			if !strings.Contains(text, parkID) || !strings.Contains(text, "спецтехника FUEL_TRUCK 1") {
 				t.Fatalf("vehicle journal text = %q", text)
 			}
-		case row["kind"] == "event" && row["type"] == "command_failed":
-			data, _ := row["data"].(map[string]any)
-			if data["type"] == "SET_WEATHER" {
-				sawFailed = true
+		case row["kind"] == "command" && row["type"] == "SET_PRIORITY":
+			sawPriority = true
+			if text != "Приоритет вызова T-1: AOG (инженер)" {
+				t.Fatalf("priority journal text = %q", text)
 			}
+		case row["kind"] == "event" && row["type"] == "command_rejected":
+			data, _ := row["data"].(map[string]any)
+			switch data["type"] {
+			case "SET_WEATHER":
+				if data["code"] != "bad_weather" || text != "Команда SET_WEATHER отклонена: bad_weather" {
+					t.Fatalf("weather rejection journal = %v / %q", data, text)
+				}
+				sawRejectWeather = true
+			case "SET_VEHICLE_PARK":
+				if data["code"] != "bad_shift" || text != "Команда SET_VEHICLE_PARK отклонена: bad_shift" {
+					t.Fatalf("park rejection journal = %v / %q", data, text)
+				}
+				sawRejectPark = true
+			}
+		case row["kind"] == "event" && row["type"] == "command_failed":
+			t.Fatalf("validation failure must be command_rejected, not command_failed: %v", row)
 		case row["kind"] == "event" && row["type"] == "login":
 			data, _ := row["data"].(map[string]any)
 			if _, leaked := data["ip"]; leaked {
 				t.Fatalf("journal leaked operator IP: %v", row)
 			}
+			if text != "Вход (DISPATCHER) с устройства #1 · desk" {
+				t.Fatalf("login journal text = %q", text)
+			}
+			sawLogin = true
 			sawIP = true
 		case row["kind"] == "decision" && row["type"] == "DECISION":
 			sawDecision = true
@@ -383,9 +419,9 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 			t.Fatalf("journal leaks simSec: %v", row)
 		}
 	}
-	if !sawCommand || !sawAt || !sawWeather || !sawRegulation || !sawPark || !sawFailed || !sawIP || !sawDecision {
-		t.Fatalf("journal coverage command=%v at=%v weather=%v regulation=%v park=%v failed=%v ip=%v decision=%v",
-			sawCommand, sawAt, sawWeather, sawRegulation, sawPark, sawFailed, sawIP, sawDecision)
+	if !sawCommand || !sawAt || !sawWeather || !sawRegulation || !sawPark || !sawRejectWeather || !sawRejectPark || !sawPriority || !sawLogin || !sawIP || !sawDecision {
+		t.Fatalf("journal coverage command=%v at=%v weather=%v regulation=%v park=%v rejectWeather=%v rejectPark=%v priority=%v login=%v ip=%v decision=%v",
+			sawCommand, sawAt, sawWeather, sawRegulation, sawPark, sawRejectWeather, sawRejectPark, sawPriority, sawLogin, sawIP, sawDecision)
 	}
 
 	// Every merged row is filtered by actor, including decisions (actor=system).
@@ -735,6 +771,16 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	}
 	if stored, err := d.Store.GetRoom(room3); err != nil || stored == nil || stored.ClosedAt != nil {
 		t.Fatalf("reopened room3 store = %v (%v)", stored, err)
+	}
+	reopenEvents, _ := d.Store.ListEvents(room3, 10)
+	sawReopenEvent := false
+	for _, ev := range reopenEvents {
+		if ev.Type == "room_reopened" && ev.Actor == "system" {
+			sawReopenEvent = true
+		}
+	}
+	if !sawReopenEvent {
+		t.Fatalf("room_reopened event missing for %s", room3)
 	}
 
 	// After a desk close Node does not reopen the old code; it creates a fresh
