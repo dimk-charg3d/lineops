@@ -1584,31 +1584,295 @@ func v1ClosedStandReason(st engine.State, standID string) string {
 }
 
 func v1PartPlan(st engine.State, task engine.OtoTask, crew []engine.TaskCrewMember) map[string]any {
-	name := ""
+	items := make([]string, 0, 2)
+	key := ""
 	if task.Part != nil {
-		name = task.Part.Name
-	} else if task.Tool != nil {
-		name = task.Tool.Name
+		items = append(items, task.Part.Name)
+		key = task.Part.Name
 	}
-	if name == "" {
-		return nil
-	}
-	crewEta := 0.0
-	for _, m := range crew {
-		if m.EtaMinutes > crewEta {
-			crewEta = m.EtaMinutes
+	if task.Tool != nil {
+		items = append(items, task.Tool.Name)
+		if key == "" {
+			key = task.Tool.Name
 		}
 	}
-	orderMin := st.Regulation.PartOrderMin
-	if orderMin <= 0 {
-		orderMin = 60
+	if key == "" {
+		return nil
 	}
-	plan := map[string]any{
-		"name": name, "delivery": "ORDER",
-		"etaMin":      v1Round1(orderMin),
-		"explanation": "«" + name + "» нет на складах ЗИП: нужна поставка, ориентир " + strconv.FormatFloat(orderMin, 'f', -1, 64) + " мин. Бригада идёт к борту и проводит диагностику; работы начнутся с приходом детали.",
+	stores := v1PartsStores(st)
+	stocked := make([]v1PartsStore, 0, len(stores))
+	for _, store := range stores {
+		ok := true
+		for _, item := range items {
+			if v1StockQty(st, store.ID, item, stores) <= 0 {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			stocked = append(stocked, store)
+		}
 	}
-	return plan
+	if len(stocked) == 0 {
+		orderMin := st.Regulation.PartOrderMin
+		if orderMin <= 0 {
+			orderMin = 60
+		}
+		return map[string]any{
+			"name": key, "delivery": "ORDER",
+			"etaMin": v1Round1(orderMin),
+			"explanation": "«" + key + "» нет на складах ЗИП: нужна поставка, ориентир " +
+				strconv.FormatFloat(orderMin, 'f', -1, 64) + " мин. Бригада идёт к борту и проводит диагностику; работы начнутся с приходом детали.",
+		}
+	}
+
+	stand, hasStand := v1StandOf(st, task.StandID)
+	crewMax := 0.0
+	for _, m := range crew {
+		if m.EtaMinutes > crewMax {
+			crewMax = m.EtaMinutes
+		}
+	}
+	pickup := st.Regulation.PartPickupMin
+	if pickup <= 0 {
+		pickup = 0.5
+	}
+	slaMin := task.SlaLimitMinutes
+	if slaMin <= 0 {
+		slaMin = st.Regulation.SlaMinutes
+	}
+
+	type viaChoice struct {
+		readiness float64
+		carrier   engine.TaskCrewMember
+		store     v1PartsStore
+		eta       float64
+		breaksSla bool
+	}
+	var via *viaChoice
+	if hasStand {
+		for _, m := range crew {
+			wk, found := v1WorkerByID(st, m.WorkerID)
+			if !found {
+				continue
+			}
+			for _, store := range stocked {
+				carrierEta, ok := v1ViaEta(st, wk, store, stand)
+				if !ok {
+					continue
+				}
+				othersMax := 0.0
+				for _, other := range crew {
+					if other.WorkerID != m.WorkerID && other.EtaMinutes > othersMax {
+						othersMax = other.EtaMinutes
+					}
+				}
+				readiness := math.Max(carrierEta, othersMax)
+				breaksSla := carrierEta > slaMin && m.EtaMinutes <= slaMin
+				if via == nil || readiness < via.readiness {
+					via = &viaChoice{readiness: readiness, carrier: m, store: store, eta: carrierEta, breaksSla: breaksSla}
+				}
+			}
+		}
+	}
+
+	type courierChoice struct {
+		readiness float64
+		partEta   float64
+		store     v1PartsStore
+	}
+	var courier *courierChoice
+	if hasStand {
+		for _, c := range st.Couriers {
+			if c.Status != "IDLE" && c.Status != "RETURNING" {
+				continue
+			}
+			for _, store := range stocked {
+				partEta, ok := v1CourierEta(st, store, stand, c)
+				if !ok {
+					continue
+				}
+				readiness := math.Max(crewMax, partEta)
+				if courier == nil || readiness < courier.readiness {
+					courier = &courierChoice{readiness: readiness, partEta: partEta, store: store}
+				}
+			}
+		}
+	}
+
+	crewText := strconv.FormatFloat(v1Round1(crewMax), 'f', -1, 64)
+	if courier != nil && (via == nil || !(via.readiness+(boolFloat(via.breaksSla)*10000) <= courier.readiness+0.01)) {
+		eta := v1Round1(courier.partEta)
+		return map[string]any{
+			"name": key, "delivery": "COURIER",
+			"store": courier.store.Label, "etaMin": eta,
+			"explanation": "«" + key + "» везёт шаттл ЗИП со склада " + courier.store.Label +
+				": деталь у борта через " + strconv.FormatFloat(eta, 'f', -1, 64) + " мин, бригада — через " + crewText + " мин.",
+		}
+	}
+	if via != nil && !via.breaksSla {
+		eta := v1Round1(via.eta)
+		return map[string]any{
+			"name": key, "delivery": "VIA_STORE",
+			"store": via.store.Label, "etaMin": eta,
+			"explanation": "«" + key + "» забирает " + via.carrier.WorkerName + " со склада ЗИП " + via.store.Label +
+				" по пути: у борта через " + strconv.FormatFloat(eta, 'f', -1, 64) + " мин. Готовность " +
+				strconv.FormatFloat(v1Round1(via.readiness), 'f', -1, 64) + " мин.",
+		}
+	}
+	if len(st.Couriers) > 0 && via != nil && via.breaksSla {
+		eta := v1Round1(10 + pickup)
+		return map[string]any{
+			"name": key, "delivery": "QUEUED", "etaMin": eta,
+			"explanation": "Шаттлы заняты. Бригада идёт напрямую (" + crewText + " мин), а «" + key +
+				"» привезёт первый освободившийся шаттл, ориентир " + strconv.FormatFloat(eta, 'f', -1, 64) + " мин.",
+		}
+	}
+	return map[string]any{
+		"name": key, "delivery": "NONE", "etaMin": 0,
+		"explanation": "«" + key + "»: маршрута к складу ЗИП нет — работы начнутся без ожидания детали, нужна ручная доставка.",
+	}
+}
+
+type v1PartsStore struct {
+	ID    string
+	Label string
+}
+
+func v1PartsStores(st engine.State) []v1PartsStore {
+	stores := make([]v1PartsStore, 0)
+	for _, el := range st.CustomElements {
+		if el.Kind == "STORE" {
+			stores = append(stores, v1PartsStore{ID: el.ID, Label: el.Label})
+		}
+	}
+	if len(stores) == 0 {
+		// activePartsStores() starts with the SVO pair.
+		stores = append(stores,
+			v1PartsStore{ID: "AK_4", Label: "АК-СЗ"},
+			v1PartsStore{ID: "AK_1", Label: "АК-СВ"},
+		)
+	}
+	return stores
+}
+
+// v1DefaultPartQty is defaultPartQty() from src/services/partsLogistics.ts:
+// a stable hash picks the main store; every position exists there.
+func v1DefaultPartQty(partName, storeID string, stores []v1PartsStore) int {
+	var h uint32
+	for _, ch := range partName {
+		h = h*31 + uint32(ch)
+	}
+	if len(stores) == 0 {
+		return 0
+	}
+	main := stores[h%uint32(len(stores))].ID
+	if storeID == main {
+		return 2 + int((h>>4)%3)
+	}
+	return int((h >> 8) % 3)
+}
+
+func v1StockQty(st engine.State, storeID, partName string, stores []v1PartsStore) int {
+	base := v1DefaultPartQty(partName, storeID, stores)
+	if st.PartsStock != nil {
+		if byStore, ok := st.PartsStock.Overrides[storeID]; ok {
+			if qty, has := byStore[partName]; has {
+				base = int(qty)
+			}
+		}
+	}
+	held := 0
+	if st.PartsStock != nil {
+		if byStore, ok := st.PartsStock.Issued[storeID]; ok {
+			held += int(byStore[partName])
+		}
+		for _, raw := range st.PartsStock.Reserved {
+			var r struct {
+				StoreID  string `json:"storeId"`
+				PartName string `json:"partName"`
+			}
+			if json.Unmarshal(raw, &r) == nil && r.StoreID == storeID && r.PartName == partName {
+				held++
+			}
+		}
+	}
+	if base-held < 0 {
+		return 0
+	}
+	return base - held
+}
+
+func v1WorkerByID(st engine.State, id string) (engine.Worker, bool) {
+	for _, w := range st.Workers {
+		if w.ID == id {
+			return w, true
+		}
+	}
+	return engine.Worker{}, false
+}
+
+func v1StorePoint(st engine.State, storeID string) (engine.Point, bool) {
+	for _, el := range st.CustomElements {
+		if el.Kind == "STORE" && el.ID == storeID {
+			return engine.Point{X: el.X, Y: el.Y}, true
+		}
+	}
+	return engine.Point{}, false
+}
+
+func v1TravelEta(st engine.State, from, to engine.Point, kmh float64) float64 {
+	if kmh <= 0 {
+		kmh = 5
+	}
+	dist := math.Hypot((to.X-from.X)*v1MapScaleX(st), (to.Y-from.Y)*v1MapScaleY(st))
+	eta := dist / (kmh * 1000.0 / 60.0)
+	if eta < 0.2 {
+		eta = 0.2
+	}
+	return math.Round(eta*10) / 10
+}
+
+func v1ViaEta(st engine.State, w engine.Worker, store v1PartsStore, stand engine.Stand) (float64, bool) {
+	sp, ok := v1StorePoint(st, store.ID)
+	if !ok {
+		return 0, false
+	}
+	kmh := st.WeatherSpeeds.PedestrianKmH
+	if w.Vehicle == "APRON_VEHICLE" {
+		kmh = st.WeatherSpeeds.VehicleKmH
+	}
+	first := v1TravelEta(st, engine.Point{X: w.X, Y: w.Y}, sp, kmh)
+	second := v1TravelEta(st, sp, engine.Point{X: stand.X, Y: stand.Y}, kmh)
+	return math.Round((first+second+st.Regulation.PartPickupMin)*10) / 10, true
+}
+
+func v1CourierEta(st engine.State, store v1PartsStore, stand engine.Stand, c engine.Courier) (float64, bool) {
+	sp, ok := v1StorePoint(st, store.ID)
+	if !ok {
+		return 0, false
+	}
+	kmh := st.WeatherSpeeds.VehicleKmH
+	if kmh <= 0 {
+		kmh = 20
+	}
+	drive := 0.0
+	if c.X != sp.X || c.Y != sp.Y {
+		drive += v1TravelEta(st, engine.Point{X: c.X, Y: c.Y}, sp, kmh)
+	}
+	drive += v1TravelEta(st, sp, engine.Point{X: stand.X, Y: stand.Y}, kmh)
+	pickup := st.Regulation.PartPickupMin
+	if pickup <= 0 {
+		pickup = 0.5
+	}
+	return math.Round((drive+pickup)*10) / 10, true
+}
+
+func boolFloat(v bool) float64 {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 func vehicleTypeOfLabel(label string) string {
