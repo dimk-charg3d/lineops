@@ -67,6 +67,47 @@ func v1Assign(t *testing.T, h http.Handler, token, id, worker string) *httptest.
 		map[string]any{"worker": worker, "reason": "проверка назначения"})
 }
 
+func v1SVRoom(t *testing.T, d Deps, code string, wx, wy float64, couriers []map[string]any) (*hub.Room, string) {
+	t.Helper()
+	state := map[string]any{
+		"airfieldMode": "SVO", "simClockSec": 1000, "simSpeed": 1,
+		"weatherMode": "CLEAR", "dayPart": "DAY",
+		"workers": []any{map[string]any{
+			"id": "w-b1", "name": "Иван", "categoryCode": "B1", "status": "FREE_STATIONARY",
+			"x": wx, "y": wy, "vehicle": "WALK", "employeeNumber": "AT-1001",
+		}},
+		"tasks": []any{}, "customElements": []any{}, "customConnections": []any{},
+		"couriers": couriers,
+	}
+	raw, err := json.Marshal(map[string]any{"v": 1, "state": state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := d.Rooms.Create(code, raw, d.Store)
+	if err != nil {
+		t.Fatalf("create SVO room %s: %v", code, err)
+	}
+	token, err := auth.IssueJWT(auth.Claims{
+		Login: "svo-" + code, Role: hub.RoleShiftLead, Room: code, SID: code + "-sid", Typ: "access",
+	}, d.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room, token
+}
+
+func v1SetStock(t *testing.T, room *hub.Room, partName string, qty map[string]float64) {
+	t.Helper()
+	items := make([]map[string]any, 0, len(qty))
+	for storeID, n := range qty {
+		items = append(items, map[string]any{"storeId": storeID, "partName": partName, "qty": n})
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "SET_PARTS_STOCK", "items": items})
+	if err := room.Host.DispatchJSON(raw); err != nil {
+		t.Fatalf("set stock: %v", err)
+	}
+}
+
 func TestV1CallsContract(t *testing.T) {
 	d := testDeps(t)
 	d.LoginLimit = 100
@@ -745,18 +786,21 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("in-stock preview has no part: %v", body)
 		}
 		delivery, _ := part["delivery"].(string)
-		if delivery != "COURIER" && delivery != "VIA_STORE" {
-			t.Fatalf("in-stock delivery = %v, want COURIER/VIA_STORE (not ORDER)", part)
+		if delivery != "COURIER" {
+			t.Fatalf("in-stock delivery = %v, want COURIER", part["delivery"])
+		}
+		if part["store"] != "Склад №1" {
+			t.Fatalf("in-stock store = %v, want Склад №1", part["store"])
 		}
 		eta, _ := part["etaMin"].(float64)
-		if eta <= 0 || eta >= 60 {
-			t.Fatalf("in-stock part.etaMin = %v, want below order lead time", part["etaMin"])
+		if eta != 2.2 {
+			t.Fatalf("in-stock part.etaMin = %v, want 2.2", part["etaMin"])
 		}
 		if part["name"] == "" || part["explanation"] == "" {
 			t.Fatalf("in-stock part shape = %v", part)
 		}
-		if body["sla"].(map[string]any)["willMeet"] != true {
-			t.Fatalf("in-stock willMeet = %v", body["sla"])
+		if body["etaMin"] != float64(0.5) || body["sla"].(map[string]any)["willMeet"] != true {
+			t.Fatalf("in-stock preview eta/willMeet = %v / %v", body["etaMin"], body["sla"])
 		}
 		partName, _ := part["name"].(string)
 
@@ -779,6 +823,9 @@ func TestV1CallsContract(t *testing.T) {
 		if part["etaMin"] != float64(60) {
 			t.Fatalf("out-of-stock part.etaMin = %v, want 60", part["etaMin"])
 		}
+		if _, has := part["store"]; has {
+			t.Fatalf("out-of-stock part must not carry a store: %v", part)
+		}
 		if body["sla"].(map[string]any)["willMeet"] != true {
 			t.Fatalf("out-of-stock willMeet = %v", body["sla"])
 		}
@@ -795,8 +842,11 @@ func TestV1CallsContract(t *testing.T) {
 		if part == nil || part["name"] != "тестер топливомера" {
 			t.Fatalf("tool-only part = %v", part)
 		}
-		if part["delivery"] != "COURIER" && part["delivery"] != "VIA_STORE" {
-			t.Fatalf("tool-only delivery = %v", part["delivery"])
+		if part["delivery"] != "COURIER" || part["store"] != "Склад №1" || part["etaMin"] != float64(2.2) {
+			t.Fatalf("tool-only part = %v", part)
+		}
+		if body["etaMin"] != float64(1.6) || body["sla"].(map[string]any)["willMeet"] != true {
+			t.Fatalf("tool-only preview eta/willMeet = %v / %v", body["etaMin"], body["sla"])
 		}
 	})
 
@@ -843,6 +893,97 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		if c.Status != "RETURNING" {
 			t.Fatalf("courier status = %s, want RETURNING (store route exists)", c.Status)
+		}
+	})
+
+	t.Run("preview SVO part logistics", func(t *testing.T) {
+		couriers := []map[string]any{
+			{"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4", "x": 21.53, "y": 17.29, "status": "IDLE"},
+			{"id": "ZIP-2", "label": "шаттл ЗИП-2", "storeId": "AK_1", "x": 65.87, "y": 19.1, "status": "IDLE"},
+		}
+		room, svoToken := v1SVRoom(t, d, "SVO2", 67.21, 20.5, couriers)
+		partName := "фильтроэлемент топливного фильтра"
+		v1SetStock(t, room, partName, map[string]float64{"AK_4": 1, "AK_1": 1})
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", svoToken, map[string]any{
+			"stand": "104", "faultId": "fault_fuel_filter_clog",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("SVO preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "COURIER" {
+			t.Fatalf("SVO in-stock part = %v, want COURIER with real store geometry", part)
+		}
+		if part["store"] != "АК-СВ" || part["etaMin"] != float64(5.6) {
+			t.Fatalf("SVO in-stock store/eta = %v / %v, want АК-СВ / 5.6", part["store"], part["etaMin"])
+		}
+		if body["etaMin"] != float64(0.2) || body["sla"].(map[string]any)["willMeet"] != true {
+			t.Fatalf("SVO in-stock preview eta/willMeet = %v / %v", body["etaMin"], body["sla"])
+		}
+	})
+
+	t.Run("preview QUEUED eta", func(t *testing.T) {
+		busy := []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 0.0, "y": 0.0, "status": "DELIVERING",
+			"pathWaypoints":       []any{map[string]any{"x": 0.0, "y": 0.0}, map[string]any{"x": 10.0, "y": 0.0}},
+			"currentSegmentIndex": 0, "speedPctPerSimSec": 0.05, "loadSecRemaining": 60.0,
+		}}
+		room, svoToken := v1SVRoom(t, d, "SVO3", 19.76, 32.06, busy)
+		partName := "фильтроэлемент топливного фильтра"
+		v1SetStock(t, room, partName, map[string]float64{"AK_4": 0, "AK_1": 1})
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", svoToken, map[string]any{
+			"stand": "202", "faultId": "fault_fuel_filter_clog",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("QUEUED preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "QUEUED" {
+			t.Fatalf("QUEUED part = %v", part)
+		}
+		if part["store"] != "АК-СВ" {
+			t.Fatalf("QUEUED store = %v, want АК-СВ", part["store"])
+		}
+		// 7.2 (store drive) + 0.5 (pickup) + 4.33 (busy shuttle path/load).
+		if part["etaMin"] != float64(12) {
+			t.Fatalf("QUEUED eta = %v, want 12.0 from nearest store + courier-free terms", part["etaMin"])
+		}
+	})
+
+	t.Run("preview VIA carrier eta", func(t *testing.T) {
+		room, svoToken := v1SVRoom(t, d, "SVO4", 19.76, 32.06, nil)
+		partName := "фильтроэлемент топливного фильтра"
+		v1SetStock(t, room, partName, map[string]float64{"AK_4": 0, "AK_1": 1})
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", svoToken, map[string]any{
+			"stand": "202", "faultId": "fault_fuel_filter_clog",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("VIA preview = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		part, _ := body["part"].(map[string]any)
+		if part == nil || part["delivery"] != "VIA_STORE" {
+			t.Fatalf("VIA part = %v", part)
+		}
+		if part["store"] != "АК-СВ" || part["etaMin"] != float64(54.1) {
+			t.Fatalf("VIA store/eta = %v / %v, want АК-СВ / 54.1", part["store"], part["etaMin"])
+		}
+		if body["etaMin"] != part["etaMin"] {
+			t.Fatalf("preview etaMin = %v, carrier detour = %v", body["etaMin"], part["etaMin"])
+		}
+		if body["sla"].(map[string]any)["willMeet"] != false {
+			t.Fatalf("willMeet = %v, want false for a detour over SLA", body["sla"])
+		}
+	})
+
+	t.Run("via SLA penalty", func(t *testing.T) {
+		breaking := v1ViaCost(10, true)
+		safe := v1ViaCost(12, false)
+		if breaking <= safe {
+			t.Fatalf("breaking via cost %v <= safe via cost %v", breaking, safe)
 		}
 	})
 
