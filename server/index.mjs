@@ -87,7 +87,8 @@ const randomSecret = () => randomBytes(9).toString('base64url');
 function credential(envName, label) {
   const fromEnv = process.env[envName];
   if (fromEnv) return { value: fromEnv, explicit: true };
-  if (envName === 'LINEOPS_PASSWORD') {
+  // Удобный пароль для локальной разработки; в production его нет — сгенерируется случайный
+  if (envName === 'LINEOPS_PASSWORD' && !production) {
     return { value: 'lineops', explicit: true };
   }
   if (!production) {

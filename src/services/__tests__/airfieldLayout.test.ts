@@ -83,4 +83,23 @@ describe('Обмен схемами через JSON', () => {
     expect(layout!.elements[0].x).toBe(100);
     expect(layout!.elements[0].y).toBe(0);
   });
+
+  it('сохраняет дорогу-ломаную без from/to: геометрию, скорость, тип и примечание', () => {
+    const elements = [stand('S1', 10, 10), pto('P', 20, 20)];
+    const curved: AirportConnection = {
+      id: 'r1', kind: 'TAXIWAY', points: [{ x: 10, y: 10 }, { x: 15, y: 15 }, { x: 20, y: 20 }],
+      spdKmh: 12, roadType: 'taxi', commentary: 'рулёжка у перрона'
+    };
+    const parsed = parseAirfieldJson(exportAirfieldJson({ elements, connections: [curved] }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.layout!.connections).toEqual([curved]);
+  });
+
+  it('не теряет точки ломаной и скорость у дороги from/to', () => {
+    const elements = [stand('S1', 10, 10), pto('P', 20, 20)];
+    const conn: AirportConnection = { id: 'r2', from: 'P', to: 'S1', kind: 'ROAD', points: [{ x: 12, y: 12 }, { x: 18, y: 18 }], spdKmh: 8 };
+    const parsed = parseAirfieldJson(exportAirfieldJson({ elements, connections: [conn] }));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.layout!.connections[0]).toMatchObject({ from: 'P', to: 'S1', spdKmh: 8, points: conn.points });
+  });
 });

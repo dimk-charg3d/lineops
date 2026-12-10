@@ -190,6 +190,15 @@ describe('ядро смены: жизненный цикл вызова', () => 
     expect(engine.getState().workers).toHaveLength(10);
   });
 
+  it('пересчёт смены не воскрешает завершённые вызовы', () => {
+    const { engine, run } = makeEngine();
+    engine.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'aogDefect' });
+    const id = engine.getState().tasks[0].id;
+    expect(runUntil(run, () => engine.getState().tasks.find(t => t.id === id)?.status === 'COMPLETED')).toBe(true);
+    engine.dispatch({ type: 'CONFIGURE_SHIFT', b1: 5, b2: 3, catA: 2, vehicles: 4 });
+    expect(engine.getState().tasks.find(t => t.id === id)?.status).toBe('COMPLETED');
+  });
+
   it('та же схема полигона — без изменений состояния', () => {
     const { engine } = makeEngine();
     const v = engine.version;

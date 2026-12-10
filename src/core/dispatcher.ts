@@ -505,6 +505,10 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
         escalation: q.escalation,
         waitingReason: waitingReasons[q.id]
       };
+    } else if (q.noVehicle) {
+      // Машина снова появилась: снимаем пометку и её эскалацию, иначе вызов навсегда остаётся «без машины»
+      delete q.noVehicle;
+      if (q.escalation?.reason === 'NO_VEHICLE') delete q.escalation;
     }
   }
 

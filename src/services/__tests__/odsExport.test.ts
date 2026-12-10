@@ -41,6 +41,14 @@ describe('ODF/ODS Export (ГОСТ Р ИСО/МЭК 26300)', () => {
     expect(xml).toContain('AOG');
   });
 
+  it('пустая числовая ячейка не становится float без office:value', () => {
+    const xml = buildOdsContentXml('Сводка', [[{ value: '', type: 'float', style: 'num' }, { value: 7, type: 'float' }]]);
+    // Пустое значение — строка, иначе ODF невалиден и таблица посчитает его нулём
+    expect(xml).not.toMatch(/office:value-type="float"[^>]*>\s*<text:p><\/text:p>/);
+    expect(xml).toContain('office:value-type="string"');
+    expect(xml).toContain('office:value="7"');
+  });
+
   it('генерирует бинарный Blob со спецификацией OpenDocument Spreadsheet', () => {
     const rows: OdsCell[][] = [
       [{ value: '№', style: 'header' }, { value: 'Значение', style: 'header' }],

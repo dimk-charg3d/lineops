@@ -244,8 +244,10 @@ export function buildOdsContentXml(input: string | OdsSheet[], legacyRows?: OdsC
     for (const row of sheet.rows) {
       xml += '<table:table-row>';
       for (const cell of row) {
-        const isNum = typeof cell.value === 'number';
-        const cellType = cell.type ?? (isNum ? 'float' : 'string');
+        const isNum = typeof cell.value === 'number' && Number.isFinite(cell.value);
+        // Числовой тип без числа (пустая ячейка) сделал бы невалидный ODF-элемент без office:value
+        const numericType = cell.type === 'float' || cell.type === 'percentage' || cell.type === 'currency';
+        const cellType = !isNum && numericType ? 'string' : (cell.type ?? (isNum ? 'float' : 'string'));
         const styleAttr = cell.style ? ` table:style-name="${cell.style}"` : '';
         const valAttr = isNum ? ` office:value="${cell.value}"` : '';
         const formulaAttr = cell.formula ? ` table:formula="${escXml(cell.formula)}"` : '';

@@ -316,3 +316,28 @@ func TestRestoreInitializesClosureSequence(t *testing.T) {
 		t.Fatalf("restored closure sequence = %+v", closures)
 	}
 }
+
+func TestCommandRejectsUnboundedInput(t *testing.T) {
+	golden := loadGolden(t)
+	eng, err := engine.Restore(golden.Snapshot)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	var taskID string
+	for _, task := range eng.State().Tasks {
+		if task.Status != "COMPLETED" {
+			taskID = task.ID
+			break
+		}
+	}
+	if taskID == "" {
+		t.Skip("в эталонном снимке нет открытого вызова")
+	}
+	// Огромный count раньше материализовался в слоты и вешал движок под write-lock
+	if err := eng.Dispatch(engine.Command{
+		Type:    engine.CmdSetTaskRequiredCrew,
+		Payload: []byte(`{"taskId":"` + taskID + `","requiredCrew":[{"categoryCode":"B1","count":1000000000}]}`),
+	}); err == nil || err.Error() != "bad_task_crew" {
+		t.Fatalf("huge crew count: expected bad_task_crew, got %v", err)
+	}
+}
