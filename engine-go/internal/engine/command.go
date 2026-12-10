@@ -1145,7 +1145,13 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 		}
 	}
 	nowSim := s.SimClockSec
-	task.CreatedAtSimSec = &nowSim
+	if task.CreatedAtSimSec == nil {
+		task.CreatedAtSimSec = &nowSim
+	}
+	if task.ElapsedQueueSec == nil {
+		elapsed := math.Max(0, nowSim-*task.CreatedAtSimSec)
+		task.ElapsedQueueSec = &elapsed
+	}
 	if task.DayPart == "" {
 		task.DayPart = s.DayPart
 	}
@@ -1163,27 +1169,53 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 func (e *Engine) cancelCall(taskID, reason string) error {
 	s := &e.snapshot.State
 	t := e.findTask(taskID)
-	if t == nil || t.Status == "COMPLETED" {
-		return CommandError("unknown_task")
+	if t == nil {
+		// Node's cancelTask is a no-op for a missing call; the route's
+		// callAfter() decides whether the caller sees a historical view or 404.
+		return nil
 	}
 	nowSim := s.SimClockSec
 	t.CancelledAtSimSec = &nowSim
 	t.CancelReason = reason
-	t.Status = "COMPLETED"
-	for i := range s.Workers {
-		w := &s.Workers[i]
-		if w.CurrentTaskID == taskID {
-			w.CurrentTaskID = ""
-			w.Status = "RETURNING_TO_BASE"
-			w.PathWaypoints = e.returnToBaseWaypoints(*w)
-			zero := 0
-			w.CurrentSegmentIndex = &zero
+
+	// Node keeps the cancelled call's original status in history and removes
+	// it from the live task list (src/engine/ShiftEngine.ts:3195-3225).
+	snapshot := *t
+	s.ArchivedTasks = append(s.ArchivedTasks, snapshot)
+	s.AllHistoricalTasks = append(s.AllHistoricalTasks, snapshot)
+	kept := s.Tasks[:0]
+	for _, task := range s.Tasks {
+		if task.ID != taskID {
+			kept = append(kept, task)
 		}
 	}
+	s.Tasks = kept
+
+	for i := range s.Workers {
+		w := &s.Workers[i]
+		if w.CurrentTaskID != taskID {
+			continue
+		}
+		switch w.Status {
+		case "IN_TRANSIT", "WORKING_ON_SITE":
+			if w.IsPatrolPreference != nil && *w.IsPatrolPreference {
+				w.Status = "FREE_PATROLLING"
+			} else {
+				w.Status = "FREE_STATIONARY"
+			}
+			w.PathWaypoints = nil
+			w.CurrentSegmentIndex = nil
+			w.BoardingSecRemaining = nil
+			w.AwaitingAck = nil
+		}
+		w.CurrentTaskID = ""
+	}
 	for i := range s.Notifications {
-		if s.Notifications[i].TaskID == taskID && s.Notifications[i].Status == "SENT" {
-			s.Notifications[i].Status = "CANCELLED"
-			s.Notifications[i].CloseReason = reason
+		n := &s.Notifications[i]
+		if n.TaskID == taskID && (n.Status == "SENT" || n.Status == "ACCEPTED") {
+			n.Status = "CANCELLED"
+			n.RespondedAtSimSec = &nowSim
+			n.CloseReason = reason
 		}
 	}
 	e.touch()
@@ -1215,6 +1247,10 @@ func (e *Engine) approveCrew(taskID string, workerIDs []string, edited bool, by,
 
 	assigned := 0
 	for _, wid := range workerIDs {
+		w := e.findWorker(wid)
+		if w == nil || !e.workerAssignable(t, w) {
+			continue
+		}
 		if err := e.assignWorkerToTask(t, wid, walkSet[wid]); err == nil {
 			assigned++
 		}
@@ -1230,8 +1266,19 @@ func (e *Engine) approveCrew(taskID string, workerIDs []string, edited bool, by,
 
 func (e *Engine) manualAssign(taskID, workerID, reason string) error {
 	t := e.findTask(taskID)
-	if t == nil || t.Status == "COMPLETED" {
+	if t == nil {
 		return CommandError("unknown_task")
+	}
+	w := e.findWorker(workerID)
+	if w == nil {
+		return CommandError("unknown_worker")
+	}
+	// Node's manuallyAssignTask() returns early for an emergency, a call that is
+	// not QUEUED/DISPATCHED, a worker already in the crew, a busy worker, an
+	// off-shift worker or an unavailable route. A repeat assign is therefore a
+	// no-op, not a second crew slot (src/engine/ShiftEngine.ts:3498-3518).
+	if !e.workerAssignable(t, w) {
+		return nil
 	}
 	if err := e.assignWorkerToTask(t, workerID, false); err != nil {
 		return err
@@ -1245,6 +1292,28 @@ func (e *Engine) manualAssign(taskID, workerID, reason string) error {
 	t.StartedAtSimSec = &nowSim
 	e.touch()
 	return nil
+}
+
+func (e *Engine) workerAssignable(t *OtoTask, w *Worker) bool {
+	if w.EmergencyShelter != "" || (t.EmergencyHold != nil && *t.EmergencyHold) {
+		return false
+	}
+	running := t.Status == "DISPATCHED"
+	if !running && t.Status != "QUEUED" {
+		return false
+	}
+	for _, m := range t.Crew {
+		if m.WorkerID == w.ID {
+			return false
+		}
+	}
+	if w.Status != "FREE_STATIONARY" && w.Status != "FREE_PATROLLING" {
+		return false
+	}
+	if w.OffShift != nil && *w.OffShift {
+		return false
+	}
+	return true
 }
 
 func (e *Engine) assignWorkerToTask(t *OtoTask, workerID string, forceWalk bool) error {
