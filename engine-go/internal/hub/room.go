@@ -539,13 +539,20 @@ func (h *ShiftHost) DispatchJSON(rawCmd []byte) error {
 // command error code when the role may not run the command; err is an engine
 // failure. Both are empty on success.
 func (h *ShiftHost) ExecuteExternal(actor, role string, rawCmd []byte) (rejected string, err error) {
+	return h.ExecuteExternalAs(actor, role, "", rawCmd)
+}
+
+// ExecuteExternalAs is ExecuteExternal for a caller acting on behalf of a
+// named worker (Node asEngineer(): crew responses and engineer AOG checks need
+// the worker id in the permission context).
+func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byte) (rejected string, err error) {
 	cmd, decodeErr := engine.DecodeCommand(rawCmd)
 	if decodeErr != nil {
 		return "bad_command", nil
 	}
 	state := h.engine.State()
 	c := &Client{}
-	c.setIdentity(auth.Claims{Login: actor, Role: role})
+	c.setIdentity(auth.Claims{Login: actor, Role: role, WorkerID: workerID})
 	c.role.Store(role)
 	nowMs := h.opts.Now().UnixMilli()
 	if code := checkCommandPermission(c, cmd, state); code != "" {

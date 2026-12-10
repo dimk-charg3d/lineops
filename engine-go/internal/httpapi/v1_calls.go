@@ -1,0 +1,1879 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
+	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
+)
+
+// registerV1Calls mounts the calls/crew/MCC/CRS/deferred group from
+// server/integration/api.mjs:993-1220. Every path is explicit.
+func (d *deps) registerV1Calls(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/calls", d.v1CallsList)
+	mux.HandleFunc("POST /api/v1/calls", d.v1CallsCreate)
+	mux.HandleFunc("POST /api/v1/calls/preview", d.v1CallsPreview)
+	mux.HandleFunc("GET /api/v1/calls/{id}", d.v1CallGet)
+	mux.HandleFunc("GET /api/v1/calls/{id}/decision", d.v1CallDecision)
+	mux.HandleFunc("GET /api/v1/calls/{id}/crs", d.v1CallCrs)
+	mux.HandleFunc("POST /api/v1/calls/{id}/cancel", d.v1CallCancel)
+	mux.HandleFunc("POST /api/v1/calls/{id}/priority", d.v1CallPriority)
+	mux.HandleFunc("POST /api/v1/calls/{id}/assign", d.v1CallAssign)
+	mux.HandleFunc("POST /api/v1/calls/{id}/complete", d.v1CallComplete)
+	mux.HandleFunc("POST /api/v1/calls/{id}/finding", d.v1CallFinding)
+	mux.HandleFunc("POST /api/v1/calls/{id}/mcc", d.v1CallMcc)
+	mux.HandleFunc("PUT /api/v1/calls/{id}/required-crew", d.v1CallRequiredCrew)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/accept", d.v1CrewAccept)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/decline", d.v1CrewDecline)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/withdraw", d.v1CrewWithdraw)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/finding", d.v1CrewFinding)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/aog", d.v1CrewAog)
+	mux.HandleFunc("POST /api/v1/calls/{id}/crew/{worker}/remove", d.v1CrewRemove)
+	mux.HandleFunc("GET /api/v1/deferred", d.v1Deferred)
+	mux.HandleFunc("GET /api/v1/crs/{code}", d.v1CrsByCode)
+}
+
+var (
+	v1MccFindings  = []string{"CONFIRMED", "AOG", "NOT_CONFIRMED"}
+	v1MccDecisions = []string{"RECTIFY", "DEFER", "AOG", "NO_FAULT"}
+	v1IdemPattern  = regexp.MustCompile(`^[\w.:-]{6,80}$`)
+)
+
+const v1IdemTTLMs int64 = 24 * 3600 * 1000
+
+type v1IdemEntry struct {
+	At     int64
+	Status int
+	Body   []byte
+}
+
+// v1Idempotent mirrors the idempotent() wrapper in
+// server/integration/api.mjs:427-444. A failure is not remembered: a corrected
+// request with the same key runs normally.
+func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.Claims, fn func() (int, any, bool)) {
+	raw := r.Header.Get("Idempotency-Key")
+	if raw == "" {
+		if status, body, ok := fn(); ok {
+			d.v1JSON(w, status, body)
+		}
+		return
+	}
+	if !v1IdemPattern.MatchString(raw) {
+		d.v1Error(w, r, http.StatusBadRequest, "bad_idempotency_key", nil)
+		return
+	}
+	key := claims.Login + "|" + r.Pattern + "|" + v1RouteParams(r) + "|" + raw
+	d.idemMu.Lock()
+	entry, seen := d.idem[key]
+	fresh := seen && d.Now().UnixMilli()-entry.At < v1IdemTTLMs
+	d.idemMu.Unlock()
+	if fresh {
+		w.Header().Set("idempotency-replayed", "true")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(entry.Status)
+		_, _ = w.Write(entry.Body)
+		return
+	}
+
+	status, body, ok := fn()
+	if !ok {
+		return
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	nowMs := d.Now().UnixMilli()
+	d.idemMu.Lock()
+	if d.idem == nil {
+		d.idem = map[string]v1IdemEntry{}
+	}
+	if len(d.idem) >= 2000 {
+		oldestKey, oldestAt := "", nowMs
+		for k, e := range d.idem {
+			if oldestKey == "" || e.At < oldestAt {
+				oldestKey, oldestAt = k, e.At
+			}
+		}
+		if oldestKey != "" {
+			delete(d.idem, oldestKey)
+		}
+	}
+	d.idem[key] = v1IdemEntry{At: nowMs, Status: status, Body: encoded}
+	d.idemMu.Unlock()
+	d.v1JSON(w, status, json.RawMessage(encoded))
+}
+
+func v1RouteParams(r *http.Request) string {
+	parts := make([]string, 0, 3)
+	for _, name := range []string{"id", "worker", "code"} {
+		if v := r.PathValue(name); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// GET /api/v1/calls — the call register, open by default.
+func (d *deps) v1CallsList(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	q := r.URL.Query()
+	rawState := q.Get("state")
+	if rawState == "" {
+		rawState = "open"
+	}
+	wanted := strings.Split(rawState, ",")
+	for _, x := range wanted {
+		if x != "open" && x != "all" && !v1Contains(v1CallStates, x) {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_query", "state")
+			return
+		}
+	}
+	clock := v1NewClock(st, d.Now().UnixMilli())
+	risks := map[string]*v1Risk{}
+	slarisks := v1SlaRisks(st)
+	for i := range slarisks {
+		risks[slarisks[i].TaskID] = &slarisks[i]
+	}
+	tail := q.Get("tail")
+	stand := q.Get("stand")
+	ref := q.Get("externalRef")
+	priority := q.Get("priority")
+	worker := ""
+	if q.Get("worker") != "" {
+		worker = v1WorkerIDOf(st, q.Get("worker"))
+		if worker == "" {
+			worker = "-"
+		}
+	}
+	rows := make([]engine.OtoTask, 0)
+	for _, t := range v1AllCalls(st) {
+		cs := v1CallState(t, st.Notifications)
+		show := false
+		for _, x := range wanted {
+			if x == "all" || x == cs || (x == "open" && cs != "COMPLETED" && cs != "CANCELLED") {
+				show = true
+				break
+			}
+		}
+		if !show {
+			continue
+		}
+		if tail != "" && t.TailNumber != tail {
+			continue
+		}
+		if stand != "" && shortStandLabel(t.StandLabel) != stand && t.StandID != stand {
+			continue
+		}
+		if ref != "" && t.ExternalRef != ref {
+			continue
+		}
+		if priority != "" && t.Priority != priority {
+			continue
+		}
+		if worker != "" {
+			found := false
+			for _, m := range t.Crew {
+				if m.WorkerID == worker {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		rows = append(rows, t)
+	}
+	limit := queryInt(r, "limit", 200, 1, 1000)
+	offset := queryInt(r, "cursor", 0, 0, math.MaxInt32)
+	if offset > len(rows) {
+		offset = len(rows)
+	}
+	end := offset + limit
+	if end > len(rows) {
+		end = len(rows)
+	}
+	items := make([]map[string]any, 0, end-offset)
+	for _, t := range rows[offset:end] {
+		items = append(items, v1CallViewWithCrs(t, st, clock, risks[t.ID]))
+	}
+	var next any
+	if end < len(rows) {
+		next = strconv.Itoa(end)
+	}
+	d.v1JSON(w, http.StatusOK, map[string]any{"items": items, "total": len(rows), "nextCursor": next})
+}
+
+// POST /api/v1/calls — build an external call and dispatch it through the same
+// command as the desk form. The reporter's own number is a natural duplicate
+// guard independent of server memory.
+func (d *deps) v1CallsCreate(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "calls:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		ref := v1CleanText(v1Str(body["externalRef"]), 80)
+		if ref != "" {
+			for _, t := range v1AllCalls(room.Host.State()) {
+				if t.ExternalRef == ref && t.CancelledAtSimSec == nil {
+					w.Header().Set("idempotency-replayed", "true")
+					cur := room.Host.State()
+					return http.StatusOK, v1CallViewWithCrs(t, cur, v1NewClock(cur, d.Now().UnixMilli()), v1RiskFor(cur, t.ID)), true
+				}
+			}
+		}
+		task, status, code, detail := d.v1DraftCall(room, body, d.v1NewCallID())
+		if status != 0 {
+			d.v1Error(w, r, status, code, detail)
+			return 0, nil, false
+		}
+		if ref != "" {
+			task.ExternalRef = ref
+		}
+		raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdCreateCall), "task": task})
+		actor, role := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st := room.Host.State()
+		created := v1FindTask(st, task.ID)
+		if created == nil {
+			d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
+			return 0, nil, false
+		}
+		return http.StatusCreated, v1CallViewWithCrs(*created, st, v1NewClock(st, d.Now().UnixMilli()), nil), true
+	})
+}
+
+// POST /api/v1/calls/preview — the same dispatch core as a real send, without
+// changing the shift.
+func (d *deps) v1CallsPreview(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	body, ok := d.v1ReadBody(w, r)
+	if !ok {
+		return
+	}
+	task, status, code, detail := d.v1DraftCall(room, body, "PREVIEW")
+	if status != 0 {
+		d.v1Error(w, r, status, code, detail)
+		return
+	}
+	st := room.Host.State()
+	crew, candidates, waiting := v1PreviewPlan(st, task)
+	crewOut := make([]map[string]any, 0, len(crew))
+	maxEta := 0.0
+	for _, m := range crew {
+		crewOut = append(crewOut, map[string]any{
+			"workerId": m.WorkerID, "name": m.WorkerName, "category": m.CategoryCode,
+			"etaMin": m.EtaMinutes, "transport": m.VehicleLabel,
+		})
+		if m.EtaMinutes > maxEta {
+			maxEta = m.EtaMinutes
+		}
+	}
+	var eta any
+	if len(crew) > 0 {
+		eta = v1Round1(maxEta)
+	}
+	slaLeft := v1Round1(task.SlaLimitMinutes - math.Max(0, st.SimClockSec-derefFloat(task.CreatedAtSimSec, st.SimClockSec))/60)
+	var willMeet any
+	if eta != nil {
+		willMeet = eta.(float64) <= slaLeft
+	}
+	out := map[string]any{
+		"crew":   crewOut,
+		"etaMin": eta,
+		"sla":    map[string]any{"limitMin": task.SlaLimitMinutes, "leftMin": slaLeft, "willMeet": willMeet},
+		"fault":  v1FaultView(task),
+	}
+	if waiting != "" {
+		out["waitingReason"] = waiting
+	}
+	_ = candidates
+	d.v1JSON(w, http.StatusOK, out)
+}
+
+// GET /api/v1/calls/{id} — one call regardless of age.
+func (d *deps) v1CallGet(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	t := v1FindTask(st, r.PathValue("id"))
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return
+	}
+	d.v1JSON(w, http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, t.ID)))
+}
+
+// GET /api/v1/calls/{id}/decision — why the crew looks like this.
+func (d *deps) v1CallDecision(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	t := v1FindTask(st, r.PathValue("id"))
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return
+	}
+	assigned := make([]map[string]any, 0, len(t.Crew))
+	for _, m := range t.Crew {
+		assigned = append(assigned, map[string]any{
+			"workerId": m.WorkerID, "name": m.WorkerName,
+			"etaMin": m.EtaMinutes, "transport": m.VehicleLabel,
+		})
+	}
+	out := map[string]any{
+		"callId":   t.ID,
+		"priority": t.Priority,
+		"assigned": assigned,
+		"removed":  append([]engine.RemovedWorker{}, t.RemovedWorkers...),
+	}
+	if t.OverrideReason != "" {
+		out["manualOverride"] = t.OverrideReason
+	}
+	if t.WaitingReason != "" {
+		out["waitingReason"] = t.WaitingReason
+	}
+	for _, stat := range st.DispatchStats {
+		if stat.TaskID != t.ID {
+			continue
+		}
+		var candidates, fastest, passed any
+		if stat.CandidateCount != nil {
+			candidates = *stat.CandidateCount
+		}
+		if stat.FastestAvailableEta != nil {
+			fastest = *stat.FastestAvailableEta
+		}
+		if stat.AuditOK != nil {
+			passed = *stat.AuditOK
+		}
+		out["audit"] = map[string]any{
+			"candidates": candidates, "fastestAvailableEtaMin": fastest, "passed": passed,
+			"systemEtaMin": stat.SystemEtaMinutes, "intuitiveEtaMin": stat.IntuitiveEtaMinutes,
+			"savedMin": stat.SavedMinutes, "withinSla": stat.Within15,
+		}
+		break
+	}
+	if t.PartPlan != nil {
+		out["partDecision"] = t.PartPlan.Explanation
+	}
+	available := make([]map[string]any, 0)
+	if t.Status == "QUEUED" || t.Status == "DISPATCHED" {
+		draft := *t
+		draft.Crew = []engine.TaskCrewMember{}
+		draft.Status = "QUEUED"
+		_, cands, _ := v1PreviewPlan(st, draft)
+		for _, c := range cands {
+			available = append(available, map[string]any{
+				"workerId": c.WorkerID, "name": c.WorkerName, "category": c.CategoryCode,
+				"etaMin": c.EtaMinutes, "transport": c.VehicleLabel,
+			})
+		}
+	}
+	out["availableNow"] = available
+	d.v1JSON(w, http.StatusOK, out)
+}
+
+// GET /api/v1/calls/{id}/crs — the certificate issued on completion.
+func (d *deps) v1CallCrs(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	t := v1FindTask(st, r.PathValue("id"))
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return
+	}
+	crs := v1BuildCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()))
+	if crs == nil {
+		d.v1Error(w, r, http.StatusNotFound, "crs_not_issued", nil)
+		return
+	}
+	out := map[string]any{"callId": t.ID}
+	for k, v := range crs {
+		out[k] = v
+	}
+	d.v1JSON(w, http.StatusOK, out)
+}
+
+// POST /api/v1/calls/{id}/cancel — a repeated cancel is not an error.
+func (d *deps) v1CallCancel(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "calls:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		st := room.Host.State()
+		if t := v1FindTask(st, id); t != nil && (t.CancelledAtSimSec != nil || t.Status == "COMPLETED") {
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
+		reason := v1CleanText(v1Str(body["reason"]), 120)
+		if reason == "" {
+			reason = "отмена внешней системой"
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdCancelCall), "taskId": id, "reason": reason,
+		})
+		actor, role := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st = room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// POST /api/v1/calls/{id}/priority — AOG through the API needs the override
+// scope; a dispatcher token is refused, exactly like Node.
+func (d *deps) v1CallPriority(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "calls:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		priority := v1Str(body["priority"])
+		if priority == "AOG" && d.v1EffectiveRole(claims) != hub.RoleShiftLead {
+			d.v1Error(w, r, http.StatusForbidden, "aog_by_engineer", nil)
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		st := room.Host.State()
+		if t := v1FindTask(st, id); t != nil && t.Status == "COMPLETED" {
+			return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdSetPriority), "taskId": id, "priority": priority,
+		})
+		actor, role := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st = room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// POST /api/v1/calls/{id}/assign — the shift lead pins a worker with a reason.
+func (d *deps) v1CallAssign(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "override") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		st := room.Host.State()
+		workerID := v1WorkerIDOf(st, v1Str(body["worker"]))
+		reason := v1CleanText(v1Str(body["reason"]), 200)
+		if workerID == "" || len(reason) < 3 {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_assignment", nil)
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdManualAssign), "taskId": id, "workerId": workerID, "reason": reason,
+		})
+		actor, role := d.v1ActorRole(claims, true)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st = room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// POST /api/v1/calls/{id}/complete — crew reports work finished; the response
+// is 202 even when the core has nothing to change.
+func (d *deps) v1CallComplete(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "calls:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		st := room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		if t.Status != "WORKING" {
+			return http.StatusAccepted, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+		}
+		cmd := map[string]any{"type": string(engine.CmdFinishWork), "taskId": id}
+		if ref := v1CleanText(v1Str(body["reference"]), 80); ref != "" {
+			cmd["reference"] = ref
+		}
+		raw, _ := json.Marshal(cmd)
+		actor, role := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st = room.Host.State()
+		t = v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusAccepted, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// POST /api/v1/calls/{id}/finding — inspection result reported via radio.
+func (d *deps) v1CallFinding(w http.ResponseWriter, r *http.Request) {
+	d.v1CallFindingFor(w, r, "")
+}
+
+func (d *deps) v1CallFindingFor(w http.ResponseWriter, r *http.Request, workerID string) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "calls:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		finding := v1Str(body["finding"])
+		if !v1Contains(v1MccFindings, finding) {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_command", "finding: "+strings.Join(v1MccFindings, ", "))
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		cmd := map[string]any{"type": string(engine.CmdMCCFinding), "taskId": id, "finding": finding}
+		if note := v1CleanText(v1Str(body["note"]), 200); note != "" {
+			cmd["note"] = note
+		}
+		raw, _ := json.Marshal(cmd)
+		actor, role := d.v1ActorRole(claims, false)
+		if workerID != "" {
+			role = hub.RoleEngineer
+		}
+		var rejected string
+		var err error
+		if workerID != "" {
+			rejected, err = room.Host.ExecuteExternalAs(actor, role, workerID, raw)
+		} else {
+			rejected, err = room.Host.ExecuteExternal(actor, role, raw)
+		}
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st := room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// POST /api/v1/calls/{id}/mcc — MCC decision on the defect.
+func (d *deps) v1CallMcc(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "override") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		decision := v1Str(body["decision"])
+		if !v1Contains(v1MccDecisions, decision) {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_mcc", "decision: "+strings.Join(v1MccDecisions, ", "))
+			return 0, nil, false
+		}
+		id := r.PathValue("id")
+		cmd := map[string]any{"type": string(engine.CmdMCCDecision), "taskId": id, "decision": decision}
+		if melRef := v1CleanText(v1Str(body["melRef"]), 40); melRef != "" {
+			cmd["melRef"] = melRef
+		}
+		if comment := v1CleanText(v1Str(body["comment"]), 200); comment != "" {
+			cmd["comment"] = comment
+		}
+		if raw, has := body["dueDays"]; has && raw != nil {
+			if n, isNum := raw.(float64); isNum {
+				cmd["dueDays"] = int(n)
+			}
+		}
+		if proc, isMap := body["procedures"].(map[string]any); isMap {
+			cmd["procedures"] = map[string]any{"m": proc["m"] == true, "o": proc["o"] == true}
+		}
+		if placard, isBool := body["placard"].(bool); isBool {
+			cmd["placard"] = placard
+		}
+		encoded, _ := json.Marshal(cmd)
+		actor, role := d.v1ActorRole(claims, true)
+		rejected, err := room.Host.ExecuteExternal(actor, role, encoded)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		st := room.Host.State()
+		t := v1FindTask(st, id)
+		if t == nil {
+			d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+			return 0, nil, false
+		}
+		return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+	})
+}
+
+// PUT /api/v1/calls/{id}/required-crew — change the crew composition.
+func (d *deps) v1CallRequiredCrew(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "override") {
+		return
+	}
+	body, ok := d.v1ReadBody(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	cmd := map[string]any{
+		"type": string(engine.CmdSetTaskRequiredCrew), "taskId": id,
+		"requiredCrew": v1CrewIn(body["requiredCrew"]),
+	}
+	if rebuild, isBool := body["rebuild"].(bool); isBool {
+		cmd["rebuild"] = rebuild
+	}
+	if reason := v1CleanText(v1Str(body["reason"]), 120); reason != "" {
+		cmd["reason"] = reason
+	}
+	raw, _ := json.Marshal(cmd)
+	actor, role := d.v1ActorRole(claims, true)
+	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+	if rejected != "" {
+		d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+		return
+	}
+	if err != nil {
+		d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+		return
+	}
+	st := room.Host.State()
+	t := v1FindTask(st, id)
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return
+	}
+	d.v1JSON(w, http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)))
+}
+
+// GET /api/v1/deferred — DEFER decisions, newest first.
+func (d *deps) v1Deferred(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	nowMs := d.Now().UnixMilli()
+	items := make([]map[string]any, 0, len(st.DeferredDefects))
+	for i := len(st.DeferredDefects) - 1; i >= 0; i-- {
+		items = append(items, v1DeferredView(st.DeferredDefects[i], nowMs))
+	}
+	d.v1JSON(w, http.StatusOK, v1List(items))
+}
+
+// GET /api/v1/crs/{code} — find a certificate by code or short hash.
+func (d *deps) v1CrsByCode(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "read") {
+		return
+	}
+	st := room.Host.State()
+	clock := v1NewClock(st, d.Now().UnixMilli())
+	code := r.PathValue("code")
+	for _, t := range v1AllCalls(st) {
+		crs := v1BuildCrs(t, st, clock)
+		if crs == nil {
+			continue
+		}
+		if crs["code"] == code || crs["hash"] == code {
+			out := map[string]any{
+				"valid": true, "callId": t.ID,
+				"tail": t.TailNumber, "stand": shortStandLabel(t.StandLabel),
+			}
+			for k, v := range crs {
+				out[k] = v
+			}
+			d.v1JSON(w, http.StatusOK, out)
+			return
+		}
+	}
+	d.v1Error(w, r, http.StatusNotFound, "crs_not_found", nil)
+}
+
+// ── crew responses ─────────────────────────────────────────────────────────
+
+func (d *deps) v1CrewAccept(w http.ResponseWriter, r *http.Request) {
+	d.v1CrewRespond(w, r, true)
+}
+
+func (d *deps) v1CrewDecline(w http.ResponseWriter, r *http.Request) {
+	d.v1CrewRespond(w, r, false)
+}
+
+func (d *deps) v1CrewRespond(w http.ResponseWriter, r *http.Request, accept bool) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "crew:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		ctx, ok := d.v1CrewContext(w, r, room)
+		if !ok {
+			return 0, nil, false
+		}
+		if ctx.Notice == nil {
+			d.v1Error(w, r, http.StatusConflict, "not_yours", nil)
+			return 0, nil, false
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdRespond), "notificationId": ctx.Notice.ID, "accept": accept,
+		})
+		actor, _ := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternalAs(actor, hub.RoleEngineer, ctx.WorkerID, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		return d.v1CallAfter(room, r, ctx.Call.ID, w)
+	})
+}
+
+func (d *deps) v1CrewWithdraw(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "crew:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		ctx, ok := d.v1CrewContext(w, r, room)
+		if !ok {
+			return 0, nil, false
+		}
+		if ctx.Notice == nil {
+			d.v1Error(w, r, http.StatusConflict, "not_yours", nil)
+			return 0, nil, false
+		}
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		cmd := map[string]any{"type": string(engine.CmdWithdraw), "notificationId": ctx.Notice.ID}
+		if reason := v1CleanText(v1Str(body["reason"]), 120); reason != "" {
+			cmd["reason"] = reason
+		}
+		raw, _ := json.Marshal(cmd)
+		actor, _ := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternalAs(actor, hub.RoleEngineer, ctx.WorkerID, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		return d.v1CallAfter(room, r, ctx.Call.ID, w)
+	})
+}
+
+func (d *deps) v1CrewFinding(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "crew:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		ctx, ok := d.v1CrewContext(w, r, room)
+		if !ok {
+			return 0, nil, false
+		}
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		finding := v1Str(body["finding"])
+		if !v1Contains(v1MccFindings, finding) {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_command", "finding: "+strings.Join(v1MccFindings, ", "))
+			return 0, nil, false
+		}
+		cmd := map[string]any{"type": string(engine.CmdMCCFinding), "taskId": ctx.Call.ID, "finding": finding}
+		if note := v1CleanText(v1Str(body["note"]), 200); note != "" {
+			cmd["note"] = note
+		}
+		raw, _ := json.Marshal(cmd)
+		actor, _ := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternalAs(actor, hub.RoleEngineer, ctx.WorkerID, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		return d.v1CallAfter(room, r, ctx.Call.ID, w)
+	})
+}
+
+func (d *deps) v1CrewAog(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "crew:write") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		ctx, ok := d.v1CrewContext(w, r, room)
+		if !ok {
+			return 0, nil, false
+		}
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		aog, isBool := body["aog"].(bool)
+		if !isBool {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_aog", nil)
+			return 0, nil, false
+		}
+		priority := "URGENT"
+		if aog {
+			priority = "AOG"
+		} else if ctx.Call.BasePriority != "" {
+			priority = ctx.Call.BasePriority
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdSetPriority), "taskId": ctx.Call.ID, "priority": priority,
+		})
+		actor, _ := d.v1ActorRole(claims, false)
+		rejected, err := room.Host.ExecuteExternalAs(actor, hub.RoleEngineer, ctx.WorkerID, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		return d.v1CallAfter(room, r, ctx.Call.ID, w)
+	})
+}
+
+func (d *deps) v1CrewRemove(w http.ResponseWriter, r *http.Request) {
+	room, claims, ok := d.v1Room(w, r, true)
+	if !ok {
+		return
+	}
+	if !d.v1RequireScope(w, r, claims, "override") {
+		return
+	}
+	d.v1Idempotent(w, r, claims, func() (int, any, bool) {
+		ctx, ok := d.v1CrewContext(w, r, room)
+		if !ok {
+			return 0, nil, false
+		}
+		body, ok := d.v1ReadBody(w, r)
+		if !ok {
+			return 0, nil, false
+		}
+		reason := v1CleanText(v1Str(body["reason"]), 200)
+		if len(reason) < 3 {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_assignment", nil)
+			return 0, nil, false
+		}
+		// The core silently ignores removal from work already started, so the
+		// route checks the state first.
+		inCrew := false
+		for _, m := range ctx.Call.Crew {
+			if m.WorkerID == ctx.WorkerID {
+				inCrew = true
+				break
+			}
+		}
+		if ctx.Call.Status != "DISPATCHED" || !inCrew {
+			d.v1Error(w, r, http.StatusConflict, "crew_not_removable", nil)
+			return 0, nil, false
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"type": string(engine.CmdUnassign), "taskId": ctx.Call.ID, "workerId": ctx.WorkerID, "reason": reason,
+		})
+		actor, role := d.v1ActorRole(claims, true)
+		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
+		if rejected != "" {
+			d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
+			return 0, nil, false
+		}
+		if err != nil {
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			return 0, nil, false
+		}
+		return d.v1CallAfter(room, r, ctx.Call.ID, w)
+	})
+}
+
+type v1CrewCtx struct {
+	Call     engine.OtoTask
+	WorkerID string
+	Notice   *engine.CrewNotification
+}
+
+func (d *deps) v1CrewContext(w http.ResponseWriter, r *http.Request, room *hub.Room) (v1CrewCtx, bool) {
+	st := room.Host.State()
+	t := v1FindOpenTask(st, r.PathValue("id"))
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return v1CrewCtx{}, false
+	}
+	workerID := v1WorkerIDOf(st, r.PathValue("worker"))
+	if workerID == "" {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_worker", nil)
+		return v1CrewCtx{}, false
+	}
+	var notice *engine.CrewNotification
+	for i := len(st.Notifications) - 1; i >= 0; i-- {
+		n := &st.Notifications[i]
+		if n.TaskID == t.ID && n.WorkerID == workerID {
+			cp := *n
+			notice = &cp
+			break
+		}
+	}
+	return v1CrewCtx{Call: *t, WorkerID: workerID, Notice: notice}, true
+}
+
+func (d *deps) v1CallAfter(room *hub.Room, r *http.Request, id string, w http.ResponseWriter) (int, any, bool) {
+	st := room.Host.State()
+	t := v1FindTask(st, id)
+	if t == nil {
+		d.v1Error(w, r, http.StatusNotFound, "unknown_task", nil)
+		return 0, nil, false
+	}
+	return http.StatusOK, v1CallViewWithCrs(*t, st, v1NewClock(st, d.Now().UnixMilli()), v1RiskFor(st, id)), true
+}
+
+// ── call construction and preview ──────────────────────────────────────────
+
+type v1DraftFault struct {
+	ID              string                   `json:"id"`
+	Name            string                   `json:"name"`
+	ATA             string                   `json:"ata"`
+	Category        string                   `json:"category"`
+	Mel             string                   `json:"mel"`
+	Specialization  string                   `json:"specialization"`
+	RequiredVehicle string                   `json:"requiredVehicle"`
+	RequiredCrew    []engine.CrewRequirement `json:"requiredCrew"`
+	WorkSec         float64                  `json:"workSec"`
+	Part            *struct {
+		Name string `json:"name"`
+	} `json:"part"`
+}
+
+func (d *deps) v1DraftCall(room *hub.Room, body map[string]any, id string) (engine.OtoTask, int, string, any) {
+	var zero engine.OtoTask
+	if aog, isBool := body["aog"].(bool); isBool && aog {
+		return zero, http.StatusBadRequest, "aog_by_engineer", nil
+	}
+	st := room.Host.State()
+	stand, ok := v1StandOf(st, v1Str(body["stand"]))
+	if !ok {
+		var detail any
+		if raw := v1CleanText(v1Str(body["stand"]), 40); raw != "" {
+			detail = raw
+		}
+		return zero, http.StatusBadRequest, "unknown_stand", detail
+	}
+	var createdSim *float64
+	if raw := v1Str(body["reportedAt"]); raw != "" {
+		ms, parsed := v1ParseISO(raw)
+		nowMs := d.Now().UnixMilli()
+		if !parsed || ms > nowMs+60_000 || nowMs-ms > 24*3600*1000 {
+			return zero, http.StatusBadRequest, "bad_reported_at", nil
+		}
+		rate := st.SimSpeed
+		if rate <= 0 {
+			rate = 1
+		}
+		sim := st.SimClockSec - float64(nowMs-ms)/1000*rate
+		sim = math.Min(st.SimClockSec, sim)
+		createdSim = &sim
+	}
+
+	faults := v1FaultCatalog(st)
+	tail := v1CleanText(v1Str(body["tail"]), 12)
+	aircraftType := v1CleanText(v1Str(body["aircraftType"]), 60)
+	if aircraftType == "" {
+		aircraftType = stand.AircraftType
+	}
+	needPart, needPartSet := body["needPart"].(bool)
+	partName := v1CleanText(v1Str(body["partName"]), 200)
+
+	task := engine.OtoTask{
+		ID: id, StandID: stand.ID,
+		StandLabel:      "Стоянка " + stand.Label,
+		AircraftType:    aircraftType,
+		Status:          "QUEUED",
+		Priority:        "URGENT",
+		CreatedAt:       d.Now().Format("15:04"),
+		WithinSla:       true,
+		SlaLimitMinutes: st.Regulation.SlaMinutes,
+		ArrivedCount:    0,
+		Crew:            []engine.TaskCrewMember{},
+	}
+	if task.SlaLimitMinutes <= 0 {
+		task.SlaLimitMinutes = 15
+	}
+	if tail != "" {
+		task.TailNumber = tail
+	}
+	if flight := v1CleanText(v1Str(body["flight"]), 12); flight != "" {
+		task.Flight = flight
+	}
+	task.CreatedAtSimSec = createdSim
+	if createdSim != nil {
+		elapsed := math.Max(0, st.SimClockSec-*createdSim)
+		task.ElapsedQueueSec = &elapsed
+	}
+
+	if faultID := v1Str(body["faultId"]); faultID != "" {
+		var found *v1DraftFault
+		for i := range faults {
+			if faults[i].ID == faultID {
+				found = &faults[i]
+				break
+			}
+		}
+		if found == nil {
+			return zero, http.StatusUnprocessableEntity, "unknown_fault", nil
+		}
+		task.FaultID = found.ID
+		task.CategoryCode = found.Category
+		task.CategoryLabel = "ATA " + found.ATA
+		task.DefectLabel = found.Name
+		task.ATA = found.ATA
+		task.Mel = found.Mel
+		task.Specialization = found.Specialization
+		task.RequiredVehicle = found.RequiredVehicle
+		task.TargetWorkSec = found.WorkSec
+		if task.TargetWorkSec <= 0 {
+			task.TargetWorkSec = 40
+		}
+		crew := found.RequiredCrew
+		if len(crew) == 0 {
+			crew = []engine.CrewRequirement{{CategoryCode: found.Category, Count: 1}}
+		}
+		task.RequiredCrew = &crew
+		wantPart := needPart && needPartSet
+		if !needPartSet {
+			wantPart = found.Part != nil
+		}
+		if wantPart {
+			name := partName
+			if name == "" && found.Part != nil {
+				name = found.Part.Name
+			}
+			task.Part = &engine.TaskPart{Name: name}
+		}
+		return task, 0, "", nil
+	}
+
+	text := v1CleanText(v1Str(body["faultText"]), 300)
+	if text == "" {
+		return zero, http.StatusUnprocessableEntity, "fault_required", nil
+	}
+	lower := strings.ToLower(text)
+	for i := range faults {
+		if strings.ToLower(strings.TrimSpace(faults[i].Name)) == lower {
+			return d.v1DraftCall(room, map[string]any{
+				"aog": body["aog"], "stand": body["stand"], "faultId": faults[i].ID,
+				"tail": tail, "aircraftType": aircraftType, "needPart": body["needPart"], "partName": partName,
+				"reportedAt": body["reportedAt"], "flight": body["flight"],
+			}, id)
+		}
+	}
+	ata := v1Str(body["ata"])
+	category := v1Str(body["category"])
+	if len(ata) == 2 && v1IsDigits(ata) && (category == "A" || category == "B1" || category == "B2") {
+		crew := []engine.CrewRequirement{{CategoryCode: category, Count: 1}}
+		task.CategoryCode = category
+		task.CategoryLabel = "ATA " + ata
+		task.DefectLabel = text
+		task.ATA = ata
+		task.RequiredCrew = &crew
+		task.TargetWorkSec = 40
+		if needPart && needPartSet {
+			name := partName
+			if name == "" {
+				name = "сменный блок (LRU)"
+			}
+			task.Part = &engine.TaskPart{Name: name}
+		}
+		return task, 0, "", nil
+	}
+	suggestions := make([]map[string]any, 0, 5)
+	for i := range faults {
+		if strings.Contains(strings.ToLower(faults[i].Name), lower) && len(suggestions) < 5 {
+			suggestions = append(suggestions, map[string]any{
+				"id": faults[i].ID, "name": faults[i].Name, "ata": faults[i].ATA, "category": faults[i].Category,
+			})
+		}
+	}
+	return zero, http.StatusUnprocessableEntity, "fault_unresolved", map[string]any{"suggestions": suggestions}
+}
+
+// v1FaultCatalog reads the shift's custom catalog entries and overrides. The
+// built-in Node catalog is not stored in engine state; custom entries are the
+// ones the shift actually added.
+func v1FaultCatalog(st engine.State) []v1DraftFault {
+	out := make([]v1DraftFault, 0, len(st.FaultCatalog.Custom))
+	for _, raw := range st.FaultCatalog.Custom {
+		var f v1DraftFault
+		if json.Unmarshal(raw, &f) == nil {
+			out = append(out, f)
+		}
+	}
+	for id, raw := range st.FaultCatalog.Overrides {
+		var patch v1DraftFault
+		if json.Unmarshal(raw, &patch) != nil {
+			continue
+		}
+		found := false
+		for i := range out {
+			if out[i].ID == id {
+				v1ApplyFaultPatch(&out[i], patch)
+				found = true
+				break
+			}
+		}
+		if !found {
+			patch.ID = id
+			out = append(out, patch)
+		}
+	}
+	return out
+}
+
+func v1ApplyFaultPatch(dst *v1DraftFault, patch v1DraftFault) {
+	if patch.Name != "" {
+		dst.Name = patch.Name
+	}
+	if patch.ATA != "" {
+		dst.ATA = patch.ATA
+	}
+	if patch.Category != "" {
+		dst.Category = patch.Category
+	}
+	if patch.Mel != "" {
+		dst.Mel = patch.Mel
+	}
+	if patch.Specialization != "" {
+		dst.Specialization = patch.Specialization
+	}
+	if patch.RequiredVehicle != "" {
+		dst.RequiredVehicle = patch.RequiredVehicle
+	}
+	if len(patch.RequiredCrew) > 0 {
+		dst.RequiredCrew = patch.RequiredCrew
+	}
+	if patch.WorkSec > 0 {
+		dst.WorkSec = patch.WorkSec
+	}
+	if patch.Part != nil {
+		dst.Part = patch.Part
+	}
+}
+
+func v1FaultView(t engine.OtoTask) map[string]any {
+	out := map[string]any{"name": t.DefectLabel, "category": t.CategoryCode}
+	if t.FaultID != "" {
+		out["id"] = t.FaultID
+	}
+	if t.ATA != "" {
+		out["ata"] = t.ATA
+	}
+	return out
+}
+
+type v1Candidate struct {
+	WorkerID     string
+	WorkerName   string
+	CategoryCode string
+	EtaMinutes   float64
+	VehicleLabel string
+}
+
+// v1PreviewPlan is a state-only approximation of previewDispatch(): eligible
+// free workers are ranked by straight-line ETA and one is chosen per required
+// slot. It never mutates the shift.
+func v1PreviewPlan(st engine.State, task engine.OtoTask) ([]engine.TaskCrewMember, []v1Candidate, string) {
+	stand, hasStand := v1StandOf(st, task.StandID)
+	requirements := []engine.CrewRequirement{}
+	if task.RequiredCrew != nil && len(*task.RequiredCrew) > 0 {
+		requirements = *task.RequiredCrew
+	} else {
+		requirements = []engine.CrewRequirement{{CategoryCode: task.CategoryCode, Count: 1}}
+	}
+	slots := 0
+	for _, req := range requirements {
+		if req.Count > 0 {
+			slots += req.Count
+		}
+	}
+	if slots == 0 {
+		slots = 1
+	}
+
+	eligible := make([]v1Candidate, 0)
+	for _, wk := range st.Workers {
+		if wk.OffShift != nil && *wk.OffShift {
+			continue
+		}
+		if wk.Status != "FREE_STATIONARY" && wk.Status != "FREE_PATROLLING" && wk.Status != "RETURNING_TO_BASE" {
+			continue
+		}
+		if !v1CategoryAllows(task.CategoryCode, wk.CategoryCode) {
+			continue
+		}
+		eta := 0.2
+		label := "Пешком"
+		if hasStand {
+			dx := (wk.X - stand.X) * v1MapScaleX(st)
+			dy := (wk.Y - stand.Y) * v1MapScaleY(st)
+			distM := math.Hypot(dx, dy)
+			kmh := st.WeatherSpeeds.PedestrianKmH
+			if wk.Vehicle == "APRON_VEHICLE" {
+				kmh = st.WeatherSpeeds.VehicleKmH
+				label = "Спецавтомобиль"
+			}
+			if kmh <= 0 {
+				kmh = 5
+			}
+			eta = math.Round(distM/(kmh*1000.0/60.0)*10) / 10
+			if eta < 0.2 {
+				eta = 0.2
+			}
+		}
+		eligible = append(eligible, v1Candidate{
+			WorkerID: wk.ID, WorkerName: wk.Name, CategoryCode: wk.CategoryCode,
+			EtaMinutes: eta, VehicleLabel: label,
+		})
+	}
+	sort.SliceStable(eligible, func(i, j int) bool { return eligible[i].EtaMinutes < eligible[j].EtaMinutes })
+
+	used := map[string]bool{}
+	crew := make([]engine.TaskCrewMember, 0, slots)
+	for _, req := range requirements {
+		for n := 0; n < req.Count; n++ {
+			picked := -1
+			for i := range eligible {
+				c := eligible[i]
+				if used[c.WorkerID] || !v1CategoryAllows(req.CategoryCode, c.CategoryCode) {
+					continue
+				}
+				picked = i
+				break
+			}
+			if picked < 0 {
+				continue
+			}
+			c := eligible[picked]
+			used[c.WorkerID] = true
+			crew = append(crew, engine.TaskCrewMember{
+				WorkerID: c.WorkerID, WorkerName: c.WorkerName, CategoryCode: c.CategoryCode,
+				EtaMinutes: c.EtaMinutes, VehicleLabel: c.VehicleLabel,
+				Vehicle: vehicleTypeOfLabel(c.VehicleLabel),
+			})
+		}
+	}
+	waiting := ""
+	if len(crew) == 0 {
+		waiting = "Нет свободных сотрудников нужной категории"
+	}
+	var candidates []v1Candidate
+	if slots == 1 {
+		candidates = eligible
+	}
+	return crew, candidates, waiting
+}
+
+func vehicleTypeOfLabel(label string) string {
+	if label == "Спецавтомобиль" {
+		return "APRON_VEHICLE"
+	}
+	return "WALK"
+}
+
+func v1MapScaleX(st engine.State) float64 {
+	if st.AirfieldMode == "VDNKH" {
+		return 22.0
+	}
+	return 40.0
+}
+
+func v1MapScaleY(st engine.State) float64 {
+	if st.AirfieldMode == "VDNKH" {
+		return 15.4
+	}
+	return 28.0
+}
+
+// ── CRS ────────────────────────────────────────────────────────────────────
+
+type v1CrsCertifier struct {
+	WorkerID string
+	Name     string
+	Category string
+	Number   string
+}
+
+func v1CertifierOf(t engine.OtoTask, crew []engine.TaskCrewMember) *v1CrsCertifier {
+	if len(crew) == 0 {
+		return nil
+	}
+	var match *engine.TaskCrewMember
+	for i := range crew {
+		if crew[i].CategoryCode == t.CategoryCode {
+			match = &crew[i]
+			break
+		}
+	}
+	if match == nil {
+		rank := func(cat string) int {
+			switch cat {
+			case "B1", "B2":
+				return 0
+			case "A":
+				return 1
+			default:
+				return 9
+			}
+		}
+		match = &crew[0]
+		for i := range crew {
+			if rank(crew[i].CategoryCode) < rank(match.CategoryCode) {
+				match = &crew[i]
+			}
+		}
+	}
+	return &v1CrsCertifier{
+		WorkerID: match.WorkerID, Name: match.WorkerName, Category: match.CategoryCode,
+	}
+}
+
+func v1BuildCrs(t engine.OtoTask, st engine.State, clock v1Clock) map[string]any {
+	if t.Status != "COMPLETED" {
+		return nil
+	}
+	cert := v1CertifierOf(t, t.Crew)
+	if cert == nil {
+		return nil
+	}
+	standClean := strings.TrimSpace(shortStandLabel(t.StandLabel))
+	if standClean == "" {
+		standClean = t.StandID
+	}
+	completedSim := st.SimClockSec
+	if t.CompletedAtSimSec != nil {
+		completedSim = *t.CompletedAtSimSec
+	}
+	leadName, leadTab := "Иванов А.П.", "0001"
+	dispName, dispTab := "Соколов Д.А.", "0142"
+	if st.ShiftOperators != nil {
+		if st.ShiftOperators.ShiftLead != nil {
+			if st.ShiftOperators.ShiftLead.ShortName != "" {
+				leadName = st.ShiftOperators.ShiftLead.ShortName
+			} else if st.ShiftOperators.ShiftLead.FullName != "" {
+				leadName = st.ShiftOperators.ShiftLead.FullName
+			}
+			if st.ShiftOperators.ShiftLead.TabNo != "" {
+				leadTab = st.ShiftOperators.ShiftLead.TabNo
+			}
+		}
+		if st.ShiftOperators.Dispatcher != nil {
+			if st.ShiftOperators.Dispatcher.ShortName != "" {
+				dispName = st.ShiftOperators.Dispatcher.ShortName
+			} else if st.ShiftOperators.Dispatcher.FullName != "" {
+				dispName = st.ShiftOperators.Dispatcher.FullName
+			}
+			if st.ShiftOperators.Dispatcher.TabNo != "" {
+				dispTab = st.ShiftOperators.Dispatcher.TabNo
+			}
+		}
+	}
+	crewTabs := make([]string, 0, len(t.Crew))
+	for _, m := range t.Crew {
+		crewTabs = append(crewTabs, m.WorkerID)
+	}
+	tailOrStand := t.TailNumber
+	if tailOrStand == "" {
+		tailOrStand = t.StandID
+	}
+	seed := t.ID + ":" + tailOrStand + ":" + standClean + ":" + strings.Join(crewTabs, ",") + ":" +
+		leadTab + ":" + dispTab + ":" + v1JSNumber(completedSim)
+	sum := sha256.Sum256([]byte(seed))
+	fullHash := strings.ToUpper(hex.EncodeToString(sum[:]))
+	hash := fullHash[:8]
+	code := "CRS-SVO-" + standClean + "-" + t.ID + "-" + hash[:6]
+
+	text := "Работы по оперативному ТО выполнены в полном объёме, ВС допущено к эксплуатации (CRS)"
+	switch t.Closure {
+	case "DEFERRED":
+		text = strings.TrimSpace("ВС допущено к эксплуатации с отложенным дефектом по MEL " + t.Mel)
+	case "NO_FAULT":
+		text = "Осмотр выполнен, дефект не подтвердился, ВС допущено к эксплуатации"
+	}
+	for _, wk := range st.Workers {
+		if wk.ID == cert.WorkerID {
+			cert.Number = wk.EmployeeNumber
+			break
+		}
+	}
+	certifier := map[string]any{
+		"workerId": cert.WorkerID, "name": cert.Name, "category": cert.Category,
+	}
+	if cert.Number != "" {
+		certifier["employeeNumber"] = cert.Number
+	}
+	closure := t.Closure
+	if closure == "" {
+		closure = "RECTIFIED"
+	}
+	return map[string]any{
+		"code": code, "hash": hash,
+		"releasedAt": clock.iso(completedSim),
+		"closure":    closure, "text": text,
+		"certifier":  certifier,
+		"shiftLead":  map[string]any{"name": leadName, "tabNo": leadTab},
+		"dispatcher": map[string]any{"name": dispName, "tabNo": dispTab},
+	}
+}
+
+// v1JSNumber renders a float the way JavaScript String(number) does for the
+// values in the CRS seed.
+func v1JSNumber(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func v1DeferredView(d engine.DeferredDefect, nowMs int64) map[string]any {
+	out := map[string]any{
+		"id": d.ID, "callId": d.TaskID, "stand": shortStandLabel(d.StandLabel),
+		"aircraft": map[string]any{"type": d.AircraftType},
+		"fault":    map[string]any{"name": d.DefectLabel},
+		"mel":      d.Mel, "melRef": d.MelRef,
+		"procedures": map[string]any{"m": d.Procedures.M, "o": d.Procedures.O},
+		"placard":    d.Placard,
+		"openedAt":   v1ISO(d.OpenedAtMs), "dueAt": v1ISO(d.DueAtMs),
+		"overdue": d.DueAtMs < nowMs, "decidedBy": d.DecidedBy,
+	}
+	aircraft := out["aircraft"].(map[string]any)
+	if d.TailNumber != "" {
+		aircraft["tail"] = d.TailNumber
+	}
+	fault := out["fault"].(map[string]any)
+	if d.FaultID != "" {
+		fault["id"] = d.FaultID
+	}
+	if d.ATA != "" {
+		fault["ata"] = d.ATA
+	}
+	if d.PartName != "" {
+		out["part"] = d.PartName
+	}
+	if d.Comment != "" {
+		out["comment"] = d.Comment
+	}
+	return out
+}
+
+// ── shared helpers ─────────────────────────────────────────────────────────
+
+func v1CallViewWithCrs(t engine.OtoTask, st engine.State, clock v1Clock, risk *v1Risk) map[string]any {
+	view := v1CallView(t, st, clock, risk)
+	if crs := v1BuildCrs(t, st, clock); crs != nil {
+		view["crs"] = crs
+	}
+	return view
+}
+
+func v1RiskFor(st engine.State, taskID string) *v1Risk {
+	risks := v1SlaRisks(st)
+	for i := range risks {
+		if risks[i].TaskID == taskID {
+			return &risks[i]
+		}
+	}
+	return nil
+}
+
+func v1AllCalls(st engine.State) []engine.OtoTask {
+	order := make([]string, 0, len(st.AllHistoricalTasks)+len(st.Tasks))
+	byID := map[string]engine.OtoTask{}
+	for _, list := range [][]engine.OtoTask{st.AllHistoricalTasks, st.Tasks} {
+		for _, t := range list {
+			if _, seen := byID[t.ID]; !seen {
+				order = append(order, t.ID)
+			}
+			byID[t.ID] = t
+		}
+	}
+	out := make([]engine.OtoTask, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out
+}
+
+func v1FindTask(st engine.State, id string) *engine.OtoTask {
+	if id == "" {
+		return nil
+	}
+	for i := range st.Tasks {
+		if st.Tasks[i].ID == id {
+			return &st.Tasks[i]
+		}
+	}
+	for i := range st.AllHistoricalTasks {
+		if st.AllHistoricalTasks[i].ID == id {
+			return &st.AllHistoricalTasks[i]
+		}
+	}
+	return nil
+}
+
+// v1FindOpenTask mirrors openCallOf(): the call must still be in the live task
+// list. Cancelled calls live in history only.
+func v1FindOpenTask(st engine.State, id string) *engine.OtoTask {
+	for i := range st.Tasks {
+		if st.Tasks[i].ID == id && st.Tasks[i].CancelledAtSimSec == nil {
+			return &st.Tasks[i]
+		}
+	}
+	return nil
+}
+
+func v1WorkerIDOf(st engine.State, v string) string {
+	if v == "" {
+		return ""
+	}
+	for _, w := range st.Workers {
+		if w.ID == v {
+			return w.ID
+		}
+	}
+	for _, w := range st.Workers {
+		if w.EmployeeNumber != "" && w.EmployeeNumber == v {
+			return w.ID
+		}
+	}
+	return ""
+}
+
+func v1StandOf(st engine.State, raw string) (engine.Stand, bool) {
+	text := v1CleanText(raw, 40)
+	if text == "" {
+		return engine.Stand{}, false
+	}
+	stands := make([]engine.Stand, 0)
+	for _, el := range st.CustomElements {
+		if el.Kind == "STAND" {
+			stands = append(stands, engine.Stand{
+				ID: el.ID, Label: el.Label, Complex: el.Complex,
+				X: el.X, Y: el.Y, AircraftType: el.AircraftType,
+			})
+		}
+	}
+	stands = append(stands, st.Phantoms...)
+	for _, s := range stands {
+		if s.ID == text || s.Label == text || shortStandLabel(s.Label) == text || s.ID == "STAND_"+text {
+			return s, true
+		}
+	}
+	lower := strings.ToLower(strings.TrimSpace(text))
+	for _, s := range stands {
+		if strings.ToLower(s.ID) == lower || strings.ToLower(s.Label) == lower {
+			return s, true
+		}
+	}
+	norm := v1StandNorm(lower)
+	num, _ := strconv.Atoi(norm)
+	for _, s := range stands {
+		if v1StandNorm(strings.ToLower(s.ID)) == norm || v1StandNorm(strings.ToLower(s.Label)) == norm {
+			return s, true
+		}
+		if num > 0 {
+			n1, _ := strconv.Atoi(v1StandNorm(strings.ToLower(s.ID)))
+			n2, _ := strconv.Atoi(v1StandNorm(strings.ToLower(s.Label)))
+			if n1 == num || n2 == num {
+				return s, true
+			}
+		}
+	}
+	return engine.Stand{}, false
+}
+
+func v1StandNorm(s string) string {
+	s = strings.TrimSpace(s)
+	for _, prefix := range []string{"стоянка", "stand", "мс", "ms", "mc", "s"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimSpace(strings.TrimLeft(s[len(prefix):], "-_ "))
+			break
+		}
+	}
+	return s
+}
+
+func v1CrewIn(v any) []engine.CrewRequirement {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]engine.CrewRequirement, 0, len(list))
+	for _, item := range list {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		cat := v1Str(row["category"])
+		count := 0
+		if n, isNum := row["count"].(float64); isNum {
+			count = int(n)
+		}
+		out = append(out, engine.CrewRequirement{CategoryCode: cat, Count: count})
+	}
+	return out
+}
+
+func (d *deps) v1ReadBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+	if err != nil {
+		d.v1Error(w, r, http.StatusBadRequest, "bad_json", nil)
+		return nil, false
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return map[string]any{}, true
+	}
+	var body any
+	if err := json.Unmarshal([]byte(text), &body); err != nil {
+		d.v1Error(w, r, http.StatusBadRequest, "bad_json", nil)
+		return nil, false
+	}
+	if body == nil {
+		return map[string]any{}, true
+	}
+	if m, ok := body.(map[string]any); ok {
+		return m, true
+	}
+	return map[string]any{}, true
+}
+
+func (d *deps) v1NewCallID() string {
+	buf := make([]byte, 2)
+	_, _ = rand.Read(buf)
+	return "EXT-" + strings.ToUpper(strconv.FormatInt(d.Now().UnixMilli(), 36)) + "-" + hex.EncodeToString(buf)
+}
+
+func (d *deps) v1EffectiveRole(claims auth.Claims) string {
+	if claims.Role == "INTEGRATION" {
+		if key, ok := d.v1KeyForClaims(claims); ok {
+			for _, scope := range key.Scopes {
+				if scope == "override" {
+					return hub.RoleShiftLead
+				}
+			}
+		}
+		return hub.RoleDispatcher
+	}
+	return claims.Role
+}
+
+func v1Contains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func v1IsDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func derefFloat(v *float64, fallback float64) float64 {
+	if v == nil {
+		return fallback
+	}
+	return *v
+}
