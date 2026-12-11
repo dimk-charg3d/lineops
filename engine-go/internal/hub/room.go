@@ -31,6 +31,10 @@ type RoomManager struct {
 	mu    sync.RWMutex
 	rooms map[string]*Room
 	opts  Options
+	// tickObserver, when set, receives every room's post-advance state. The
+	// integration layer uses it to keep the API event feed in sync with the
+	// engine (Node observes room.host.feed on each tick).
+	tickObserver func(string, engine.State)
 	// createMu serializes create/evict decisions: two concurrent creates must
 	// not both decide there is room and evict two shifts.
 	createMu sync.Mutex
@@ -93,8 +97,12 @@ func (m *RoomManager) create(code string, snapshot []byte, st store.Store, enfor
 	room.lastDeskAt.Store(m.opts.Now().UnixMilli())
 	room.Host.onDesk = func() { room.lastDeskAt.Store(m.opts.Now().UnixMilli()) }
 	m.mu.Lock()
+	observer := m.tickObserver
 	m.rooms[code] = room
 	m.mu.Unlock()
+	if observer != nil {
+		room.Host.SetTickObserver(observer)
+	}
 	room.Host.Start()
 	return room, nil
 }
@@ -341,6 +349,8 @@ type ShiftHost struct {
 	// onDesk fires when a desk client connects so the Room can refresh its
 	// LastDeskAt for capacity eviction.
 	onDesk func()
+	// onTick observes the post-advance state for the API event feed.
+	onTick func(string, engine.State)
 
 	mu       sync.Mutex
 	clients  map[*Client]struct{}
@@ -409,7 +419,11 @@ func (h *ShiftHost) Tick() {
 	h.mu.Lock()
 	h.revision++
 	rev := h.revision
+	onTick := h.onTick
 	h.mu.Unlock()
+	if onTick != nil {
+		onTick(h.code, state)
+	}
 	h.slaAudit(state)
 	h.publishEngineEvents()
 	h.broadcast(compactTick(state, rev), false)

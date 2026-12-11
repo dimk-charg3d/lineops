@@ -7,7 +7,6 @@ package httpapi
 // v1ShiftAnomalies (v1_helpers.go); this file only shapes it for the API.
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -324,7 +323,8 @@ func (d *deps) v1VehicleByCallsign(w http.ResponseWriter, r *http.Request) {
 // time, which is also Node's fallback for an anomaly the feed has not seen yet.
 func (d *deps) v1AnomalyViews(code string, st engine.State) []map[string]any {
 	anomalies := d.v1ShiftAnomalies(code, st)
-	since := v1ISO(d.Now().UnixMilli())
+	feed := d.eventFeed(code)
+	now := v1ISO(d.Now().UnixMilli())
 	items := make([]map[string]any, 0, len(anomalies))
 	for _, a := range anomalies {
 		var call *engine.OtoTask
@@ -338,6 +338,10 @@ func (d *deps) v1AnomalyViews(code string, st engine.State) []map[string]any {
 		severity := "amber"
 		if a.Tone == "danger" {
 			severity = "red"
+		}
+		since := now
+		if at, seen := feed.AnomalySince(a.ID); seen {
+			since = v1ISO(at)
 		}
 		view := map[string]any{
 			"id": a.ID, "kind": a.Kind, "severity": severity,
@@ -532,14 +536,8 @@ func (d *deps) v1Alerts(w http.ResponseWriter, r *http.Request) {
 
 // ── лента событий ──────────────────────────────────────────────────────────
 
-// v1EventWindow is how many recent journal rows the feed looks at. Node keeps
-// 2000 state-diff events in memory; the Go server has no state-diff feed yet, so
-// the room journal is the source and store.ListEvents clamps to 1000 rows.
-const v1EventWindow = 1000
-
-// GET /api/v1/events — the room event journal with Node's feed cursor
-// semantics: cursor/after, limit, nextCursor, and resync when the cursor fell
-// behind the retained window.
+// GET /api/v1/events — Node's state-diff event feed (server/integration/feed.mjs)
+// with cursor/after, limit, nextCursor, resync and long polling.
 func (d *deps) v1EventsFeed(w http.ResponseWriter, r *http.Request) {
 	room, claims, ok := d.v1Room(w, r, true)
 	if !ok {
@@ -548,11 +546,7 @@ func (d *deps) v1EventsFeed(w http.ResponseWriter, r *http.Request) {
 	if !d.v1RequireScope(w, r, claims, "read") {
 		return
 	}
-	afterName := "cursor"
-	if r.URL.Query().Get("cursor") == "" && r.URL.Query().Get("after") != "" {
-		afterName = "after"
-	}
-	after, ok := d.v1QueryInt(w, r, afterName, 0, 0, math.MaxInt32)
+	after, ok := d.v1FeedCursor(w, r)
 	if !ok {
 		return
 	}
@@ -560,59 +554,30 @@ func (d *deps) v1EventsFeed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Long polling is not implemented in the Go server; the parameter is
-	// accepted and validated so clients do not have to special-case it.
-	if _, ok := d.v1QueryInt(w, r, "wait", 0, 0, 30); !ok {
+	wait, ok := d.v1QueryInt(w, r, "wait", 0, 0, 30)
+	if !ok {
 		return
 	}
 
-	events := make([]map[string]any, 0)
-	nextCursor := strconv.FormatInt(int64(after), 10)
-	resync := false
-	if d.Store != nil {
-		recent, err := d.Store.ListEvents(room.Code, v1EventWindow)
-		if err != nil {
-			d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
-			return
-		}
-		// The store returns newest-first; the feed is oldest-first.
-		all := make([]map[string]any, 0, len(recent))
-		oldestID := int64(0)
-		for i := len(recent) - 1; i >= 0; i-- {
-			ev := recent[i]
-			if oldestID == 0 {
-				oldestID = ev.ID
-			}
-			var data any
-			if len(ev.Data) > 0 {
-				_ = json.Unmarshal(ev.Data, &data)
-			}
-			all = append(all, map[string]any{
-				"id": ev.ID, "type": ev.Type, "at": v1ISO(ev.TS), "data": data,
-			})
-		}
-		// Node lost(): the cursor is older than what the feed still retains.
-		if after > 0 {
-			if len(all) == 0 {
-				resync = true
-			} else if len(recent) >= v1EventWindow {
-				resync = int64(after) < oldestID-1
-			}
-		}
-		for _, ev := range all {
-			id, _ := ev["id"].(int64)
-			if id <= int64(after) {
-				continue
-			}
-			if len(events) >= limit {
-				break
-			}
-			events = append(events, ev)
-			nextCursor = strconv.FormatInt(id, 10)
-		}
+	feed := d.eventFeed(room.Code)
+	lost := feed.Lost(after)
+	var events []v1FeedEvent
+	if lost || wait == 0 {
+		events = feed.Since(after, limit)
+	} else {
+		events = d.waitV1FeedEvents(r, feed, after, limit, wait)
 	}
-	body := map[string]any{"items": events, "nextCursor": nextCursor}
-	if resync {
+	nextCursor := after
+	if len(events) > 0 {
+		nextCursor = events[len(events)-1].ID
+	}
+	if events == nil {
+		events = []v1FeedEvent{}
+	}
+	body := map[string]any{
+		"items": events, "nextCursor": strconv.FormatInt(nextCursor, 10),
+	}
+	if lost {
 		body["resync"] = true
 	}
 	d.v1JSON(w, http.StatusOK, body)
