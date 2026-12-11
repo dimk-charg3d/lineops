@@ -1733,14 +1733,14 @@ func v1PartLogistics(st engine.State, task engine.OtoTask, crew []engine.TaskCre
 	if via != nil {
 		if via.breaksSla && len(st.Couriers) > 0 {
 			nearestMin := math.Inf(1)
-			nearestStore := stocked[0]
+			nearestStore := via.store
 			if hasStand {
+				standPoint := engine.Point{X: stand.X, Y: stand.Y}
 				for _, store := range stocked {
-					dist, tunnel, ok := v1RouteDistance(st, &engine.Point{X: stand.X, Y: stand.Y}, "", store.ID, true)
+					m, ok := v1DriveLegRoute(st, &standPoint, "", store.ID)
 					if !ok {
 						continue
 					}
-					m := v1DriveLegMinutes(st, dist, tunnel)
 					if m < nearestMin {
 						nearestMin, nearestStore = m, store
 					}
@@ -1936,7 +1936,8 @@ func v1RouteDistance(st engine.State, fromPoint *engine.Point, fromID, toID stri
 	return dist, false, true
 }
 
-func v1WalkLegMinutes(st engine.State, w engine.Worker, dist float64, tunnel bool) float64 {
+// v1WalkKmH скорость пешехода из погоды и коэффициента сотрудника
+func v1WalkKmH(st engine.State, w engine.Worker) float64 {
 	kmh := st.WeatherSpeeds.PedestrianKmH
 	if base := st.Regulation.WalkKmH; w.WalkKmH != nil && *w.WalkKmH > 0 {
 		if base <= 0 {
@@ -1947,11 +1948,17 @@ func v1WalkLegMinutes(st engine.State, w engine.Worker, dist float64, tunnel boo
 	if kmh <= 0 {
 		kmh = 4.5
 	}
+	return kmh
+}
+
+func v1WalkLegMinutes(st engine.State, w engine.Worker, dist float64, tunnel bool) float64 {
+	kmh := v1WalkKmH(st, w)
 	inTunnel := 0.0
 	train := 0.0
 	if tunnel {
-		inTunnel = math.Min(2010, dist)
-		train = 4.576923
+		// TUNNEL_EDGE_M from the graph (1987 m), not the 2010 m train line length.
+		inTunnel = math.Min(core.SVO.TunnelEdgeM(), dist)
+		train = core.MtkTrainMinutes()
 	}
 	return (dist-inTunnel)/(kmh*1000.0/60.0) + train
 }
@@ -1960,11 +1967,6 @@ func v1DriveLegMinutes(st engine.State, dist float64, tunnel bool) float64 {
 	kmh := st.WeatherSpeeds.VehicleKmH
 	if kmh <= 0 {
 		kmh = 20
-	}
-	if tunnel {
-		// Cars cannot use the MTK tunnel; relay legs are handled by the graph
-		// caller, this is only the direct drive leg.
-		return dist/(kmh*1000.0/60.0) + 0.5
 	}
 	return dist/(kmh*1000.0/60.0) + 0.5
 }
@@ -1976,40 +1978,181 @@ func v1LegMinutes(st engine.State, w engine.Worker, dist float64, tunnel, drive 
 	return v1WalkLegMinutes(st, w, dist, tunnel)
 }
 
-func v1ViaEta(st engine.State, w engine.Worker, store v1PartsStore, stand engine.Stand) (float64, bool) {
-	drive := w.Vehicle == "APRON_VEHICLE" && w.CarAtMtk == ""
-	from := engine.Point{X: w.X, Y: w.Y}
-	d1, t1, ok := v1RouteDistance(st, &from, "", store.ID, drive)
-	if !ok {
+// v1DriveLegRoute is driveLeg() from dijkstra.ts: a direct drive when the
+// vehicle can reach the target, otherwise the MTK train relay across the
+// tunnel. Returns the leg minutes including the relay handoff.
+func v1DriveLegRoute(st engine.State, fromPoint *engine.Point, fromID, toID string) (float64, bool) {
+	_, minutes, ok := v1DriveLegDetailed(st, fromPoint, fromID, toID)
+	return minutes, ok
+}
+
+// v1MtkHandoffMin is MTK_HANDOFF_MIN from dijkstra.ts: part from car to train.
+const v1MtkHandoffMin = 2.0
+
+// v1DriveVia is calculateDriveVia() for vehicles: from -> via -> to, with the
+// train relay on either leg when the vehicle cannot cross the tunnel.
+func v1DriveVia(st engine.State, fromPoint *engine.Point, fromID, viaID, toID string) (float64, float64, bool) {
+	firstDist, firstMin, firstOK := v1DriveLegDetailed(st, fromPoint, fromID, viaID)
+	if !firstOK {
+		return 0, 0, false
+	}
+	secondDist, secondMin, secondOK := v1DriveLegDetailed(st, nil, viaID, toID)
+	if !secondOK {
+		return 0, 0, false
+	}
+	return math.Round(firstDist + secondDist), firstMin + secondMin, true
+}
+
+func v1DriveLegDetailed(st engine.State, fromPoint *engine.Point, fromID, toID string) (float64, float64, bool) {
+	dist, tunnel, ok := v1RouteDistance(st, fromPoint, fromID, toID, true)
+	if ok {
+		return dist, v1DriveLegMinutes(st, dist, tunnel), true
+	}
+	if st.AirfieldMode != "SVO" {
+		return 0, 0, false
+	}
+	ends, hasTunnel := core.SVO.TunnelEnds()
+	if !hasTunnel {
+		return 0, 0, false
+	}
+	bestDist, bestMin := 0.0, math.Inf(1)
+	for _, pair := range [][2]string{{ends[0], ends[1]}, {ends[1], ends[0]}} {
+		leadDist, _, leadOK := v1RouteDistance(st, fromPoint, fromID, pair[0], true)
+		if !leadOK {
+			continue
+		}
+		tailDist, _, tailOK := v1RouteDistance(st, nil, pair[1], toID, true)
+		if !tailOK {
+			continue
+		}
+		minutes := v1DriveLegMinutes(st, leadDist, false) + core.MtkTrainMinutes() +
+			v1MtkHandoffMin + v1DriveLegMinutes(st, tailDist, false)
+		if minutes < bestMin {
+			bestMin = minutes
+			bestDist = leadDist + core.SVO.TunnelEdgeM() + tailDist
+		}
+	}
+	if math.IsInf(bestMin, 1) {
+		return 0, 0, false
+	}
+	return bestDist, bestMin, true
+}
+
+// v1IsPhantom проверяет, что стоянка — борт вне перрона (PHANTOMS в TS)
+func v1IsPhantom(st engine.State, standID string) bool {
+	for _, p := range st.Phantoms {
+		if p.ID == standID {
+			return true
+		}
+	}
+	return false
+}
+
+// v1DriverViaStoreAcross is svoDriverViaStoreAcross() from dijkstra.ts: a
+// driver cannot cross the MTK tunnel, so the car stays at its portal, the part
+// is carried by train to the store, then the crew either walks on or rides
+// back by train to the car and drives to the stand.
+func v1DriverViaStoreAcross(st engine.State, w engine.Worker, store v1PartsStore, stand engine.Stand, pickup float64) (float64, bool) {
+	ends, hasTunnel := core.SVO.TunnelEnds()
+	if !hasTunnel {
 		return 0, false
 	}
-	d2, t2, ok := v1RouteDistance(st, nil, store.ID, stand.ID, drive)
-	if !ok {
+	here := engine.Point{X: w.X, Y: w.Y}
+	phantom := v1IsPhantom(st, stand.ID)
+	bestEta := math.Inf(1)
+	found := false
+	for _, pair := range [][2]string{{ends[0], ends[1]}, {ends[1], ends[0]}} {
+		a, b := pair[0], pair[1]
+		toPortal, _, ok := v1RouteDistance(st, &here, "", a, true)
+		if !ok {
+			continue
+		}
+		toStore, storeTunnel, ok := v1RouteDistance(st, nil, b, store.ID, false)
+		if !ok || storeTunnel {
+			continue
+		}
+		lead := v1DriveLegMinutes(st, toPortal, false) + core.MtkTrainMinutes() +
+			v1WalkLegMinutes(st, w, toStore, false)
+
+		walkOn, walkTunnel, ok := v1RouteDistance(st, nil, store.ID, stand.ID, false)
+		walkEta := math.Inf(1)
+		if !phantom && ok {
+			walkEta = v1WalkLegMinutes(st, w, walkOn, walkTunnel)
+		}
+		back, backTunnel, ok := v1RouteDistance(st, nil, store.ID, b, false)
+		drive, _, driveOK := v1RouteDistance(st, nil, a, stand.ID, true)
+		backEta := math.Inf(1)
+		if ok && !backTunnel && driveOK {
+			backEta = v1WalkLegMinutes(st, w, back, false) + core.MtkTrainMinutes() +
+				v1DriveLegMinutes(st, drive, false)
+		}
+		tail := math.Min(walkEta, backEta)
+		if math.IsInf(tail, 1) {
+			continue
+		}
+		eta := lead + pickup + tail
+		if found && eta >= bestEta {
+			continue
+		}
+		found, bestEta = true, eta
+	}
+	if !found {
 		return 0, false
 	}
+	eta := math.Max(0.2, math.Round(bestEta*10)/10)
+	return eta, true
+}
+
+func v1PickupMinutes(st engine.State) float64 {
 	pickup := st.Regulation.PartPickupMin
 	if pickup <= 0 {
 		pickup = 0.5
 	}
-	eta := v1LegMinutes(st, w, d1, t1, drive) + pickup + v1LegMinutes(st, w, d2, t2, drive)
-	return math.Round(eta*10) / 10, true
+	return pickup
+}
+
+func v1ViaEta(st engine.State, w engine.Worker, store v1PartsStore, stand engine.Stand) (float64, bool) {
+	drive := w.Vehicle == "APRON_VEHICLE" && w.CarAtMtk == ""
+	from := engine.Point{X: w.X, Y: w.Y}
+	if st.AirfieldMode != "SVO" {
+		d1, t1, ok := v1RouteDistance(st, &from, "", store.ID, drive)
+		if !ok {
+			return 0, false
+		}
+		d2, t2, ok := v1RouteDistance(st, nil, store.ID, stand.ID, drive)
+		if !ok {
+			return 0, false
+		}
+		eta := v1LegMinutes(st, w, d1, t1, drive) + v1PickupMinutes(st) + v1LegMinutes(st, w, d2, t2, drive)
+		return math.Round(eta*10) / 10, true
+	}
+	mode := core.Walk
+	if drive {
+		mode = core.Drive
+	}
+	leg1 := core.SVO.RouteFromPointMode(core.Point{X: from.X, Y: from.Y}, store.ID, mode)
+	leg2 := core.SVO.RouteBetweenMode(store.ID, stand.ID, mode)
+	if math.IsInf(leg1.DistanceMeters, 1) || math.IsInf(leg2.DistanceMeters, 1) {
+		if !drive {
+			return 0, false
+		}
+		// The store or the stand is across the MTK tunnel: the car stays at
+		// the portal, the part goes by train and then on foot/back by car.
+		return v1DriverViaStoreAcross(st, w, store, stand, v1PickupMinutes(st))
+	}
+	eta := v1LegMinutes(st, w, leg1.DistanceMeters, leg1.HasTunnel, drive) +
+		v1PickupMinutes(st) +
+		v1LegMinutes(st, w, leg2.DistanceMeters, leg2.HasTunnel, drive)
+	return math.Max(0.2, math.Round(eta*10)/10), true
 }
 
 func v1CourierEta(st engine.State, store v1PartsStore, stand engine.Stand, c engine.Courier) (float64, bool) {
 	from := engine.Point{X: c.X, Y: c.Y}
-	d1, t1, ok := v1RouteDistance(st, &from, "", store.ID, true)
+	_, minutes, ok := v1DriveVia(st, &from, "", store.ID, stand.ID)
 	if !ok {
 		return 0, false
 	}
-	d2, t2, ok := v1RouteDistance(st, nil, store.ID, stand.ID, true)
-	if !ok {
-		return 0, false
-	}
-	pickup := st.Regulation.PartPickupMin
-	if pickup <= 0 {
-		pickup = 0.5
-	}
-	eta := v1DriveLegMinutes(st, d1, t1) + v1DriveLegMinutes(st, d2, t2) + pickup
+	eta := minutes + v1PickupMinutes(st)
 	return math.Round(eta*10) / 10, true
 }
 
