@@ -66,6 +66,11 @@ type Options struct {
 	MaxRooms  int
 	Now       func() time.Time
 	IsRevoked func(jti, sid string) bool
+	// OnSessionOpen/OnSessionClose feed the HTTP session registry
+	// (server/app.mjs:1748,1785): a socket changes activeSockets and the
+	// ONLINE/IDLE transition. They are nil in hub-only tests.
+	OnSessionOpen  func(claims auth.Claims)
+	OnSessionClose func(sid string)
 	// OnClose runs after a room is marked closed but before its clock stops, so
 	// the integration layer can persist the final snapshot and archive summary
 	// (Node rooms.close does this in server/rooms.mjs:127-142).
@@ -191,6 +196,12 @@ func RegisterWSWith(mux *http.ServeMux, rooms *RoomManager, secret []byte, opts 
 		limit := o.SmallPayload
 		var dropped int
 		var dropSince time.Time
+		sessionSID := ""
+		defer func() {
+			if sessionSID != "" && o.OnSessionClose != nil {
+				o.OnSessionClose(sessionSID)
+			}
+		}()
 
 		for {
 			_, raw, err := c.ws.ReadMessage()
@@ -240,6 +251,10 @@ func RegisterWSWith(mux *http.ServeMux, rooms *RoomManager, secret []byte, opts 
 				}
 				c.role.Store(claims.Role)
 				c.setIdentity(claims)
+				sessionSID = claims.SID
+				if sessionSID != "" && o.OnSessionOpen != nil {
+					o.OnSessionOpen(claims)
+				}
 				c.mu.Lock()
 				c.room = room
 				c.mu.Unlock()

@@ -571,7 +571,7 @@ func (d *deps) docsUI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><title>LineOps API</title></head><body><h1>LineOps API</h1><p><a href="/api/openapi.json">OpenAPI JSON</a></p></body></html>`)
+	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><title>LineOps API</title><link rel="stylesheet" href="./docs/swagger-ui.css"></head><body><h1>LineOps API</h1><div id="swagger-ui"></div><p><a href="./openapi.json">OpenAPI JSON</a></p><script src="./docs/swagger-ui-bundle.js"></script><script>SwaggerUIBundle.init({url:"./openapi.json",dom_id:"#swagger-ui"});</script></body></html>`)
 }
 
 func (d *deps) openapiJSON(w http.ResponseWriter, r *http.Request) {
@@ -579,24 +579,7 @@ func (d *deps) openapiJSON(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{
-		"openapi": "3.0.3",
-		"info":    map[string]any{"title": "LineOps API", "version": "1.0.0"},
-		"paths": map[string]any{
-			"/api/health":        map[string]any{},
-			"/api/login":         map[string]any{},
-			"/api/register":      map[string]any{},
-			"/api/refresh":       map[string]any{},
-			"/api/logout":        map[string]any{},
-			"/api/rooms":         map[string]any{},
-			"/api/v1/track":      map[string]any{},
-			"/api/v1/keys":       map[string]any{},
-			"/api/v1/webhooks":   map[string]any{},
-			"/api/v1/events":     map[string]any{},
-			"/api/v1/access":     map[string]any{},
-			"/api/ai/parse-call": map[string]any{},
-		},
-	})
+	writeJSON(w, r, http.StatusOK, d.openapiSpec())
 }
 
 func (d *deps) apkServe(w http.ResponseWriter, r *http.Request) {
