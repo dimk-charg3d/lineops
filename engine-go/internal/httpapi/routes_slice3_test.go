@@ -68,6 +68,16 @@ func TestSlice3AuthRefreshLogoutRoleV1AndCopilot(t *testing.T) {
 		t.Fatalf("incomplete login response: %s", lg.Body.String())
 	}
 
+	// /api/v1/keys + /api/v1/webhooks SSRF protection (SHIFT_LEAD: manage is lead-only)
+	kr := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", tokResp.Token, map[string]any{"name": "ext", "scopes": []string{"read"}})
+	if kr.Code != http.StatusCreated || !strings.Contains(kr.Body.String(), "lops_") {
+		t.Fatalf("v1/keys = %d: %s", kr.Code, kr.Body.String())
+	}
+	ssrf := doJSONReq(t, h, http.MethodPost, "/api/v1/webhooks", tokResp.Token, map[string]any{"url": "http://127.0.0.1:8080/hook"})
+	if ssrf.Code != http.StatusBadRequest {
+		t.Fatalf("v1/webhooks SSRF = %d, want 400", ssrf.Code)
+	}
+
 	// Role switch
 	rs := doJSONReq(t, h, http.MethodPost, "/api/role", tokResp.Token, map[string]any{"role": "DISPATCHER"})
 	if rs.Code != http.StatusOK {
@@ -91,16 +101,6 @@ func TestSlice3AuthRefreshLogoutRoleV1AndCopilot(t *testing.T) {
 	authTrack := doJSONReq(t, h, http.MethodPost, "/api/v1/track", tokResp.Token, map[string]any{"points": []any{}})
 	if authTrack.Code != http.StatusOK {
 		t.Fatalf("auth /api/v1/track = %d: %s", authTrack.Code, authTrack.Body.String())
-	}
-
-	// /api/v1/keys + /api/v1/webhooks SSRF protection
-	kr := doJSONReq(t, h, http.MethodPost, "/api/v1/keys", tokResp.Token, map[string]any{"label": "ext", "scopes": []string{"read"}})
-	if kr.Code != http.StatusOK || !strings.Contains(kr.Body.String(), "lops_") {
-		t.Fatalf("v1/keys = %d: %s", kr.Code, kr.Body.String())
-	}
-	ssrf := doJSONReq(t, h, http.MethodPost, "/api/v1/webhooks", tokResp.Token, map[string]any{"url": "http://127.0.0.1:8080/hook"})
-	if ssrf.Code != http.StatusBadRequest {
-		t.Fatalf("v1/webhooks SSRF = %d, want 400", ssrf.Code)
 	}
 
 	// LineOps Copilot without AI_API_URL returns 503 cleanly

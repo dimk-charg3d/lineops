@@ -187,17 +187,8 @@ func NewRouter(d Deps) http.Handler {
 
 	// Minimal /api/v1 contract actually used by UI/EngineerApp.
 	mux.HandleFunc("POST /api/v1/track", r.v1Track)
-	mux.HandleFunc("GET /api/v1/keys", r.v1Keys)
-	mux.HandleFunc("POST /api/v1/keys", r.v1Keys)
-	mux.HandleFunc("POST /api/v1/keys/{id}/rotate", r.v1KeyRotate)
-	mux.HandleFunc("DELETE /api/v1/keys/{id}", r.v1KeyDelete)
-	mux.HandleFunc("GET /api/v1/webhooks", r.v1Webhooks)
-	mux.HandleFunc("POST /api/v1/webhooks", r.v1Webhooks)
-	mux.HandleFunc("POST /api/v1/webhooks/{id}/test", r.v1WebhookTest)
-	mux.HandleFunc("DELETE /api/v1/webhooks/{id}", r.v1WebhookDelete)
 	mux.HandleFunc("GET /api/v1/events", r.v1Events)
-	mux.HandleFunc("GET /api/v1/access", r.v1Access)
-	mux.HandleFunc("POST /api/v1/access", r.v1Access)
+	r.registerV1Admin(mux)
 	r.registerV1Identity(mux)
 	r.registerV1Calls(mux)
 
