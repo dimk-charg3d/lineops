@@ -279,6 +279,7 @@ func (d *deps) access(w http.ResponseWriter, r *http.Request) (auth.Claims, bool
 		writeError(w, r, http.StatusUnauthorized, "unauthorized")
 		return auth.Claims{}, false
 	}
+	d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 	return claims, true
 }
 
@@ -288,6 +289,7 @@ func (d *deps) anyAccess(w http.ResponseWriter, r *http.Request) (auth.Claims, b
 		writeError(w, r, http.StatusUnauthorized, "unauthorized")
 		return auth.Claims{}, false
 	}
+	d.v1RegisterSession(claims, clientIP(r, d.trusted), r.UserAgent(), true)
 	return claims, true
 }
 
@@ -561,6 +563,12 @@ func (d *deps) issue(c auth.Claims) (map[string]any, error) {
 	}
 	if c.DeviceID != "" {
 		out["deviceId"] = c.DeviceID
+	}
+	if d.sessions != nil {
+		// Node registers the session when tokens are issued (app.mjs:387).
+		session := c
+		session.SID = sid
+		d.v1RegisterSession(session, "", "", false)
 	}
 	if c.WorkerID != "" {
 		out["workerId"] = c.WorkerID
