@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
+	"github.com/gorilla/websocket"
 )
 
 // adminLogin starts a SHIFT_LEAD desk session on an open stand and returns the
@@ -23,6 +24,12 @@ func adminLogin(t *testing.T, h http.Handler) (string, string) {
 
 func adminLoginAs(t *testing.T, h http.Handler, login, password string) (string, string, string) {
 	t.Helper()
+	token, _, room, sid := adminLoginDetails(t, h, login, password)
+	return token, room, sid
+}
+
+func adminLoginDetails(t *testing.T, h http.Handler, login, password string) (string, string, string, string) {
+	t.Helper()
 	rec := doJSONReq(t, h, http.MethodPost, "/api/login", "", map[string]any{
 		"login": login, "password": password,
 	})
@@ -30,17 +37,18 @@ func adminLoginAs(t *testing.T, h http.Handler, login, password string) (string,
 		t.Fatalf("login %s = %d: %s", login, rec.Code, rec.Body.String())
 	}
 	var out struct {
-		Token string `json:"token"`
-		Room  string `json:"room"`
-		SID   string `json:"sid"`
+		Token        string `json:"token"`
+		RefreshToken string `json:"refreshToken"`
+		Room         string `json:"room"`
+		SID          string `json:"sid"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode login: %v", err)
 	}
-	if out.Token == "" || out.Room == "" || out.SID == "" {
+	if out.Token == "" || out.RefreshToken == "" || out.Room == "" || out.SID == "" {
 		t.Fatalf("incomplete login: %s", rec.Body.String())
 	}
-	return out.Token, out.Room, out.SID
+	return out.Token, out.RefreshToken, out.Room, out.SID
 }
 
 func adminDecode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
@@ -50,6 +58,58 @@ func adminDecode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 		t.Fatalf("decode %s: %v", rec.Body.String(), err)
 	}
 	return out
+}
+
+// adminWSDial authenticates a WebSocket like the UI does: upgrade, send auth,
+// wait for the ready frame.
+func adminWSDial(t *testing.T, srv *httptest.Server, token string) *websocket.Conn {
+	t.Helper()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	if err := conn.WriteJSON(map[string]any{"t": "auth", "token": token}); err != nil {
+		conn.Close()
+		t.Fatalf("ws auth: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, msg, err := conn.ReadMessage()
+	if err != nil || !strings.Contains(string(msg), "ready") {
+		conn.Close()
+		t.Fatalf("ws ready = %q, err %v", msg, err)
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	return conn
+}
+
+// adminWSExpectClosed reads frames until the server closes and asserts the
+// close code, which is what a revoked session must do.
+func adminWSExpectClosed(t *testing.T, conn *websocket.Conn, code int) {
+	t.Helper()
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for i := 0; i < 4; i++ {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			if !websocket.IsCloseError(err, code) {
+				t.Fatalf("ws close = %v, want code %d", err, code)
+			}
+			return
+		}
+	}
+	t.Fatalf("ws was not closed with %d", code)
+}
+
+func adminSessionStatus(t *testing.T, body map[string]any, sid string) map[string]any {
+	t.Helper()
+	sessions, _ := body["sessions"].([]any)
+	for _, raw := range sessions {
+		item, _ := raw.(map[string]any)
+		if item["sid"] == sid {
+			return item
+		}
+	}
+	return nil
 }
 
 func adminKeyHash(t *testing.T, deps Deps, id string) string {
@@ -74,9 +134,11 @@ func adminKeyHash(t *testing.T, deps Deps, id string) string {
 func TestV1AdminRoutes(t *testing.T) {
 	deps := testDeps(t)
 	deps.Runtime = RuntimeConfig{Registration: true, Docs: true, OpenStand: true}
+	deps.LoginLimit = 200 // the registry subtests log in many users
 	for _, user := range []struct{ login, password, role string }{
 		{"disp", "pw-disp", "DISPATCHER"},
 		{"alice", "pw-alice", "SHIFT_LEAD"},
+		{"bob", "pw-bob", "SHIFT_LEAD"},
 	} {
 		hash, err := auth.HashPassword(user.password)
 		if err != nil {
@@ -537,6 +599,99 @@ func TestV1AdminRoutes(t *testing.T) {
 		}
 	})
 
+	t.Run("refresh and role switch keep one live session", func(t *testing.T) {
+		bobToken, bobRefresh, bobRoom, bobSID := adminLoginDetails(t, h, "bob", "pw-bob")
+
+		refreshed := doJSONReq(t, h, http.MethodPost, "/api/refresh", "", map[string]any{"refreshToken": bobRefresh})
+		if refreshed.Code != http.StatusOK {
+			t.Fatalf("refresh = %d: %s", refreshed.Code, refreshed.Body.String())
+		}
+		refreshedBody := adminDecode(t, refreshed)
+		if refreshedBody["sid"] != bobSID {
+			t.Fatalf("refresh sid = %v, want carried %s", refreshedBody["sid"], bobSID)
+		}
+		bobToken, _ = refreshedBody["token"].(string)
+		if bobToken == "" {
+			t.Fatalf("refresh token missing: %v", refreshedBody)
+		}
+
+		switched := doJSONReq(t, h, http.MethodPost, "/api/role", bobToken, map[string]any{"role": "DISPATCHER"})
+		if switched.Code != http.StatusOK {
+			t.Fatalf("role switch = %d: %s", switched.Code, switched.Body.String())
+		}
+		switchedBody := adminDecode(t, switched)
+		if switchedBody["sid"] != bobSID {
+			t.Fatalf("role-switch sid = %v, want carried %s", switchedBody["sid"], bobSID)
+		}
+
+		sessions := adminDecode(t, doJSONReq(t, h, http.MethodGet, "/api/v1/sessions", token, nil))
+		count := 0
+		var found map[string]any
+		for _, raw := range sessions["sessions"].([]any) {
+			item, _ := raw.(map[string]any)
+			if item["login"] == "bob" {
+				count++
+				found = item
+			}
+		}
+		if count != 1 {
+			t.Fatalf("bob sessions = %d, want one entry after refresh/role switch: %v", count, sessions["sessions"])
+		}
+		if found["sid"] != bobSID || found["room"] != bobRoom || found["role"] != "DISPATCHER" || found["status"] == "REVOKED" {
+			t.Fatalf("bob registry entry = %v", found)
+		}
+	})
+
+	t.Run("logout marks REVOKED and closes other-room sockets", func(t *testing.T) {
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+		aliceToken, aliceRoom, aliceSID := adminLoginAs(t, h, "alice", "pw-alice")
+		if aliceRoom == "" {
+			t.Fatal("alice room missing")
+		}
+		conn := adminWSDial(t, srv, aliceToken)
+
+		// The logout comes from alice's own token, but the registry/status must
+		// still end up REVOKED for every /api/v1/sessions reader.
+		if rec := doJSONReq(t, h, http.MethodPost, "/api/logout", aliceToken, nil); rec.Code != http.StatusOK {
+			t.Fatalf("logout = %d: %s", rec.Code, rec.Body.String())
+		}
+		if me := doJSONReq(t, h, http.MethodGet, "/api/v1/me", aliceToken, nil); me.Code != http.StatusUnauthorized {
+			t.Fatalf("token after logout = %d, want 401", me.Code)
+		}
+		sessions := adminDecode(t, doJSONReq(t, h, http.MethodGet, "/api/v1/sessions", token, nil))
+		entry := adminSessionStatus(t, sessions, aliceSID)
+		if entry == nil || entry["status"] != "REVOKED" || entry["isOnline"] != false {
+			t.Fatalf("logout session = %v, want REVOKED", entry)
+		}
+		adminWSExpectClosed(t, conn, 4003)
+	})
+
+	t.Run("desk revoke marks REVOKED and closes other-room sockets", func(t *testing.T) {
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+		aliceToken, _, aliceSID := adminLoginAs(t, h, "alice", "pw-alice")
+		conn := adminWSDial(t, srv, aliceToken)
+
+		// Chief sits in another shift and revokes alice's sid over the desk API.
+		revoke := doJSONReq(t, h, http.MethodPost, "/api/sessions/revoke", token, map[string]any{"sid": aliceSID})
+		if revoke.Code != http.StatusOK {
+			t.Fatalf("desk revoke = %d: %s", revoke.Code, revoke.Body.String())
+		}
+		if got := adminDecode(t, revoke)["revokedCount"]; got != float64(1) {
+			t.Fatalf("revokedCount = %v", got)
+		}
+		if me := doJSONReq(t, h, http.MethodGet, "/api/v1/me", aliceToken, nil); me.Code != http.StatusUnauthorized {
+			t.Fatalf("token after desk revoke = %d, want 401", me.Code)
+		}
+		sessions := adminDecode(t, doJSONReq(t, h, http.MethodGet, "/api/v1/sessions", token, nil))
+		entry := adminSessionStatus(t, sessions, aliceSID)
+		if entry == nil || entry["status"] != "REVOKED" {
+			t.Fatalf("desk revoke session = %v, want REVOKED", entry)
+		}
+		adminWSExpectClosed(t, conn, 4003)
+	})
+
 	t.Run("delete key", func(t *testing.T) {
 		rec := doJSONReq(t, h, http.MethodDelete, "/api/v1/keys/"+keyID, token, nil)
 		if rec.Code != http.StatusOK {
@@ -593,8 +748,12 @@ func TestV1AdminRoutes(t *testing.T) {
 		for _, methods := range spec.Paths {
 			ops += len(methods)
 		}
-		if want := len(inv.API) + len(inv.V1); ops != want {
-			t.Fatalf("spec operations = %d, want %d (the inventory)", ops, want)
+		want := len(inv.API) + len(inv.V1)
+		if _, documented := spec.Paths["/healthz"]; documented {
+			want++ // /healthz is registered outside app.mjs's route table
+		}
+		if ops != want {
+			t.Fatalf("spec operations = %d, want %d (the inventory plus /healthz)", ops, want)
 		}
 		for _, route := range inv.V1 {
 			parts := strings.SplitN(route, " ", 2)
@@ -610,7 +769,7 @@ func TestV1AdminRoutes(t *testing.T) {
 				t.Fatalf("secured route %s has no 401 response", route)
 			}
 		}
-		for _, path := range []string{"/api/v1/keys", "/api/v1/webhooks", "/api/v1/access", "/api/v1/sessions", "/api/v1/sessions/{id}/revoke", "/api/docs"} {
+		for _, path := range []string{"/api/v1/keys", "/api/v1/webhooks", "/api/v1/access", "/api/v1/sessions", "/api/v1/sessions/{id}/revoke", "/api/docs", "/healthz"} {
 			if spec.Paths[path] == nil {
 				t.Fatalf("spec missing path %s", path)
 			}

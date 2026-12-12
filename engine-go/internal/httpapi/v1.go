@@ -78,6 +78,8 @@ func (d *deps) v1Auth(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 		parts := strings.SplitN(strings.TrimPrefix(tok, "lops_"), ".", 2)
 		if len(parts) == 2 {
 			actual := sha256.Sum256([]byte(parts[1]))
+			d.keyMu.Lock()
+			defer d.keyMu.Unlock()
 			keys := d.v1LoadKeys()
 			for i := range keys {
 				k := &keys[i]

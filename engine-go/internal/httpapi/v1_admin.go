@@ -110,6 +110,8 @@ func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
 	if !d.v1RequireScope(w, r, claims, "manage") {
 		return
 	}
+	d.keyMu.Lock()
+	defer d.keyMu.Unlock()
 	keys := d.v1LoadKeys()
 	if r.Method == http.MethodGet {
 		items := make([]map[string]any, 0, len(keys))
@@ -207,6 +209,8 @@ func (d *deps) v1KeyRotate(w http.ResponseWriter, r *http.Request) {
 	if !d.v1RequireScope(w, r, claims, "manage") {
 		return
 	}
+	d.keyMu.Lock()
+	defer d.keyMu.Unlock()
 	id := r.PathValue("id")
 	keys := d.v1LoadKeys()
 	for i := range keys {
@@ -238,6 +242,8 @@ func (d *deps) v1KeyDelete(w http.ResponseWriter, r *http.Request) {
 	if !d.v1RequireScope(w, r, claims, "manage") {
 		return
 	}
+	d.keyMu.Lock()
+	defer d.keyMu.Unlock()
 	id := r.PathValue("id")
 	keys := d.v1LoadKeys()
 	kept := make([]v1KeyRecord, 0, len(keys))
@@ -660,6 +666,19 @@ func (d *deps) openapiSpec() map[string]any {
 	}
 	for _, route := range inv.V1 {
 		add(route, true)
+	}
+	// /healthz is registered outside app.mjs's route table, so the generated
+	// inventory does not contain it; Node's own spec documents it. Add it so
+	// the Go spec has the same public liveness path.
+	if paths["/healthz"] == nil {
+		paths["/healthz"] = map[string]any{"get": map[string]any{
+			"tags": []string{"Служебное"}, "summary": "Проверка живости для контейнера",
+			"responses": map[string]any{
+				"200": map[string]any{"description": "Сервер отвечает", "content": map[string]any{
+					"text/plain": map[string]any{"schema": map[string]any{"type": "string", "example": "ok\n"}},
+				}},
+			},
+		}}
 	}
 	return map[string]any{
 		"openapi": "3.0.3",
