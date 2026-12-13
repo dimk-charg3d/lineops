@@ -117,7 +117,7 @@ func v1ApplyFaultPatchJSON(row *v1FaultRow, raw json.RawMessage) {
 		switch key {
 		case "name":
 			if s, ok := v.(string); ok {
-				if s = strings.TrimSpace(v1CleanText(s, 200)); s != "" {
+				if s = strings.TrimSpace(v1Cut(s, 200)); s != "" {
 					row.Name = s
 				}
 			}
@@ -131,7 +131,7 @@ func v1ApplyFaultPatchJSON(row *v1FaultRow, raw json.RawMessage) {
 			}
 		case "specialization":
 			if s, ok := v.(string); ok {
-				row.Specialization = v1CleanText(s, 80)
+				row.Specialization = v1Cut(s, 80)
 			}
 		case "priority":
 			if s, ok := v.(string); ok && v1FaultPriorities[s] {
@@ -168,21 +168,21 @@ func v1ApplyFaultPatchJSON(row *v1FaultRow, raw json.RawMessage) {
 			if v == nil {
 				row.Part = nil
 			} else if s, ok := v.(string); ok {
-				if s = strings.TrimSpace(v1CleanText(s, 200)); s != "" {
+				if s = strings.TrimSpace(v1Cut(s, 200)); s != "" {
 					row.Part = &engine.TaskPart{Name: s}
 				}
 			} else if m, ok := v.(map[string]any); ok {
-				if s := strings.TrimSpace(v1CleanText(v1Str(m["name"]), 200)); s != "" {
+				if s := strings.TrimSpace(v1Cut(v1Str(m["name"]), 200)); s != "" {
 					row.Part = &engine.TaskPart{Name: s}
 				}
 			}
 		case "action":
 			if s, ok := v.(string); ok {
-				row.Action = v1CleanText(s, 1000)
+				row.Action = v1Cut(s, 1000)
 			}
 		case "keywords":
 			if s, ok := v.(string); ok {
-				row.Keywords = v1CleanText(s, 500)
+				row.Keywords = v1Cut(s, 500)
 			}
 		case "hidden":
 			if b, ok := v.(bool); ok {
@@ -231,10 +231,44 @@ var v1FaultVehicleKinds = map[string]bool{
 	"OXYGEN_CART": true, "WHEEL_CHANGE_TRUCK": true, "AIR_START_UNIT": true,
 }
 
-// The shared error-text map predates the catalog routes; add the one Node
-// message they need without editing the helper file owned by another task.
+// ATA_CHAPTER_NAMES from src/constants/faultCatalog.ts:43-73:
+// filterFaults searches the Russian chapter name, not the raw ATA value.
+var v1ATANames = map[string]string{
+	"05": "Внеплановые осмотры", "21": "Кондиционирование", "22": "Автопилот",
+	"23": "Связь", "24": "Электроснабжение", "25": "Оборудование и интерьер",
+	"26": "Противопожарная защита", "27": "Управление полётом", "28": "Топливная система",
+	"29": "Гидросистема", "30": "Защита от обледенения и дождя",
+	"31": "Индикация и регистрация", "32": "Шасси", "33": "Освещение",
+	"34": "Навигация", "35": "Кислородная система", "36": "Пневмосистема",
+	"38": "Водоснабжение и удаление отходов", "49": "ВСУ", "52": "Двери",
+	"56": "Окна", "71": "Силовая установка", "72": "Двигатель",
+	"73": "Топливо и управление двигателем", "74": "Зажигание",
+	"77": "Индикация двигателя", "78": "Реверс тяги", "79": "Маслосистема двигателя",
+	"80": "Запуск двигателя",
+}
+
+// The shared error-text map predates the catalog routes; add the Node HTTP
+// messages they need without editing the helper file owned by another task.
 func init() {
 	v1NodeErrorText["fault_exists"] = "Такая позиция каталога уже есть"
+	v1NodeErrorText["unknown_request"] = "Такой заявки нет"
+}
+
+// v1Cut is v1CleanText with rune-aware truncation: Node slices JS strings by
+// UTF-16 code units, and byte slicing would split a Cyrillic code point.
+func v1Cut(v string, max int) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, v)
+	cleaned = strings.TrimSpace(cleaned)
+	runes := []rune(cleaned)
+	if len(runes) > max {
+		cleaned = string(runes[:max])
+	}
+	return cleaned
 }
 
 // v1FaultFields maps API names to core field names; only supplied fields are
@@ -286,7 +320,7 @@ func v1FaultEntryFromFields(id string, fields map[string]any) (v1FaultRow, bool)
 	if !v1FaultIDPattern.MatchString(id) {
 		return zero, false
 	}
-	name := strings.TrimSpace(v1CleanText(v1Str(fields["name"]), 200))
+	name := strings.TrimSpace(v1Cut(v1Str(fields["name"]), 200))
 	if utf8.RuneCountInString(name) < 3 {
 		return zero, false
 	}
@@ -305,7 +339,7 @@ func v1FaultEntryFromFields(id string, fields map[string]any) (v1FaultRow, bool)
 		Action:       "Проверка по замечанию, неисправность устранена.",
 		Keywords:     strings.ToLower(name),
 	}
-	if s := v1CleanText(v1Str(fields["specialization"]), 80); s != "" {
+	if s := v1Cut(v1Str(fields["specialization"]), 80); s != "" {
 		row.Specialization = s
 	}
 	if s := v1Str(fields["priority"]); v1FaultPriorities[s] {
@@ -327,18 +361,18 @@ func v1FaultEntryFromFields(id string, fields map[string]any) (v1FaultRow, bool)
 	case nil:
 		row.Part = nil
 	case string:
-		if s := strings.TrimSpace(v1CleanText(part, 200)); s != "" {
+		if s := strings.TrimSpace(v1Cut(part, 200)); s != "" {
 			row.Part = &engine.TaskPart{Name: s}
 		}
 	case map[string]any:
-		if s := strings.TrimSpace(v1CleanText(v1Str(part["name"]), 200)); s != "" {
+		if s := strings.TrimSpace(v1Cut(v1Str(part["name"]), 200)); s != "" {
 			row.Part = &engine.TaskPart{Name: s}
 		}
 	}
-	if s := v1CleanText(v1Str(fields["action"]), 1000); strings.TrimSpace(s) != "" {
+	if s := v1Cut(v1Str(fields["action"]), 1000); strings.TrimSpace(s) != "" {
 		row.Action = s
 	}
-	if s := v1CleanText(v1Str(fields["keywords"]), 500); strings.TrimSpace(s) != "" {
+	if s := v1Cut(v1Str(fields["keywords"]), 500); strings.TrimSpace(s) != "" {
 		row.Keywords = s
 	}
 	return row, true
@@ -414,8 +448,8 @@ func v1FaultSearch(rows []v1FaultRow, query string) []v1FaultRow {
 	for _, row := range rows {
 		name := v1FaultNorm(row.Name)
 		text := v1FaultNorm(strings.Join([]string{
-			row.Name, "ata", row.ATA, row.Specialization, row.Keywords,
-			row.Action, v1FaultPartName(row.Part), row.RequiredVehicle,
+			row.Name, "ata", row.ATA, v1ATANames[row.ATA], row.Specialization, row.Keywords,
+			row.Action, v1FaultPartName(row.Part), row.RequiredVehicle, v1VehicleKindLabels[row.RequiredVehicle],
 		}, " "))
 		matched := true
 		inName := 0
@@ -474,7 +508,7 @@ func (d *deps) v1FaultsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	rows := v1FaultSearch(v1FaultRows(room.Host.State()), v1CleanText(q.Get("q"), 200))
+	rows := v1FaultSearch(v1FaultRows(room.Host.State()), v1Cut(q.Get("q"), 200))
 	ata, category := q.Get("ata"), q.Get("category")
 	filtered := rows[:0]
 	for _, row := range rows {
@@ -594,38 +628,15 @@ func (d *deps) v1FaultDelete(w http.ResponseWriter, r *http.Request) {
 		d.v1Error(w, r, http.StatusNotFound, "unknown_fault", nil)
 		return
 	}
-	// Node hides a base position but deletes a custom one. REMOVE_FAULT in the
-	// Go engine always deletes the custom entry and the override, so remember
-	// the previous patch and restore it with hidden=true for base positions.
-	isBase := false
-	for _, f := range engine.BuiltinFaults() {
-		if f.ID == id {
-			isBase = true
-			break
-		}
-	}
-	previous := st.FaultCatalog.Overrides[id]
+	// REMOVE_FAULT now mirrors Node removeCatalogFault(): custom entries are
+	// dropped, base positions get a merged {hidden:true} override.
 	raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdRemoveFault), "faultId": id})
 	actor, role := d.v1ActorRole(claims, true)
 	if rejected, err := room.Host.ExecuteExternal(actor, role, raw); rejected != "" || err != nil {
 		d.v1CommandFailure(w, r, rejected, err)
 		return
 	}
-	if isBase {
-		room.Host.Engine().SetFaultOverride(id, v1FaultHiddenPatch(previous))
-	}
 	d.v1JSON(w, http.StatusOK, map[string]any{"id": id, "removed": true})
-}
-
-// v1FaultHiddenPatch merges hidden=true into an existing catalog patch.
-func v1FaultHiddenPatch(previous json.RawMessage) json.RawMessage {
-	patch := map[string]any{}
-	if len(previous) > 0 {
-		_ = json.Unmarshal(previous, &patch)
-	}
-	patch["hidden"] = true
-	raw, _ := json.Marshal(patch)
-	return raw
 }
 
 func (d *deps) v1FaultsImport(w http.ResponseWriter, r *http.Request) {
@@ -693,14 +704,16 @@ func (d *deps) v1FaultsImport(w http.ResponseWriter, r *http.Request) {
 func (d *deps) v1FaultAdd(room *hub.Room, claims auth.Claims, body map[string]any) (v1FaultRow, string, any) {
 	var zero v1FaultRow
 	id := ""
+	provided := false
 	if raw, ok := body["id"]; ok && raw != nil {
 		s, isString := raw.(string)
 		if !isString {
 			return zero, "bad_fault", nil
 		}
 		id = s
+		provided = true
 	}
-	if id == "" {
+	if !provided {
 		buf := make([]byte, 4)
 		_, _ = rand.Read(buf)
 		id = fmt.Sprintf("ext-%x", buf)
@@ -887,7 +900,7 @@ func (d *deps) v1RequestsCreate(w http.ResponseWriter, r *http.Request) {
 			d.v1Error(w, r, http.StatusBadRequest, "unknown_stand", nil)
 			return 0, nil, false
 		}
-		text := v1CleanText(v1Str(body["text"]), 500)
+		text := v1Cut(v1Str(body["text"]), 500)
 		if utf8.RuneCountInString(text) < 3 {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_text", nil)
 			return 0, nil, false
@@ -897,17 +910,17 @@ func (d *deps) v1RequestsCreate(w http.ResponseWriter, r *http.Request) {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_source", nil)
 			return 0, nil, false
 		}
-		tail := v1CleanText(v1Str(body["tail"]), 12)
+		tail := v1Cut(v1Str(body["tail"]), 12)
 		if tail != "" && !v1RequestTail.MatchString(tail) {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_tail", nil)
 			return 0, nil, false
 		}
-		reporter := v1CleanText(v1Str(body["reporter"]), 60)
-		flight := v1CleanText(v1Str(body["flight"]), 12)
+		reporter := v1Cut(v1Str(body["reporter"]), 60)
+		flight := v1Cut(v1Str(body["flight"]), 12)
 
 		// externalRef is the caller's own request id: deriving the LineOps id
 		// from it makes a retry return the same request without server memory.
-		ref := v1CleanText(v1Str(body["externalRef"]), 80)
+		ref := v1Cut(v1Str(body["externalRef"]), 80)
 		id := ""
 		if ref != "" {
 			sum := sha256.Sum256([]byte(ref))
@@ -1018,7 +1031,7 @@ func (d *deps) v1RequestAccept(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, false
 		}
 		task.RequestID = req.ID
-		if ref := v1CleanText(v1Str(body["externalRef"]), 80); ref != "" {
+		if ref := v1Cut(v1Str(body["externalRef"]), 80); ref != "" {
 			task.ExternalRef = ref
 		}
 		raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdCreateCall), "task": task})
@@ -1028,13 +1041,12 @@ func (d *deps) v1RequestAccept(w http.ResponseWriter, r *http.Request) {
 			if rejected != "" {
 				d.v1Error(w, r, v1CommandStatus(rejected), rejected, nil)
 			} else {
-				d.v1Error(w, r, http.StatusBadRequest, "engine_error", nil)
+				d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
 			}
 			return 0, nil, false
 		}
-		// CREATE_CALL carries requestId, but the Go command has no request
-		// side effect; mark the request accepted in the engine like Node.
-		room.Host.Engine().AcceptRequest(req.ID, task.ID)
+		// CmdCreateCall marks task.RequestID ACCEPTED inside the same engine
+		// dispatch, so this snapshot already has both the call and the decision.
 		next := room.Host.State()
 		created := v1FindTask(next, task.ID)
 		if created == nil {
@@ -1059,20 +1071,9 @@ func (d *deps) v1RequestReject(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, false
 		}
 		id := r.PathValue("id")
-		found := false
-		for _, req := range room.Host.State().Requests {
-			if req.ID == id {
-				found = true
-				break
-			}
-		}
-		if !found {
-			d.v1Error(w, r, http.StatusNotFound, "unknown_request", nil)
-			return 0, nil, false
-		}
 		raw, _ := json.Marshal(map[string]any{
 			"type": string(engine.CmdRejectRequest), "requestId": id,
-			"reason": v1CleanText(v1Str(body["reason"]), 200),
+			"reason": v1Cut(v1Str(body["reason"]), 200),
 		})
 		actor, role := d.v1ActorRole(claims, false)
 		rejected, err := room.Host.ExecuteExternal(actor, role, raw)
@@ -1081,7 +1082,7 @@ func (d *deps) v1RequestReject(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, false
 		}
 		if err != nil {
-			d.v1Error(w, r, http.StatusBadRequest, "engine_error", nil)
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
 			return 0, nil, false
 		}
 		next := room.Host.State()
