@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
-	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 )
 
 type apiKeyRecord struct {
@@ -87,76 +86,11 @@ func (d *deps) v1Auth(w http.ResponseWriter, r *http.Request, allowAPIKey bool) 
 	return auth.Claims{}, false
 }
 
-// POST /api/v1/track — strictly authenticated GPS batch endpoint; no silent
-// SHIFT_LEAD room creation and no fake vehicle guessing.
+// POST /api/v1/track — Node's agent track contract plus the legacy
+// workerId/points shape. The handler lives with the workers group so the GPS
+// write goes through the journaled external-command path.
 func (d *deps) v1Track(w http.ResponseWriter, r *http.Request) {
-	claims, ok := d.v1Auth(w, r, true)
-	if !ok {
-		return
-	}
-	roomCode := claims.Room
-	if roomCode == "" {
-		roomCode = strings.ToUpper(strings.TrimSpace(r.Header.Get("x-room")))
-	}
-	room, ok := d.Rooms.Get(roomCode)
-	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "bad_json")
-		return
-	}
-	var body struct {
-		WorkerID string `json:"workerId"`
-		Points   []struct {
-			WorkerID  string   `json:"workerId"`
-			X         *float64 `json:"x"`
-			Y         *float64 `json:"y"`
-			Lat       *float64 `json:"lat"`
-			Lon       *float64 `json:"lon"`
-			AccuracyM float64  `json:"accuracyM"`
-			Relative  bool     `json:"relative"`
-			AtMs      *int64   `json:"atMs"`
-		} `json:"points"`
-	}
-	if json.Unmarshal(raw, &body) != nil {
-		writeError(w, r, http.StatusBadRequest, "bad_json")
-		return
-	}
-
-	applied := 0
-	for _, pt := range body.Points {
-		wid := pt.WorkerID
-		if wid == "" {
-			wid = body.WorkerID
-		}
-		if wid == "" {
-			wid = claims.WorkerID
-		}
-		if wid == "" {
-			continue
-		}
-		var x, y float64
-		if pt.X != nil && pt.Y != nil {
-			x, y = *pt.X, *pt.Y
-		} else if pt.Lat != nil && pt.Lon != nil {
-			mapped := engine.LatLonToVDNKHMap(*pt.Lat, *pt.Lon)
-			x, y = mapped.X, mapped.Y
-		} else {
-			continue
-		}
-		cmdRaw, _ := json.Marshal(map[string]any{
-			"type": engine.CmdGPSFix, "workerId": wid,
-			"x": x, "y": y, "accuracyM": pt.AccuracyM,
-			"relative": pt.Relative, "atMs": pt.AtMs,
-		})
-		if room.Host.DispatchJSON(cmdRaw) == nil {
-			applied++
-		}
-	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "applied": applied})
+	d.v1TrackUnified(w, r)
 }
 
 func (d *deps) v1Keys(w http.ResponseWriter, r *http.Request) {
