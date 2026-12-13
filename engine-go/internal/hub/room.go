@@ -695,6 +695,17 @@ func validateExternalCommand(cmd engine.Command) string {
 			}
 		}
 		return ""
+	case engine.CmdRejectRequest:
+		// Node #validate: requestId and non-empty reason are required; whether
+		// the request is still NEW is checked by the engine (unknown_request).
+		var p struct {
+			RequestID string `json:"requestId"`
+			Reason    string `json:"reason"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil || p.RequestID == "" || strings.TrimSpace(p.Reason) == "" {
+			return "bad_command"
+		}
+		return ""
 	default:
 		return ""
 	}

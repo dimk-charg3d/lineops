@@ -189,6 +189,14 @@ func (e *Engine) State() State {
 	st.Phantoms = cloneSlice(st.Phantoms)
 	st.Requests = cloneSlice(st.Requests)
 	st.CustomFaults = cloneSlice(st.CustomFaults)
+	st.FaultCatalog.Custom = cloneSlice(st.FaultCatalog.Custom)
+	if st.FaultCatalog.Overrides != nil {
+		overrides := make(map[string]json.RawMessage, len(st.FaultCatalog.Overrides))
+		for id, raw := range st.FaultCatalog.Overrides {
+			overrides[id] = append(json.RawMessage(nil), raw...)
+		}
+		st.FaultCatalog.Overrides = overrides
+	}
 	return st
 }
 
