@@ -1096,7 +1096,7 @@ func TestV1CallsContract(t *testing.T) {
 		if out["waitingReason"] != "Стоянка закрыта для проверки" {
 			t.Fatalf("closed preview reason = %v", out["waitingReason"])
 		}
-		v1Dispatch(t, regRoom, `{"type":"CLEAR_CLOSURE","id":"CL-0001"}`)
+		v1Dispatch(t, regRoom, `{"type":"CLEAR_CLOSURE","id":"CL-1"}`)
 	})
 
 	t.Run("assign guards", func(t *testing.T) {

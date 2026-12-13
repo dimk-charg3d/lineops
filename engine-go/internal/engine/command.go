@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -284,17 +285,18 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 
 	case CmdGPSFix:
 		p, err := decodePayload[struct {
-			WorkerID  string  `json:"workerId"`
-			X         float64 `json:"x"`
-			Y         float64 `json:"y"`
-			AccuracyM float64 `json:"accuracyM"`
-			Relative  bool    `json:"relative"`
-			AtMs      *int64  `json:"atMs"`
+			WorkerID   string  `json:"workerId"`
+			X          float64 `json:"x"`
+			Y          float64 `json:"y"`
+			AccuracyM  float64 `json:"accuracyM"`
+			Relative   bool    `json:"relative"`
+			AtMs       *int64  `json:"atMs"`
+			AllowStale bool    `json:"allowStale"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		return e.applyGPSFix(p.WorkerID, p.X, p.Y, p.AccuracyM, p.Relative, p.AtMs)
+		return e.applyGPSFix(p.WorkerID, p.X, p.Y, p.AccuracyM, p.Relative, p.AtMs, p.AllowStale)
 
 	case CmdGPSClear:
 		p, err := decodePayload[struct {
@@ -419,7 +421,11 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			return CommandError("bad_worker")
 		}
 		if w.ID == "" {
-			w.ID = e.nextID("w")
+			id, err := e.nextHireID(w.CategoryCode)
+			if err != nil {
+				return err
+			}
+			w.ID = id
 		}
 		if w.Status == "" {
 			w.Status = "FREE_STATIONARY"
@@ -453,8 +459,8 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if idx < 0 {
 			return CommandError("unknown_worker")
 		}
-		if s.Workers[idx].CurrentTaskID != "" {
-			return CommandError("forbidden")
+		if !canRemoveWorker(&s.Workers[idx]) {
+			return nil
 		}
 		s.Workers = append(s.Workers[:idx], s.Workers[idx+1:]...)
 		e.touch()
@@ -470,25 +476,42 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if p.ID == "" || p.X < 0 || p.X > 100 || p.Y < 0 || p.Y > 100 || strings.TrimSpace(p.AircraftType) == "" {
+		if p.ID == "" || p.X < 0 || p.X > 100 || p.Y < 0 || p.Y > 100 {
 			return CommandError("bad_phantom")
 		}
-		zone := "APRON"
-		onRunway := e.isOnRunway(p.X, p.Y)
-		if onRunway {
-			zone = "RUNWAY"
+		if len(s.Phantoms) >= 20 {
+			replaced := false
+			for i := range s.Phantoms {
+				if s.Phantoms[i].ID == p.ID {
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				return CommandError("bad_phantom")
+			}
+		}
+		place := CustomOffStandPlace()
+		if s.AirfieldMode == "SVO" {
+			place = ClassifySVOPlace(p.X, p.Y)
+		}
+		complex := "SOUTH"
+		if p.Y < 47.37 {
+			complex = "NORTH"
 		}
 		st := Stand{
 			ID:           p.ID,
-			Label:        p.ID,
-			Complex:      "REMOTE",
+			Label:        place.Label,
+			Complex:      complex,
 			X:            p.X,
 			Y:            p.Y,
 			AircraftType: p.AircraftType,
 			OffStand: &OffStandInfo{
-				Zone:      zone,
-				Label:     p.ID,
-				Clearance: !onRunway,
+				Zone:      place.Zone,
+				Ref:       place.Ref,
+				Label:     place.Label,
+				Heading:   place.Heading,
+				Clearance: place.Clearance,
 			},
 		}
 		replaced := false
@@ -860,19 +883,56 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 
 	case CmdAddClosure:
 		p, err := decodePayload[struct {
-			Kind        string   `json:"kind"`
-			Targets     []string `json:"targets"`
-			Label       string   `json:"label"`
-			Reason      string   `json:"reason"`
-			DurationMin *float64 `json:"durationMin"`
-			For         string   `json:"for"`
-			Source      string   `json:"source"`
+			Kind         string          `json:"kind"`
+			Targets      []string        `json:"targets"`
+			Label        string          `json:"label"`
+			Reason       string          `json:"reason"`
+			DurationMin  *float64        `json:"durationMin"`
+			For          string          `json:"for"`
+			Source       string          `json:"source"`
+			SourceDetail json.RawMessage `json:"sourceDetail"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		if len(s.Closures) >= 50 {
+		if len(s.Closures) >= 100 {
 			return CommandError("too_many_closures")
+		}
+		if p.Kind == "STAND" {
+			for _, target := range p.Targets {
+				if _, ok := e.findStand(target); !ok {
+					return CommandError("unknown_stand")
+				}
+			}
+		}
+		who := p.For
+		if p.Kind == "STAND" || who == "" {
+			who = "ALL"
+		}
+		held := map[string]bool{}
+		for _, existing := range s.Closures {
+			if existing.Kind != p.Kind {
+				continue
+			}
+			existingFor := existing.For
+			if existingFor == "" {
+				existingFor = "ALL"
+			}
+			if existingFor != "ALL" && existingFor != who {
+				continue
+			}
+			for _, target := range existing.Targets {
+				held[target] = true
+			}
+		}
+		targets := make([]string, 0, len(p.Targets))
+		for _, target := range p.Targets {
+			if !held[target] {
+				targets = append(targets, target)
+			}
+		}
+		if len(targets) == 0 {
+			return nil
 		}
 		e.closureSeq++
 		var until *float64
@@ -880,17 +940,21 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			u := s.SimClockSec + *p.DurationMin*60.0
 			until = &u
 		}
-		s.Closures = append(s.Closures, Closure{
-			ID:          fmt.Sprintf("CL-%04d", e.closureSeq),
+		closure := Closure{
+			ID:          fmt.Sprintf("CL-%d", e.closureSeq),
 			Kind:        p.Kind,
-			Targets:     append([]string(nil), p.Targets...),
-			For:         p.For,
+			Targets:     targets,
+			For:         who,
 			Label:       p.Label,
 			Reason:      p.Reason,
 			FromSimSec:  s.SimClockSec,
 			UntilSimSec: until,
 			Source:      p.Source,
-		})
+		}
+		if len(p.SourceDetail) > 0 && string(p.SourceDetail) != "null" {
+			closure.SourceDetail = append(json.RawMessage(nil), p.SourceDetail...)
+		}
+		s.Closures = append(s.Closures, closure)
 		e.touch()
 		return nil
 
@@ -1109,6 +1173,34 @@ func (e *Engine) findWorker(id string) *Worker {
 		}
 	}
 	return nil
+}
+
+// nextHireID is nextWorkerId() from src/engine/roster.ts:83-89: hired staff
+// take w-<category>-51..99, which generated shifts never use.
+func (e *Engine) nextHireID(category string) (string, error) {
+	prefix := "w-" + strings.ToLower(category) + "-"
+	used := map[string]bool{}
+	for _, w := range e.snapshot.State.Workers {
+		used[w.ID] = true
+	}
+	for n := 51; n <= 99; n++ {
+		id := prefix + strconv.Itoa(n)
+		if !used[id] {
+			return id, nil
+		}
+	}
+	return "", CommandError("bad_worker")
+}
+
+// canRemoveWorker is canRemove() from src/engine/roster.ts:140-142.
+func canRemoveWorker(w *Worker) bool {
+	if w.CurrentTaskID != "" {
+		return false
+	}
+	if w.AwaitingAck != nil && *w.AwaitingAck {
+		return false
+	}
+	return w.Status == "FREE_STATIONARY" || w.Status == "FREE_PATROLLING"
 }
 
 func (e *Engine) createCall(task OtoTask, auto bool) error {
@@ -1559,6 +1651,27 @@ func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
 		case "vehicle":
 			if s, ok := v.(string); ok {
 				w.Vehicle = s
+			}
+		case "employeeNumber":
+			if s, ok := v.(string); ok {
+				w.EmployeeNumber = s
+			}
+		case "externalAck":
+			if b, ok := v.(bool); ok {
+				value := b
+				w.ExternalAck = &value
+			}
+		case "ratings":
+			// Node stores whatever the caller sent, but the typed Go state can
+			// only hold an aircraft-rating array. Non-arrays are accepted and
+			// leave the rating untouched.
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return CommandError("bad_worker_update")
+			}
+			var ratings []AircraftRating
+			if json.Unmarshal(raw, &ratings) == nil {
+				w.Ratings = &ratings
 			}
 		case "offShift":
 			if b, ok := v.(bool); ok {
