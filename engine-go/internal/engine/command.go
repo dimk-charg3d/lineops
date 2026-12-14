@@ -1217,7 +1217,7 @@ func validAircraftRatings(ratings []AircraftRating) bool {
 		return false
 	}
 	for _, rating := range ratings {
-		if len(rating.AircraftTypes) > 20 {
+		if rating.AircraftTypes == nil || len(rating.AircraftTypes) > 20 {
 			return false
 		}
 		for _, aircraftType := range rating.AircraftTypes {
@@ -1651,45 +1651,66 @@ func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
 	if w == nil {
 		return CommandError("unknown_worker")
 	}
+	// Node validates the whole updates object before applying it. Work on a
+	// copy so a rejected field never leaves earlier fields partially applied.
+	next := *w
 	for k, v := range updates {
 		switch k {
 		case "name":
-			if s, ok := v.(string); ok {
-				w.Name = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.Name = s
 		case "fullName":
-			if s, ok := v.(string); ok {
-				w.FullName = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.FullName = s
 		case "position":
-			if s, ok := v.(string); ok {
-				w.Position = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.Position = s
 		case "phone":
-			if s, ok := v.(string); ok {
-				w.Phone = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.Phone = s
 		case "categoryCode":
-			if s, ok := v.(string); ok {
-				w.CategoryCode = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.CategoryCode = s
 		case "baseId":
-			if s, ok := v.(string); ok {
-				w.BaseID = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.BaseID = s
 		case "vehicle":
-			if s, ok := v.(string); ok {
-				w.Vehicle = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.Vehicle = s
 		case "employeeNumber":
-			if s, ok := v.(string); ok {
-				w.EmployeeNumber = s
+			s, ok := v.(string)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.EmployeeNumber = s
 		case "externalAck":
-			if b, ok := v.(bool); ok {
-				value := b
-				w.ExternalAck = &value
+			b, ok := v.(bool)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			value := b
+			next.ExternalAck = &value
 		case "ratings":
 			raw, err := json.Marshal(v)
 			if err != nil {
@@ -1699,15 +1720,18 @@ func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
 			if json.Unmarshal(raw, &ratings) != nil || !validAircraftRatings(ratings) {
 				return CommandError("bad_worker_update")
 			}
-			w.Ratings = &ratings
+			next.Ratings = &ratings
 		case "offShift":
-			if b, ok := v.(bool); ok {
-				w.OffShift = &b
+			b, ok := v.(bool)
+			if !ok {
+				return CommandError("bad_worker_update")
 			}
+			next.OffShift = &b
 		default:
 			return CommandError("bad_worker_update")
 		}
 	}
+	*w = next
 	e.touch()
 	return nil
 }
