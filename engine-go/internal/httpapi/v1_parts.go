@@ -29,33 +29,6 @@ func (d *deps) registerV1Parts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/parts/stock/movements", d.v1PartsStockMovements)
 }
 
-// v1PartsErrorText covers the parts codes that the shared v1NodeErrorText map
-// does not yet carry; every other code falls back to that helper.
-var v1PartsErrorText = map[string]string{
-	"bad_stock":         "items: непустой список до 500 позиций",
-	"bad_movements":     "items: непустой список до 500 движений",
-	"unknown_shuttle":   "Такого шаттла нет",
-	"unknown_part":      "Такой детали нет в номенклатуре смены",
-	"bad_part_number":   "Каталожный номер: 1–40 знаков, латиница, цифры, точка, дефис, косая черта",
-	"part_number_taken": "Этот каталожный номер уже закреплён за другой деталью",
-}
-
-func (d *deps) v1PartsError(w http.ResponseWriter, r *http.Request, status int, code string, detail any) {
-	message := v1PartsErrorText[code]
-	if message == "" {
-		message = v1ErrorText(code)
-	}
-	body := map[string]any{
-		"error":     code,
-		"message":   message,
-		"requestId": requestID(r),
-	}
-	if detail != nil {
-		body["detail"] = detail
-	}
-	d.v1JSON(w, status, body)
-}
-
 type v1PartStoreQty struct {
 	ID       string  `json:"id"`
 	Label    string  `json:"label"`
@@ -264,17 +237,31 @@ func (d *deps) v1PartItemByKey(room *hub.Room, key string) *v1PartItemView {
 	return nil
 }
 
-// v1CourierPhase ports courierPhase(). The Go courier has no loadAtIndex, so a
-// loaded, non-idle shuttle is reported as heading to the store (the loading
-// stop cannot be reconstructed without that field).
+// v1CourierPhase is courierPhase() from partsLogistics.ts:192-197. A shuttle
+// that has started loading is reported as LOADING, not TO_STORE.
 func v1CourierPhase(c engine.Courier) string {
 	if c.Status == "IDLE" || c.Status == "RETURNING" {
 		return c.Status
 	}
-	if c.LoadSecRemaining != nil && *c.LoadSecRemaining > 0 {
+	load := 0.0
+	if c.LoadSecRemaining != nil {
+		load = *c.LoadSecRemaining
+	}
+	if load <= 0 {
+		return "TO_STAND"
+	}
+	idx := 0
+	if c.CurrentSegmentIndex != nil {
+		idx = *c.CurrentSegmentIndex
+	}
+	loadAt := 0
+	if c.LoadAtIndex != nil {
+		loadAt = *c.LoadAtIndex
+	}
+	if idx < loadAt {
 		return "TO_STORE"
 	}
-	return "TO_STAND"
+	return "LOADING"
 }
 
 func (d *deps) v1ShuttleViews(st engine.State) []map[string]any {
@@ -282,10 +269,6 @@ func (d *deps) v1ShuttleViews(st engine.State) []map[string]any {
 	labels := map[string]string{}
 	for _, s := range stores {
 		labels[s.ID] = s.Label
-	}
-	tasks := map[string]engine.OtoTask{}
-	for _, t := range st.Tasks {
-		tasks[t.ID] = t
 	}
 	out := make([]map[string]any, 0, len(st.Couriers))
 	for _, c := range st.Couriers {
@@ -301,10 +284,10 @@ func (d *deps) v1ShuttleViews(st engine.State) []map[string]any {
 			"id": c.ID, "label": c.Label, "state": v1CourierPhase(c),
 			"homeStore": home, "callId": callID,
 		}
-		if t, ok := tasks[c.TaskID]; ok && t.PartPlan != nil {
+		if c.Cargo != nil {
 			row["cargo"] = map[string]any{
-				"part":  t.PartPlan.PartName,
-				"stand": shortStandLabel(t.StandLabel),
+				"part":  c.Cargo.PartName,
+				"stand": shortStandLabel(c.Cargo.StandLabel),
 			}
 		}
 		if geo := v1MapToGeo(st, c.X, c.Y); geo != nil {
@@ -344,7 +327,7 @@ func (d *deps) v1DeliveryView(st engine.State, t engine.OtoTask, clock v1Clock, 
 	if p.CarrierWorkerID != "" {
 		out["carriedBy"] = p.CarrierWorkerID
 	}
-	if !p.Delivered {
+	if !p.Delivered && p.PlannedAtValid {
 		out["etaAt"] = clock.iso(p.PlannedAtSimSec + p.PartEtaMin*60)
 	}
 	if p.AlternativeEtaMin != nil {
@@ -394,8 +377,12 @@ func (d *deps) v1PartsOverview(w http.ResponseWriter, r *http.Request) {
 		deliveries = append(deliveries, d.v1DeliveryView(st, t, clock, numbers))
 	}
 
+	stores := make([]map[string]any, 0)
+	for _, store := range v1PartsStores(st) {
+		stores = append(stores, map[string]any{"id": store.ID, "label": store.Label})
+	}
 	d.v1JSON(w, http.StatusOK, map[string]any{
-		"stores":     v1PartsStores(st),
+		"stores":     stores,
 		"items":      d.v1PartItems(room),
 		"shuttles":   d.v1ShuttleViews(st),
 		"deliveries": deliveries,
@@ -462,7 +449,7 @@ func (d *deps) v1PartsItems(w http.ResponseWriter, r *http.Request) {
 	store := q.Get("store")
 	inStock := q.Get("inStock")
 	if inStock != "" && inStock != "true" && inStock != "false" {
-		d.v1PartsError(w, r, http.StatusBadRequest, "bad_query", "inStock")
+		d.v1Error(w, r, http.StatusBadRequest, "bad_query", "inStock")
 		return
 	}
 	items := d.v1PartItems(room)
@@ -524,7 +511,7 @@ func (d *deps) v1PartsItemGet(w http.ResponseWriter, r *http.Request) {
 	}
 	item := d.v1PartItemByKey(room, r.PathValue("part"))
 	if item == nil {
-		d.v1PartsError(w, r, http.StatusNotFound, "unknown_part", nil)
+		d.v1Error(w, r, http.StatusNotFound, "unknown_part", nil)
 		return
 	}
 	d.v1JSON(w, http.StatusOK, item)
@@ -550,19 +537,19 @@ func (d *deps) v1PartsItemPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	item := d.v1PartItemByKey(room, r.PathValue("part"))
 	if item == nil {
-		d.v1PartsError(w, r, http.StatusNotFound, "unknown_part", nil)
+		d.v1Error(w, r, http.StatusNotFound, "unknown_part", nil)
 		return
 	}
 	rawNumber, hasNumber := body["partNumber"]
 	if !hasNumber {
-		d.v1PartsError(w, r, http.StatusBadRequest, "bad_part_number", nil)
+		d.v1Error(w, r, http.StatusBadRequest, "bad_part_number", nil)
 		return
 	}
 	var number string
 	if rawNumber != nil {
 		text, isString := rawNumber.(string)
 		if !isString || !v1PartNumberPattern.MatchString(text) {
-			d.v1PartsError(w, r, http.StatusBadRequest, "bad_part_number", nil)
+			d.v1Error(w, r, http.StatusBadRequest, "bad_part_number", nil)
 			return
 		}
 		number = text
@@ -580,7 +567,7 @@ func (d *deps) v1PartsItemPatch(w http.ResponseWriter, r *http.Request) {
 	if number != "" {
 		if existing := numbers[number]; existing != "" && existing != item.Name {
 			v1PartNumbersMu.Unlock()
-			d.v1PartsError(w, r, http.StatusConflict, "part_number_taken", nil)
+			d.v1Error(w, r, http.StatusConflict, "part_number_taken", nil)
 			return
 		}
 	}
@@ -594,12 +581,12 @@ func (d *deps) v1PartsItemPatch(w http.ResponseWriter, r *http.Request) {
 	err := d.saveMetaJSON("integration_part_numbers", book)
 	v1PartNumbersMu.Unlock()
 	if err != nil {
-		d.v1PartsError(w, r, http.StatusInternalServerError, "internal", nil)
+		d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	updated := d.v1PartItemByKey(room, item.Name)
 	if updated == nil {
-		d.v1PartsError(w, r, http.StatusInternalServerError, "internal", nil)
+		d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	d.v1JSON(w, http.StatusOK, updated)
@@ -620,7 +607,7 @@ func (d *deps) v1PartsDeliveries(w http.ResponseWriter, r *http.Request) {
 		state = "open"
 	}
 	if state != "open" && state != "all" {
-		d.v1PartsError(w, r, http.StatusBadRequest, "bad_query", "state")
+		d.v1Error(w, r, http.StatusBadRequest, "bad_query", "state")
 		return
 	}
 	st := room.Host.State()
@@ -693,7 +680,7 @@ func (d *deps) v1ShuttleGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d.v1PartsError(w, r, http.StatusNotFound, "unknown_shuttle", nil)
+	d.v1Error(w, r, http.StatusNotFound, "unknown_shuttle", nil)
 }
 
 // v1PartRowMap treats a non-object batch row as an empty object, matching the
@@ -763,7 +750,7 @@ func (d *deps) v1PartsStockPut(w http.ResponseWriter, r *http.Request) {
 	}
 	items, ok := v1PartItemsArray(body)
 	if !ok {
-		d.v1PartsError(w, r, http.StatusBadRequest, "bad_stock", nil)
+		d.v1Error(w, r, http.StatusBadRequest, "bad_stock", nil)
 		return
 	}
 	st := room.Host.State()
@@ -811,11 +798,11 @@ func (d *deps) v1PartsStockPut(w http.ResponseWriter, r *http.Request) {
 		actor, role := d.v1ActorRole(claims, false)
 		rejectedCode, err := room.Host.ExecuteExternal(actor, role, cmd)
 		if rejectedCode != "" {
-			d.v1PartsError(w, r, v1CommandStatus(rejectedCode), rejectedCode, nil)
+			d.v1Error(w, r, v1CommandStatus(rejectedCode), rejectedCode, nil)
 			return
 		}
 		if err != nil {
-			d.v1PartsError(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+			d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
 			return
 		}
 	}
@@ -848,7 +835,7 @@ func (d *deps) v1PartsStockMovements(w http.ResponseWriter, r *http.Request) {
 		}
 		items, ok := v1PartItemsArray(body)
 		if !ok {
-			d.v1PartsError(w, r, http.StatusBadRequest, "bad_movements", nil)
+			d.v1Error(w, r, http.StatusBadRequest, "bad_movements", nil)
 			return 0, nil, false
 		}
 		st := room.Host.State()
@@ -922,11 +909,11 @@ func (d *deps) v1PartsStockMovements(w http.ResponseWriter, r *http.Request) {
 			actor, role := d.v1ActorRole(claims, false)
 			rejectedCode, err := room.Host.ExecuteExternal(actor, role, cmd)
 			if rejectedCode != "" {
-				d.v1PartsError(w, r, v1CommandStatus(rejectedCode), rejectedCode, nil)
+				d.v1Error(w, r, v1CommandStatus(rejectedCode), rejectedCode, nil)
 				return 0, nil, false
 			}
 			if err != nil {
-				d.v1PartsError(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
+				d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
 				return 0, nil, false
 			}
 		}

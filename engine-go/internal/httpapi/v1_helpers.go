@@ -81,6 +81,12 @@ var v1NodeErrorText = map[string]string{
 	"bad_aog":             "aog: true объявляет AOG, false возвращает прежний приоритет",
 	"crs_not_issued":      "Сертификат ещё не оформлен: работы не закрыты",
 	"crs_not_found":       "Сертификат с таким кодом не найден",
+	"bad_stock":           "items: непустой список до 500 позиций",
+	"bad_movements":       "items: непустой список до 500 движений",
+	"unknown_shuttle":     "Такого шаттла нет",
+	"unknown_part":        "Такой детали нет в номенклатуре смены",
+	"bad_part_number":     "Каталожный номер: 1–40 знаков, латиница, цифры, точка, дефис, косая черта",
+	"part_number_taken":   "Этот каталожный номер уже закреплён за другой деталью",
 }
 
 // v1KeyRecord is the integration key record shared by Node and Go. Node writes

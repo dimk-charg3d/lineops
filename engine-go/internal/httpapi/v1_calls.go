@@ -57,11 +57,23 @@ type v1IdemEntry struct {
 	At     int64
 	Status int
 	Body   []byte
+	// Ready is non-nil while the first request with this key is still running.
+	// Concurrent retries wait on it instead of executing the handler twice.
+	Ready chan struct{}
+}
+
+func v1IdemReplay(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("idempotency-replayed", "true")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 // v1Idempotent mirrors the idempotent() wrapper in
-// server/integration/api.mjs:427-444. A failure is not remembered: a corrected
-// request with the same key runs normally.
+// server/integration/api.mjs:427-444. Node stores the in-flight promise, so a
+// concurrent retry waits for the first request rather than applying twice.
+// A failure is not remembered: a corrected request with the same key runs
+// normally.
 func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.Claims, fn func() (int, any, bool)) {
 	raw := r.Header.Get("Idempotency-Key")
 	if raw == "" {
@@ -75,35 +87,65 @@ func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.
 		return
 	}
 	key := claims.Login + "|" + r.Pattern + "|" + v1RouteParams(r) + "|" + raw
+
 	d.idemMu.Lock()
-	entry, seen := d.idem[key]
-	fresh := seen && d.Now().UnixMilli()-entry.At < v1IdemTTLMs
-	d.idemMu.Unlock()
-	if fresh {
-		w.Header().Set("idempotency-replayed", "true")
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(entry.Status)
-		_, _ = w.Write(entry.Body)
-		return
+	if d.idem == nil {
+		d.idem = map[string]v1IdemEntry{}
 	}
+	for {
+		entry, seen := d.idem[key]
+		nowMs := d.Now().UnixMilli()
+		if !seen {
+			break
+		}
+		if entry.Ready != nil {
+			ready := entry.Ready
+			d.idemMu.Unlock()
+			<-ready
+			d.idemMu.Lock()
+			continue
+		}
+		if nowMs-entry.At < v1IdemTTLMs {
+			status, body := entry.Status, entry.Body
+			d.idemMu.Unlock()
+			v1IdemReplay(w, status, body)
+			return
+		}
+		delete(d.idem, key)
+		break
+	}
+	ready := make(chan struct{})
+	d.idem[key] = v1IdemEntry{At: d.Now().UnixMilli(), Ready: ready}
+	d.idemMu.Unlock()
 
 	status, body, ok := fn()
 	if !ok {
+		// Wake waiters and let them retry: the failed request did not leave a
+		// cached answer (Node rejects every waiter with the same error, but the
+		// handlers here have already written their own precise error).
+		d.idemMu.Lock()
+		delete(d.idem, key)
+		close(ready)
+		d.idemMu.Unlock()
 		return
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
+		d.idemMu.Lock()
+		delete(d.idem, key)
+		close(ready)
+		d.idemMu.Unlock()
 		d.v1Error(w, r, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	nowMs := d.Now().UnixMilli()
 	d.idemMu.Lock()
-	if d.idem == nil {
-		d.idem = map[string]v1IdemEntry{}
-	}
 	if len(d.idem) >= 2000 {
 		oldestKey, oldestAt := "", nowMs
 		for k, e := range d.idem {
+			if k == key || e.Ready != nil {
+				continue
+			}
 			if oldestKey == "" || e.At < oldestAt {
 				oldestKey, oldestAt = k, e.At
 			}
@@ -113,6 +155,7 @@ func (d *deps) v1Idempotent(w http.ResponseWriter, r *http.Request, claims auth.
 		}
 	}
 	d.idem[key] = v1IdemEntry{At: nowMs, Status: status, Body: encoded}
+	close(ready)
 	d.idemMu.Unlock()
 	d.v1JSON(w, status, json.RawMessage(encoded))
 }

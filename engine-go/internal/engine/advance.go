@@ -257,16 +257,17 @@ func (e *Engine) moveCouriers(dtSec float64) {
 		c.X, c.Y = nx, ny
 		c.CurrentSegmentIndex = &nIdx
 		if done {
-			c.PathWaypoints = nil
-			c.CurrentSegmentIndex = nil
 			if c.Status == "DELIVERING" {
 				if t := e.findTask(c.TaskID); t != nil && t.PartPlan != nil {
 					t.PartPlan.Delivered = true
 				}
-				c.Status = "RETURNING"
+				e.sendPartsCourierHome(c)
 			} else {
 				c.Status = "IDLE"
 				c.TaskID = ""
+				c.Cargo = nil
+				c.PathWaypoints = nil
+				c.CurrentSegmentIndex = nil
 			}
 		}
 	}

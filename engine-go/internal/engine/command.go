@@ -784,30 +784,12 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 
 	case CmdSetPartsStock:
 		p, err := decodePayload[struct {
-			Items []struct {
-				StoreID  string  `json:"storeId"`
-				PartName string  `json:"partName"`
-				Qty      float64 `json:"qty"`
-			} `json:"items"`
+			Items []partsStockCommandItem `json:"items"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		if s.PartsStock == nil {
-			s.PartsStock = &PartsStock{
-				Overrides: map[string]map[string]float64{},
-				Issued:    map[string]map[string]float64{},
-				Reserved:  map[string]json.RawMessage{},
-			}
-		}
-		for _, item := range p.Items {
-			if s.PartsStock.Overrides[item.StoreID] == nil {
-				s.PartsStock.Overrides[item.StoreID] = map[string]float64{}
-			}
-			s.PartsStock.Overrides[item.StoreID][item.PartName] = item.Qty
-		}
-		e.touch()
-		return nil
+		return e.applyPartsStock(p.Items)
 
 	case CmdSetTaskRequiredCrew:
 		p, err := decodePayload[struct {
@@ -1162,6 +1144,7 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 	}
 	s.Tasks = append(s.Tasks, task)
 	s.AllHistoricalTasks = append(s.AllHistoricalTasks, task)
+	e.planPartsForTask(task.ID)
 	e.touch()
 	return nil
 }
@@ -1217,6 +1200,8 @@ func (e *Engine) cancelCall(taskID, reason string) error {
 		}
 		// partsDesk.releaseCourierOf(): send the shuttle back to its store.
 		c.TaskID = ""
+		c.Cargo = nil
+		c.LoadAtIndex = nil
 		c.LoadSecRemaining = nil
 		c.LoadTotalSec = nil
 		c.SpeedPctPerSimSec = nil
@@ -1286,6 +1271,7 @@ func (e *Engine) approveCrew(taskID string, workerIDs []string, edited bool, by,
 		nowSim := s.SimClockSec
 		t.StartedAtSimSec = &nowSim
 	}
+	e.planPartsForTask(taskID)
 	e.touch()
 	return nil
 }
@@ -1316,6 +1302,7 @@ func (e *Engine) manualAssign(taskID, workerID, reason string) error {
 	t.AwaitingApproval = &f
 	nowSim := e.snapshot.State.SimClockSec
 	t.StartedAtSimSec = &nowSim
+	e.planPartsForTask(taskID)
 	e.touch()
 	return nil
 }
