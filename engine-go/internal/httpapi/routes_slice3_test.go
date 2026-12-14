@@ -97,10 +97,11 @@ func TestSlice3AuthRefreshLogoutRoleV1AndCopilot(t *testing.T) {
 	if unauthTrack.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth /api/v1/track = %d, want 401", unauthTrack.Code)
 	}
-	// Authenticated /api/v1/track succeeds
+	// Authenticated /api/v1/track from a dispatcher is rejected: Node's track
+	// scope is shift-lead-only (engineers use their own phone token).
 	authTrack := doJSONReq(t, h, http.MethodPost, "/api/v1/track", tokResp.Token, map[string]any{"points": []any{}})
-	if authTrack.Code != http.StatusOK {
-		t.Fatalf("auth /api/v1/track = %d: %s", authTrack.Code, authTrack.Body.String())
+	if authTrack.Code != http.StatusForbidden {
+		t.Fatalf("auth /api/v1/track = %d, want 403: %s", authTrack.Code, authTrack.Body.String())
 	}
 
 	// LineOps Copilot without AI_API_URL returns 503 cleanly

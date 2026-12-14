@@ -557,8 +557,11 @@ func v1MapToGeo(st engine.State, x, y float64) map[string]any {
 		lat, lon := v1SVOToLatLon(x, y)
 		return map[string]any{"lat": lat, "lon": lon}
 	default:
-		// Custom layouts need GEO_ANCHOR pairs; the Go engine does not expose
-		// that projection yet, so the coordinates are simply omitted.
+		// Custom layouts project through their two GEO_ANCHOR pairs.
+		if geo := v1CustomGeoOf(st); geo != nil {
+			lat, lon := geo.toLatLon(x, y)
+			return map[string]any{"lat": lat, "lon": lon}
+		}
 		return nil
 	}
 }

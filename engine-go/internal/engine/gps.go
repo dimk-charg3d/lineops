@@ -6,10 +6,12 @@ import (
 )
 
 const (
-	gpsLostMs    = 30_000
-	gpsArrivedM  = 10.0
-	gpsMaxAccM   = 250.0
-	gpsMaxSpeedS = 60.0
+	gpsLostMs        = 30_000
+	gpsFixMaxAgeMs   = 5 * 60_000
+	gpsArrivedM      = 10.0
+	gpsMaxAccM       = 250.0
+	gpsMaxSpeedS     = 60.0
+	gpsOutlierWindow = 300.0
 )
 
 func (e *Engine) gpsScale() (float64, float64) {
@@ -19,7 +21,7 @@ func (e *Engine) gpsScale() (float64, float64) {
 	return 40.0, 28.0
 }
 
-func (e *Engine) applyGPSFix(workerID string, x, y, accuracyM float64, relative bool, atMs *int64) error {
+func (e *Engine) applyGPSFix(workerID string, x, y, accuracyM float64, relative bool, atMs *int64, allowStale bool) error {
 	s := &e.snapshot.State
 	wIdx := -1
 	for i := range s.Workers {
@@ -37,25 +39,26 @@ func (e *Engine) applyGPSFix(workerID string, x, y, accuracyM float64, relative 
 	nowMs := e.now().UnixMilli()
 	fixAt := nowMs
 	if atMs != nil && *atMs > 0 {
-		if nowMs-*atMs > gpsLostMs {
-			return fmt.Errorf("stale_gps")
+		if !allowStale && s.AirfieldMode != "VDNKH" && nowMs-*atMs > gpsFixMaxAgeMs {
+			return fmt.Errorf("stale_fix")
 		}
 		fixAt = *atMs
 	}
 	if prev, ok := e.gpsFixes[workerID]; ok {
 		prevT := prev.AtMs
-		if prevT == 0 {
-			prevT = prev.AtMs
-		}
-		if prevT > 0 && fixAt < prevT {
-			return fmt.Errorf("stale_gps")
-		}
 		if prevT > 0 {
+			if fixAt < prevT {
+				return fmt.Errorf("stale_fix")
+			}
 			dtSec := math.Max(0.1, float64(fixAt-prevT)/1000.0)
-			sx, sy := e.gpsScale()
-			distM := math.Hypot((x-prev.X)*sx, (y-prev.Y)*sy)
-			if distM/dtSec > gpsMaxSpeedS && distM > 10.0 {
-				return fmt.Errorf("gps_jump")
+			if dtSec < gpsOutlierWindow {
+				sx, sy := e.gpsScale()
+				distM := math.Hypot((x-prev.X)*sx, (y-prev.Y)*sy)
+				// Phone/WebSocket fixes keep Node's 10 m floor; the integration
+				// API applies its own no-floor check in v1WorkerPositionFix.
+				if distM/dtSec > gpsMaxSpeedS && distM > 10.0 {
+					return fmt.Errorf("outlier_speed")
+				}
 			}
 		}
 	}
