@@ -69,6 +69,9 @@ type deps struct {
 	anomaly   map[string]map[string]v1RouteWatch
 	idemMu    sync.Mutex
 	idem      map[string]v1IdemEntry
+
+	lastFixMu sync.Mutex
+	lastFixes map[string]v1LastFixRecord
 }
 
 // ownerRooms maps a login to its open room. hub.RoomManager has no listing

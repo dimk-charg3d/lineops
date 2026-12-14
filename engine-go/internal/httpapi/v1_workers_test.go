@@ -150,12 +150,9 @@ func TestV1WorkersAndRoadBlockAliases(t *testing.T) {
 		if len(ratings) != 1 {
 			t.Fatalf("ratings = %v", body["ratings"])
 		}
-		// Non-array ratings are accepted by Node; the typed Go view keeps the
-		// previous rating instead of returning 400.
+		// Non-array ratings fail the WORKER_EDITABLE.ratings validator.
 		rec = doJSONReq(t, h, http.MethodPatch, "/api/v1/workers/"+createdID, token, map[string]any{"ratings": "nope"})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("ratings string = %d: %s", rec.Code, rec.Body.String())
-		}
+		v1WantError(t, rec, http.StatusBadRequest, "bad_worker_update")
 		// The whole profile change is one journaled UPDATE_WORKER command.
 		cmds, err := d.Store.ListCommands(room.Code, 5000)
 		if err != nil {
@@ -322,6 +319,38 @@ func TestV1WorkersAndRoadBlockAliases(t *testing.T) {
 		if len(rejected) != 1 || rejected[0].(map[string]any)["error"] != "outlier_speed" {
 			t.Fatalf("outlier positions = %v", body)
 		}
+
+		// The integration API has no 10 m floor: an 8 m jump in 100 ms is
+		// rejected here even though the phone/WebSocket engine path allows it.
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/workers", token, map[string]any{
+			"lastName": "Дрожь", "firstName": "Дарья", "category": "B1",
+			"baseId": "PTO_1", "employeeNumber": "AT-6106",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("jitter worker = %d: %s", rec.Code, rec.Body.String())
+		}
+		t1 := time.Now().Add(-1 * time.Second).UTC()
+		t2 := t1.Add(100 * time.Millisecond)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/workers/positions", token, map[string]any{
+			"positions": []any{map[string]any{
+				"worker": "AT-6106", "x": 10.0, "y": 10.0,
+				"at": t1.Format("2006-01-02T15:04:05.000Z"),
+			}},
+		})
+		if rec.Code != http.StatusOK || v1Body(t, rec)["applied"] != float64(1) {
+			t.Fatalf("jitter first = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/workers/positions", token, map[string]any{
+			"positions": []any{map[string]any{
+				"worker": "AT-6106", "x": 10.2, "y": 10.0,
+				"at": t2.Format("2006-01-02T15:04:05.000Z"),
+			}},
+		})
+		body = v1Body(t, rec)
+		rejected, _ = body["rejected"].([]any)
+		if len(rejected) != 1 || rejected[0].(map[string]any)["error"] != "outlier_speed" {
+			t.Fatalf("API jitter = %v", body)
+		}
 	})
 
 	t.Run("gps is not a command row", func(t *testing.T) {
@@ -382,15 +411,20 @@ func TestV1WorkersAndRoadBlockAliases(t *testing.T) {
 		rec = doJSONReq(t, h, http.MethodDelete, "/api/v1/stands/off-stand/PH-NOPE", token, nil)
 		v1WantError(t, rec, http.StatusNotFound, "unknown_stand")
 
-		// Empty aircraftType is accepted and the phantom gets the runway label.
+		// PLACE_PHANTOM requires a non-empty aircraft type (Node host validation).
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/stands/off-stand", token, map[string]any{
 			"x": 46.26, "y": 44.7,
+		})
+		v1WantError(t, rec, http.StatusBadRequest, "bad_phantom")
+
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/stands/off-stand", token, map[string]any{
+			"x": 46.26, "y": 44.7, "aircraftType": "Airbus A320",
 		})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("runway off-stand = %d: %s", rec.Code, rec.Body.String())
 		}
 		runway := v1Body(t, rec)
-		if runway["stand"] != "ВПП 06C/24C" || runway["aircraftType"] != nil {
+		if runway["stand"] != "ВПП 06C/24C" || runway["aircraftType"] != "Airbus A320" {
 			t.Fatalf("runway phantom = %v", runway)
 		}
 		runwayID, _ := runway["id"].(string)

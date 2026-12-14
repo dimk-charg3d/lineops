@@ -54,7 +54,9 @@ func (e *Engine) applyGPSFix(workerID string, x, y, accuracyM float64, relative 
 			if dtSec < gpsOutlierWindow {
 				sx, sy := e.gpsScale()
 				distM := math.Hypot((x-prev.X)*sx, (y-prev.Y)*sy)
-				if distM/dtSec > gpsMaxSpeedS {
+				// Phone/WebSocket fixes keep Node's 10 m floor; the integration
+				// API applies its own no-floor check in v1WorkerPositionFix.
+				if distM/dtSec > gpsMaxSpeedS && distM > 10.0 {
 					return fmt.Errorf("outlier_speed")
 				}
 			}

@@ -20,7 +20,7 @@ func (e *Engine) runScenario(scenarioID string) {
 		s.ActiveScenarioName = "Закрытие участка"
 		e.closureSeq++
 		s.Closures = append(s.Closures, Closure{
-			ID:         fmt.Sprintf("CL-%04d", e.closureSeq),
+			ID:         fmt.Sprintf("CL-%d", e.closureSeq),
 			Kind:       "ROAD",
 			Targets:    []string{"MS-01"},
 			Label:      "Перекрытие участка перрона",
