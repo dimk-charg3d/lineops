@@ -269,6 +269,22 @@ func (p *PartPlan) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON keeps "no plannedAtSimSec" distinct from a real zero model time,
+// so a snapshot round-trip does not invent an etaAt for legacy plans.
+func (p PartPlan) MarshalJSON() ([]byte, error) {
+	type alias PartPlan
+	raw, err := json.Marshal(alias(p))
+	if err != nil || p.PlannedAtValid {
+		return raw, err
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(raw, &object) != nil {
+		return raw, nil
+	}
+	delete(object, "plannedAtSimSec")
+	return json.Marshal(object)
+}
+
 // Closure mirrors Closure from src/types/index.ts.
 type Closure struct {
 	ID           string          `json:"id"`

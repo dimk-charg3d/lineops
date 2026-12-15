@@ -1229,6 +1229,7 @@ func (e *Engine) cancelCall(taskID, reason string) error {
 			n.CloseReason = reason
 		}
 	}
+	e.partsReleaseReservation(taskID, false)
 	e.touch()
 	return nil
 }

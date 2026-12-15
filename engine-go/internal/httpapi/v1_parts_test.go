@@ -91,18 +91,10 @@ func TestV1PartsAndStock(t *testing.T) {
 	d.LoginLimit = 100
 	h := NewRouter(d)
 
-	couriers := []map[string]any{
-		{
-			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
-			"x": 10, "y": 20, "status": "IDLE",
-		},
-		{
-			"id": "ZIP-2", "label": "шаттл ЗИП-2", "storeId": "AK_4",
-			"x": 11, "y": 21, "status": "DELIVERING", "taskId": "CALL-GONE",
-			"loadSecRemaining": 30, "loadAtIndex": 0, "currentSegmentIndex": 1,
-			"cargo": map[string]any{"partName": "тестовая деталь", "standLabel": "Стоянка МС-01"},
-		},
-	}
+	couriers := []map[string]any{{
+		"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+		"x": 10, "y": 20, "status": "IDLE",
+	}}
 	room, token := v1SVRoom(t, d, "PARTS1", 10, 20, couriers)
 
 	sum := sha256.Sum256([]byte("parts-secret"))
@@ -170,7 +162,7 @@ func TestV1PartsAndStock(t *testing.T) {
 			t.Fatalf("parts.items is empty: %s", rec.Body.String())
 		}
 		shuttles := v1PartsTestArray(t, body, "shuttles")
-		if len(shuttles) != 2 {
+		if len(shuttles) != 1 {
 			t.Fatalf("parts.shuttles = %v", shuttles)
 		}
 		shuttle := v1PartsTestFind(t, shuttles, "id", "ZIP-1")
@@ -179,14 +171,6 @@ func TestV1PartsAndStock(t *testing.T) {
 		}
 		if _, has := shuttle["lat"]; !has {
 			t.Fatalf("SVO shuttle must carry geo: %v", shuttle)
-		}
-		loading := v1PartsTestFind(t, shuttles, "id", "ZIP-2")
-		if loading["state"] != "LOADING" {
-			t.Fatalf("loaded shuttle must be LOADING: %v", loading)
-		}
-		cargo, _ := loading["cargo"].(map[string]any)
-		if cargo["part"] != partName || cargo["stand"] != "МС-01" {
-			t.Fatalf("shuttle cargo = %v", loading["cargo"])
 		}
 		v1PartsTestArray(t, body, "deliveries")
 
@@ -231,7 +215,7 @@ func TestV1PartsAndStock(t *testing.T) {
 		v1WantError(t, rec, http.StatusNotFound, "unknown_part")
 
 		rec = v1Req(t, h, http.MethodGet, "/api/v1/shuttles", token, nil, nil)
-		if rec.Code != http.StatusOK || len(v1PartsTestArray(t, v1Body(t, rec), "items")) != 2 {
+		if rec.Code != http.StatusOK || len(v1PartsTestArray(t, v1Body(t, rec), "items")) != 1 {
 			t.Fatalf("GET /shuttles = %d: %s", rec.Code, rec.Body.String())
 		}
 		rec = v1Req(t, h, http.MethodGet, "/api/v1/shuttles/ZIP-1", token, nil, nil)
@@ -535,7 +519,10 @@ func TestV1PartsAndStock(t *testing.T) {
 	})
 
 	t.Run("engine planning and shuttles", func(t *testing.T) {
-		planRoom, planToken := v1SVRoom(t, d, "PARTS2", 10, 20, nil)
+		planRoom, planToken := v1SVRoom(t, d, "PARTS2", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
 		zero := []any{
 			map[string]any{"store": "AK_4", "partName": partName, "qty": 0},
 			map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
@@ -565,7 +552,9 @@ func TestV1PartsAndStock(t *testing.T) {
 			t.Fatalf("waitingCalls = %v", v1Body(t, rec)["waitingCalls"])
 		}
 		rec = v1Req(t, h, http.MethodGet, "/api/v1/shuttles", planToken, nil, nil)
-		if len(v1PartsTestArray(t, v1Body(t, rec), "items")) != 0 {
+		beforeShuttles := v1PartsTestArray(t, v1Body(t, rec), "items")
+		if len(beforeShuttles) != 1 || beforeShuttles[0].(map[string]any)["state"] != "IDLE" ||
+			beforeShuttles[0].(map[string]any)["callId"] != nil {
 			t.Fatalf("ORDER must not dispatch a shuttle: %s", rec.Body.String())
 		}
 
@@ -593,6 +582,11 @@ func TestV1PartsAndStock(t *testing.T) {
 		cargo, _ := first["cargo"].(map[string]any)
 		if first["callId"] != "CALL-PLAN-1" || cargo["part"] != partName || cargo["stand"] != "2" {
 			t.Fatalf("dispatched shuttle = %v", first)
+		}
+		// The shuttle starts at the store it loads at, so the engine-dispatched
+		// plan must report LOADING, not TO_STORE.
+		if first["state"] != "LOADING" {
+			t.Fatalf("engine-dispatched loading shuttle state = %v", first["state"])
 		}
 
 		// Let the shuttle drive to the store, load and reach the stand. Node
@@ -629,6 +623,319 @@ func TestV1PartsAndStock(t *testing.T) {
 		rec = v1Req(t, h, http.MethodGet, "/api/v1/parts/deliveries?callId=CALL-PLAN-1", planToken, nil, nil)
 		if len(v1PartsTestArray(t, v1Body(t, rec), "items")) != 0 {
 			t.Fatalf("delivered plan still open: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("tick logistics", func(t *testing.T) {
+		tickRoom, tickToken := v1SVRoom(t, d, "PARTS4", 10, 20, nil)
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", tickToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 0},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("zero stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		for i := 0; i < 40000; i++ {
+			tickRoom.Host.Tick()
+		}
+		rec = v1Req(t, h, http.MethodGet, partPath, tickToken, nil, nil)
+		if v1Body(t, rec)["total"].(float64) <= 0 {
+			t.Fatalf("restock incoming never arrived: %s", rec.Body.String())
+		}
+
+		missing := "деталь без склада"
+		rec = v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", tickToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": missing, "qty": 0},
+				map[string]any{"store": "AK_1", "partName": missing, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("zero missing stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, tickRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-ORDER-TIMEOUT","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"ROUTINE","status":"DISPATCHED",
+			"part":{"name":"`+missing+`"},
+			"partPlan":{"mode":"ORDER","partName":"`+missing+`","partEtaMin":0.1,
+				"crewEtaMin":1,"readyEtaMin":0.1,"delivered":false,
+				"explanation":"ожидает поставку","plannedAtSimSec":900}
+		}}`)
+		tickRoom.Host.Tick()
+		st := tickRoom.Host.State()
+		var plan *engine.PartPlan
+		for i := range st.Tasks {
+			if st.Tasks[i].ID == "CALL-ORDER-TIMEOUT" {
+				plan = st.Tasks[i].PartPlan
+			}
+		}
+		if plan == nil || !plan.Delivered {
+			t.Fatalf("overdue ORDER was not delivered manually: %+v", plan)
+		}
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/parts/deliveries?callId=CALL-ORDER-TIMEOUT", tickToken, nil, nil)
+		if len(v1PartsTestArray(t, v1Body(t, rec), "items")) != 0 {
+			t.Fatalf("delivered ORDER still open: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("reservation last unit", func(t *testing.T) {
+		resRoom, resToken := v1SVRoom(t, d, "PARTS5", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", resToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 1},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reservation stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		callJSON := func(id string) string {
+			return `{"type":"` + string(engine.CmdCreateCall) + `","task":{
+				"id":"` + id + `","standId":"STAND_2","standLabel":"Стоянка 2",
+				"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"DISPATCHED",
+				"part":{"name":"` + partName + `"},
+				"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+				"slaLimitMinutes":15,"createdAtSimSec":1000
+			}}`
+		}
+		v1Dispatch(t, resRoom, callJSON("CALL-A"))
+		v1Dispatch(t, resRoom, callJSON("CALL-B"))
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/parts/deliveries?state=all", resToken, nil, nil)
+		deliveries := v1PartsTestArray(t, v1Body(t, rec), "items")
+		a := v1PartsTestFind(t, deliveries, "callId", "CALL-A")
+		b := v1PartsTestFind(t, deliveries, "callId", "CALL-B")
+		if a["delivery"] != "COURIER" || b["delivery"] != "ORDER" {
+			t.Fatalf("last unit was not serialised: A=%v B=%v", a["delivery"], b["delivery"])
+		}
+		rec = v1Req(t, h, http.MethodGet, partPath, resToken, nil, nil)
+		if v1PartsTestStoreQty(t, v1Body(t, rec), "AK_4") != 0 {
+			t.Fatalf("last unit was not reserved: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("queued retry after shuttle free", func(t *testing.T) {
+		retryRoom, retryToken := v1SVRoom(t, d, "PARTS8", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", retryToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 5},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("retry stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		callJSON := func(id string) string {
+			return `{"type":"` + string(engine.CmdCreateCall) + `","task":{
+				"id":"` + id + `","standId":"STAND_2","standLabel":"Стоянка 2",
+				"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"DISPATCHED",
+				"part":{"name":"` + partName + `"},
+				"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+				"slaLimitMinutes":15,"createdAtSimSec":1000
+			}}`
+		}
+		v1Dispatch(t, retryRoom, callJSON("CALL-Q1"))
+		v1Dispatch(t, retryRoom, callJSON("CALL-Q2"))
+		rec = v1Req(t, h, http.MethodGet, "/api/v1/parts/deliveries?state=all", retryToken, nil, nil)
+		deliveries := v1PartsTestArray(t, v1Body(t, rec), "items")
+		q1 := v1PartsTestFind(t, deliveries, "callId", "CALL-Q1")
+		q2 := v1PartsTestFind(t, deliveries, "callId", "CALL-Q2")
+		if q1["delivery"] != "COURIER" || q2["delivery"] != "QUEUED" {
+			t.Fatalf("second call did not queue: Q1=%v Q2=%v", q1["delivery"], q2["delivery"])
+		}
+		for i := 0; i < 20000; i++ {
+			retryRoom.Host.Tick()
+		}
+		st := retryRoom.Host.State()
+		var retried *engine.PartPlan
+		for i := range st.Tasks {
+			if st.Tasks[i].ID == "CALL-Q2" {
+				retried = st.Tasks[i].PartPlan
+			}
+		}
+		if retried == nil || retried.Mode != "COURIER" {
+			t.Fatalf("QUEUED call was not retried after the shuttle freed: %+v", retried)
+		}
+	})
+
+	t.Run("cancel releases reservation", func(t *testing.T) {
+		cancelRoom, cancelToken := v1SVRoom(t, d, "PARTS6", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", cancelToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 1},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, cancelRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-CANCEL","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"DISPATCHED",
+			"part":{"name":"`+partName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		rec = v1Req(t, h, http.MethodGet, partPath, cancelToken, nil, nil)
+		if v1PartsTestStoreQty(t, v1Body(t, rec), "AK_4") != 0 {
+			t.Fatalf("plan did not reserve the last unit: %s", rec.Body.String())
+		}
+		v1Dispatch(t, cancelRoom, `{"type":"CANCEL_CALL","taskId":"CALL-CANCEL","reason":"тест"}`)
+		rec = v1Req(t, h, http.MethodGet, partPath, cancelToken, nil, nil)
+		if v1PartsTestStoreQty(t, v1Body(t, rec), "AK_4") != 1 {
+			t.Fatalf("cancel did not release the reservation: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("complete issues reservation", func(t *testing.T) {
+		compRoom, compToken := v1SVRoom(t, d, "PARTS7", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", compToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 1},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("complete stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, compRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-COMPLETE","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"AWAITING_CLOSE",
+			"part":{"name":"`+partName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		v1Dispatch(t, compRoom, `{"type":"APPROVE_COMPLETION","taskId":"CALL-COMPLETE","by":"тест"}`)
+		st := compRoom.Host.State()
+		if st.PartsStock == nil || st.PartsStock.Issued["AK_4"][partName] != 1 {
+			t.Fatalf("completion did not issue the part: %+v", st.PartsStock)
+		}
+		if _, stillReserved := st.PartsStock.Reserved["CALL-COMPLETE"]; stillReserved {
+			t.Fatalf("completion left the reservation behind: %+v", st.PartsStock.Reserved)
+		}
+	})
+
+	t.Run("idempotency panic safety", func(t *testing.T) {
+		dd := &deps{Deps: d}
+		rec1 := httptest.NewRecorder()
+		req1 := httptest.NewRequest(http.MethodPost, "/api/v1/parts/stock/movements", nil)
+		req1.Header.Set("Idempotency-Key", "panic-key-1")
+		panicked := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			dd.v1Idempotent(rec1, req1, auth.Claims{Login: "lead"}, func() (int, any, bool) {
+				panic("boom")
+			})
+		}()
+		if !panicked {
+			t.Fatal("handler panic was swallowed")
+		}
+
+		rec2 := httptest.NewRecorder()
+		req2 := httptest.NewRequest(http.MethodPost, "/api/v1/parts/stock/movements", nil)
+		req2.Header.Set("Idempotency-Key", "panic-key-1")
+		done := make(chan struct{})
+		var calls int32
+		go func() {
+			defer close(done)
+			dd.v1Idempotent(rec2, req2, auth.Claims{Login: "lead"}, func() (int, any, bool) {
+				atomic.AddInt32(&calls, 1)
+				return http.StatusOK, map[string]any{"applied": 1}, true
+			})
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("same-key request blocked after a panic")
+		}
+		if calls != 1 || rec2.Code != http.StatusOK {
+			t.Fatalf("second request after panic = %d calls=%d body=%s", rec2.Code, calls, rec2.Body.String())
+		}
+	})
+
+	t.Run("planned time roundtrip", func(t *testing.T) {
+		valid := engine.PartPlan{Mode: "ORDER", PlannedAtSimSec: 0, PlannedAtValid: true}
+		raw, err := json.Marshal(valid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back engine.PartPlan
+		if err := json.Unmarshal(raw, &back); err != nil {
+			t.Fatal(err)
+		}
+		if !back.PlannedAtValid || back.PlannedAtSimSec != 0 {
+			t.Fatalf("valid plannedAtSimSec did not survive: %+v", back)
+		}
+		legacy := engine.PartPlan{Mode: "ORDER"}
+		raw, err = json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var legacyBack engine.PartPlan
+		if err := json.Unmarshal(raw, &legacyBack); err != nil {
+			t.Fatal(err)
+		}
+		if legacyBack.PlannedAtValid {
+			t.Fatalf("missing plannedAtSimSec was invented: %s", raw)
+		}
+	})
+
+	t.Run("loading approach", func(t *testing.T) {
+		approachRoom, approachToken := v1SVRoom(t, d, "PARTS9", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 10, "y": 20, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", approachToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 2},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("approach stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, approachRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-APPROACH","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"DISPATCHED",
+			"part":{"name":"`+partName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		initial := approachRoom.Host.State().Couriers[0]
+		if initial.LoadAtIndex == nil || *initial.LoadAtIndex != 1 {
+			t.Fatalf("courier away from its store must load at index 1: %+v", initial)
+		}
+		if v1CourierPhase(initial) != "TO_STORE" {
+			t.Fatalf("initial phase = %s, want TO_STORE", v1CourierPhase(initial))
+		}
+		loading := false
+		for i := 0; i < 4000; i++ {
+			approachRoom.Host.Tick()
+			state := approachRoom.Host.State()
+			if len(state.Couriers) > 0 && v1CourierPhase(state.Couriers[0]) == "LOADING" {
+				loading = true
+				break
+			}
+		}
+		if !loading {
+			t.Fatalf("loading phase never reached while driving to the store")
 		}
 	})
 
