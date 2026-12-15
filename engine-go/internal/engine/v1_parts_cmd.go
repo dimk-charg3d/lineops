@@ -398,6 +398,10 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 	if key == "" {
 		return
 	}
+	toolName := ""
+	if t.Tool != nil {
+		toolName = t.Tool.Name
+	}
 	stand, hasStand := e.findStand(t.StandID)
 	if !hasStand {
 		return
@@ -430,7 +434,7 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 	}
 	if len(stocked) == 0 {
 		t.PartPlan = &PartPlan{
-			Mode: "ORDER", PartName: key,
+			Mode: "ORDER", PartName: key, ToolName: toolName,
 			PartEtaMin: roundParts1(orderMin), CrewEtaMin: roundParts1(crewEta),
 			ReadyEtaMin: roundParts1(math.Max(crewEta, orderMin)),
 			Delivered:   false, PlannedAtSimSec: s.SimClockSec, PlannedAtValid: true,
@@ -474,7 +478,7 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 	if bestCourier != nil {
 		partEta := roundParts1(bestMinutes + pickup)
 		plan := &PartPlan{
-			Mode: "COURIER", PartName: key,
+			Mode: "COURIER", PartName: key, ToolName: toolName,
 			StoreID: bestStore.ID, StoreLabel: bestStore.Label,
 			CourierID: bestCourier.ID, CourierLabel: bestCourier.Label,
 			PartEtaMin: partEta, CrewEtaMin: roundParts1(crewEta),
@@ -509,7 +513,7 @@ func (e *Engine) planPartTask(t *OtoTask, replanned bool) {
 	}
 	eta := roundParts1(nearestMinutes + pickup)
 	t.PartPlan = &PartPlan{
-		Mode: "QUEUED", PartName: key,
+		Mode: "QUEUED", PartName: key, ToolName: toolName,
 		StoreID: nearest.ID, StoreLabel: nearest.Label,
 		PartEtaMin: eta, CrewEtaMin: roundParts1(crewEta),
 		ReadyEtaMin: roundParts1(math.Max(crewEta, eta)),
@@ -718,7 +722,7 @@ func (e *Engine) partsUnblockOrders() {
 			e.touch()
 			continue
 		}
-		if s.SimClockSec-plan.PlannedAtSimSec >= plan.PartEtaMin*60 {
+		if plan.PlannedAtValid && s.SimClockSec-plan.PlannedAtSimSec >= plan.PartEtaMin*60 {
 			e.partsMarkDelivered(t.ID)
 		}
 	}
@@ -781,6 +785,9 @@ func (e *Engine) partsManualDeliveryFallback() {
 			continue
 		}
 		plan := t.PartPlan
+		if !plan.PlannedAtValid {
+			continue
+		}
 		if s.SimClockSec-plan.PlannedAtSimSec < plan.PartEtaMin*60+orderMin*60 {
 			continue
 		}
@@ -825,6 +832,18 @@ func (e *Engine) markPlanReplanned(t *OtoTask, replanned bool) {
 
 func roundParts1(v float64) float64 { return math.Round(v*10) / 10 }
 
+// partsReleaseCourierOf ports partsDesk.releaseCourierOf(): a cancelled or
+// closure-completed call sends its shuttle back to the store with no cargo.
+func (e *Engine) partsReleaseCourierOf(taskID string) {
+	s := &e.snapshot.State
+	for i := range s.Couriers {
+		c := &s.Couriers[i]
+		if c.TaskID == taskID {
+			e.sendPartsCourierHome(c)
+		}
+	}
+}
+
 // sendPartsCourierHome ports partsDesk.sendCourierHome(): cargo and task are
 // cleared immediately, then the shuttle returns to its own store.
 func (e *Engine) sendPartsCourierHome(c *Courier) {
@@ -837,7 +856,7 @@ func (e *Engine) sendPartsCourierHome(c *Courier) {
 	c.CurrentSegmentIndex = nil
 	c.PathWaypoints = nil
 	storePoint, ok := e.partsStorePoint(c.StoreID)
-	if ok && math.Hypot(storePoint.X-c.X, storePoint.Y-c.Y) > 0.05 {
+	if ok {
 		route, _ := e.routeToPoint(Point{X: c.X, Y: c.Y}, storePoint, true)
 		if len(route) > 1 {
 			zero := 0

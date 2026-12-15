@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,12 @@ import (
 	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 )
+
+type v1PartsTestReservation struct {
+	StoreID  string `json:"storeId"`
+	PartName string `json:"partName"`
+	Tool     bool   `json:"tool"`
+}
 
 func v1PartsTestArray(t *testing.T, body map[string]any, key string) []any {
 	t.Helper()
@@ -79,6 +86,40 @@ func v1PartsStockRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
 	t.Cleanup(func() { d.Rooms.Close(code) })
 	token, err := auth.IssueJWT(auth.Claims{
 		Login: "stock-" + code, Role: hub.RoleShiftLead, Room: code, SID: code + "-sid", Typ: "access",
+	}, d.Secret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return room, token
+}
+
+// v1PartsSpeedRoom creates a room with an in-flight courier whose explicit
+// speed is 0.01 % per sim second and a long path, for the double-scaling check.
+func v1PartsSpeedRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
+	t.Helper()
+	state := map[string]any{
+		"airfieldMode": "SVO", "simClockSec": 1000, "simSpeed": 2,
+		"weatherMode": "CLEAR", "dayPart": "DAY",
+		"workers": []any{}, "tasks": []any{},
+		"customElements": []any{}, "customConnections": []any{},
+		"couriers": []any{map[string]any{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 0, "y": 0, "status": "DELIVERING", "taskId": "CALL-SPEED",
+			"speedPctPerSimSec": 0.01, "currentSegmentIndex": 0,
+			"pathWaypoints": []any{map[string]any{"x": 0, "y": 0}, map[string]any{"x": 100, "y": 0}},
+		}},
+	}
+	raw, err := json.Marshal(map[string]any{"v": 1, "state": state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := d.Rooms.Create(code, raw, d.Store)
+	if err != nil {
+		t.Fatalf("create speed room %s: %v", code, err)
+	}
+	t.Cleanup(func() { d.Rooms.Close(code) })
+	token, err := auth.IssueJWT(auth.Claims{
+		Login: "speed-" + code, Role: hub.RoleShiftLead, Room: code, SID: code + "-sid", Typ: "access",
 	}, d.Secret, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -936,6 +977,187 @@ func TestV1PartsAndStock(t *testing.T) {
 		}
 		if !loading {
 			t.Fatalf("loading phase never reached while driving to the store")
+		}
+	})
+
+	t.Run("courier speed not double scaled", func(t *testing.T) {
+		speedRoom, _ := v1PartsSpeedRoom(t, d, "PARTS10")
+		speedRoom.Host.Tick()
+		after := speedRoom.Host.State().Couriers[0].X
+		// speed 0.01 %/sim-sec * (0.1 real sec * SimSpeed 2) = 0.002 %.
+		// Double scaling would move 0.004 %.
+		if math.Abs(after-0.002) > 0.0006 {
+			t.Fatalf("courier moved %.6f%%, want ~0.002%% (double SimSpeed scaling)", after)
+		}
+	})
+
+	t.Run("closure completion releases part", func(t *testing.T) {
+		closureRoom, closureToken := v1SVRoom(t, d, "PARTS11", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", closureToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 1},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("closure stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, closureRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-CLOSURE","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"URGENT","status":"WORKING",
+			"closure":"NO_FAULT","part":{"name":"`+partName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B1","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		st := closureRoom.Host.State()
+		if st.PartsStock == nil || st.PartsStock.Reserved["CALL-CLOSURE"] == nil {
+			t.Fatalf("closure plan did not reserve the part: %+v", st.PartsStock)
+		}
+		closureRoom.Host.Tick()
+		st = closureRoom.Host.State()
+		if st.PartsStock.Issued["AK_4"][partName] != 0 {
+			t.Fatalf("closure completion issued the part: %+v", st.PartsStock.Issued)
+		}
+		if _, reserved := st.PartsStock.Reserved["CALL-CLOSURE"]; reserved {
+			t.Fatalf("closure completion kept the reservation: %+v", st.PartsStock.Reserved)
+		}
+		rec = v1Req(t, h, http.MethodGet, partPath, closureToken, nil, nil)
+		if v1PartsTestStoreQty(t, v1Body(t, rec), "AK_4") != 1 {
+			t.Fatalf("closure part was not returned to stock: %s", rec.Body.String())
+		}
+		for _, c := range st.Couriers {
+			if c.TaskID == "CALL-CLOSURE" || c.Cargo != nil {
+				t.Fatalf("closure completion did not send the courier home: %+v", c)
+			}
+		}
+	})
+
+	t.Run("tool reservations", func(t *testing.T) {
+		toolName := "тестер топливомера"
+		toolRoom, toolToken := v1SVRoom(t, d, "PARTS12", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", toolToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": toolName, "qty": 2},
+				map[string]any{"store": "AK_1", "partName": toolName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tool stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, toolRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-TOOL","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B2","priority":"ROUTINE","status":"AWAITING_CLOSE",
+			"tool":{"name":"`+toolName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B2","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		st := toolRoom.Host.State()
+		var reserved v1PartsTestReservation
+		if json.Unmarshal(st.PartsStock.Reserved["CALL-TOOL"], &reserved) != nil || !reserved.Tool ||
+			reserved.PartName != toolName || st.PartsStock.Reserved["CALL-TOOL#tool"] != nil {
+			t.Fatalf("tool-only reservation = %+v / %+v", st.PartsStock.Reserved, reserved)
+		}
+		v1Dispatch(t, toolRoom, `{"type":"APPROVE_COMPLETION","taskId":"CALL-TOOL","by":"тест"}`)
+		st = toolRoom.Host.State()
+		if st.PartsStock.Issued["AK_4"][toolName] != 0 {
+			t.Fatalf("tool was written off at completion: %+v", st.PartsStock.Issued)
+		}
+		if _, ok := st.PartsStock.Reserved["CALL-TOOL"]; ok {
+			t.Fatalf("tool reservation not released: %+v", st.PartsStock.Reserved)
+		}
+
+		partToolRoom, partToolToken := v1SVRoom(t, d, "PARTS13", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "IDLE",
+		}})
+		rec = v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", partToolToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": partName, "qty": 2},
+				map[string]any{"store": "AK_1", "partName": partName, "qty": 0},
+				map[string]any{"store": "AK_4", "partName": toolName, "qty": 2},
+				map[string]any{"store": "AK_1", "partName": toolName, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("part+tool stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, partToolRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-PART-TOOL","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B2","priority":"ROUTINE","status":"AWAITING_CLOSE",
+			"part":{"name":"`+partName+`"},"tool":{"name":"`+toolName+`"},
+			"crew":[{"workerId":"w-b1","workerName":"Иван","categoryCode":"B2","etaMinutes":5}],
+			"slaLimitMinutes":15,"createdAtSimSec":1000
+		}}`)
+		st = partToolRoom.Host.State()
+		var partRes v1PartsTestReservation
+		var kitRes v1PartsTestReservation
+		if json.Unmarshal(st.PartsStock.Reserved["CALL-PART-TOOL"], &partRes) != nil || partRes.Tool {
+			t.Fatalf("part reservation = %+v", partRes)
+		}
+		if json.Unmarshal(st.PartsStock.Reserved["CALL-PART-TOOL#tool"], &kitRes) != nil || !kitRes.Tool ||
+			kitRes.PartName != toolName {
+			t.Fatalf("kit reservation = %+v / %+v", st.PartsStock.Reserved, kitRes)
+		}
+		v1Dispatch(t, partToolRoom, `{"type":"APPROVE_COMPLETION","taskId":"CALL-PART-TOOL","by":"тест"}`)
+		st = partToolRoom.Host.State()
+		if st.PartsStock.Issued["AK_4"][partName] != 1 {
+			t.Fatalf("part was not issued at completion: %+v", st.PartsStock.Issued)
+		}
+		if st.PartsStock.Issued["AK_4"][toolName] != 0 {
+			t.Fatalf("kit was written off at completion: %+v", st.PartsStock.Issued)
+		}
+	})
+
+	t.Run("missing planned time", func(t *testing.T) {
+		legacyRoom, legacyToken := v1SVRoom(t, d, "PARTS14", 10, 20, []map[string]any{{
+			"id": "ZIP-1", "label": "шаттл ЗИП-1", "storeId": "AK_4",
+			"x": 21.53, "y": 17.29, "status": "DELIVERING", "taskId": "BUSY",
+			"pathWaypoints": []any{map[string]any{"x": 21.53, "y": 17.29}},
+		}})
+		missing := "деталь без времени"
+		rec := v1Req(t, h, http.MethodPut, "/api/v1/parts/stock", legacyToken, nil, map[string]any{
+			"items": []any{
+				map[string]any{"store": "AK_4", "partName": missing, "qty": 0},
+				map[string]any{"store": "AK_1", "partName": missing, "qty": 0},
+			},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("legacy stock = %d: %s", rec.Code, rec.Body.String())
+		}
+		v1Dispatch(t, legacyRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-LEGACY-ORDER","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"ROUTINE","status":"DISPATCHED",
+			"part":{"name":"`+missing+`"},
+			"partPlan":{"mode":"ORDER","partName":"`+missing+`","partEtaMin":0.1,
+				"crewEtaMin":1,"readyEtaMin":0.1,"delivered":false,"explanation":"без времени"}
+		}}`)
+		v1Dispatch(t, legacyRoom, `{"type":"`+string(engine.CmdCreateCall)+`","task":{
+			"id":"CALL-LEGACY-QUEUED","standId":"STAND_2","standLabel":"Стоянка 2",
+			"aircraftType":"Airbus A320-200","categoryCode":"B1","priority":"ROUTINE","status":"DISPATCHED",
+			"part":{"name":"`+missing+`"},
+			"partPlan":{"mode":"QUEUED","partName":"`+missing+`","partEtaMin":0.1,
+				"crewEtaMin":1,"readyEtaMin":0.1,"delivered":false,"explanation":"без времени"}
+		}}`)
+		for i := 0; i < 10; i++ {
+			legacyRoom.Host.Tick()
+		}
+		st := legacyRoom.Host.State()
+		for _, id := range []string{"CALL-LEGACY-ORDER", "CALL-LEGACY-QUEUED"} {
+			var plan *engine.PartPlan
+			for i := range st.Tasks {
+				if st.Tasks[i].ID == id {
+					plan = st.Tasks[i].PartPlan
+				}
+			}
+			if plan != nil && plan.Delivered {
+				t.Fatalf("%s without plannedAtSimSec was treated as overdue", id)
+			}
 		}
 	})
 

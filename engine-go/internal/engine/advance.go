@@ -229,7 +229,7 @@ func (e *Engine) moveCouriers(dtSec float64) {
 		return
 	}
 	mapSpanM := e.mapSpanM()
-	pctPerSec := ((s.WeatherSpeeds.VehicleKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0 * s.SimSpeed
+	pctPerSec := ((s.WeatherSpeeds.VehicleKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0
 	delivered := false
 	for i := range s.Couriers {
 		c := &s.Couriers[i]
@@ -242,7 +242,7 @@ func (e *Engine) moveCouriers(dtSec float64) {
 		}
 		speed := pctPerSec
 		if c.SpeedPctPerSimSec != nil && *c.SpeedPctPerSimSec > 0 {
-			speed = *c.SpeedPctPerSimSec * s.SimSpeed
+			speed = *c.SpeedPctPerSimSec
 		}
 		if speed <= 0 {
 			continue
@@ -433,7 +433,14 @@ func (e *Engine) completeTask(taskID, by, note string) {
 	t.Status = "COMPLETED"
 	t.CompletedAtSimSec = &nowSim
 	t.CompletedAtMs = &nowMs
-	e.partsCompleteTask(taskID)
+	if t.Closure != "" {
+		// Closure task (MEL/NO_FAULT): the part was not consumed. Node calls
+		// parts.releaseTask() here instead of parts.completeTask().
+		e.partsReleaseReservation(taskID, false)
+		e.partsReleaseCourierOf(taskID)
+	} else {
+		e.partsCompleteTask(taskID)
+	}
 	if by != "" {
 		t.CloseApproval = &TaskCloseApproval{By: by, AtSimSec: nowSim, Note: note}
 	}
