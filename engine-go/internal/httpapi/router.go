@@ -203,6 +203,10 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/sessions", r.sessionsList)
 	mux.HandleFunc("POST /api/sessions/revoke", r.sessionsRevoke)
 	mux.HandleFunc("POST /api/ai/parse-call", r.aiParseCall)
+	mux.HandleFunc("POST /api/ai/mel-advice", r.aiMelAdvice)
+	mux.HandleFunc("POST /api/ai/explain-dispatch", r.aiExplainDispatch)
+	mux.HandleFunc("POST /api/ai/shift-summary", r.aiShiftSummary)
+	mux.HandleFunc("POST /api/ai/copilot", r.aiCopilot)
 	mux.HandleFunc("GET /api/docs", r.docsUI)
 	mux.HandleFunc("GET /api/openapi.json", r.openapiJSON)
 	mux.HandleFunc("GET /api/metrics", r.metricsHandler)
@@ -211,6 +215,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/track", r.v1Track)
 	r.registerV1Admin(mux)
 	r.registerV1Identity(mux)
+	r.registerV1Emergency(mux)
 	r.registerV1Calls(mux)
 	r.registerV1Vehicles(mux)
 	r.registerV1Faults(mux)
@@ -227,6 +232,7 @@ func NewRouter(d Deps) http.Handler {
 		"/api/health", "/api/login", "/api/register", "/api/account/check",
 		"/api/refresh", "/api/logout", "/api/role", "/api/rooms", "/api/rooms/close",
 		"/api/metrics", "/api/v1/track", "/api/ai/parse-call",
+		"/api/ai/mel-advice", "/api/ai/explain-dispatch", "/api/ai/shift-summary", "/api/ai/copilot",
 	} {
 		mux.HandleFunc(path, r.methodNotAllowed)
 	}
