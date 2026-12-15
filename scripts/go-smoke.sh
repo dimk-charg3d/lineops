@@ -29,6 +29,11 @@ trap cleanup EXIT
 
 mkdir -p "$TMP" "$TMP/static"
 rm -f "$DB" "$DB-shm" "$DB-wal" "$USERS" "$LOG"
+
+if grep -q 'node server/index.mjs' "$ROOT/LineOps.sh"; then
+  echo "LineOps.sh still starts Node" >&2
+  exit 1
+fi
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   echo "port $PORT busy: free it or set SMOKE_PORT" >&2
   exit 1
@@ -51,8 +56,10 @@ done
 echo "health: $(cat "$TMP/health.json")"
 jq -e '.ok == true' "$TMP/health.json" >/dev/null
 
+# На закрытом сервере регистрация без смены возвращает shift_required:
+# смену создаёт начальник смены, поэтому просим роль SHIFT_LEAD и create.
 curl -fsS -m 5 -X POST "$BASE/api/register" -H 'Content-Type: application/json' \
-  -d '{"login":"smoke.user","password":"smoke-pass-123"}' >"$TMP/register.json"
+  -d '{"login":"smoke.user","password":"smoke-pass-123","role":"SHIFT_LEAD","create":true}' >"$TMP/register.json"
 TOKEN="$(jq -r .token "$TMP/register.json")"
 ROOM="$(jq -r .room "$TMP/register.json")"
 [ -n "$TOKEN" ] && [ "$TOKEN" != null ] && [ -n "$ROOM" ] && [ "$ROOM" != null ]
@@ -117,8 +124,14 @@ ws.on('error', (e) => fail(`WS error: ${e.message}`));
 ws.on('close', (code) => fail(`WS closed before tick: ${code}`));
 EOF
 # `ws` живёт в node_modules корня (symlink), поэтому запускаем stdin-модуль из корня.
-(cd "$ROOT" && node --input-type=module - \
-  "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+# В свежем worktree без npm ci проверяем только HTTP-часть и честно помечаем пропуск.
+if (cd "$ROOT" && node -e "require.resolve('ws')" >/dev/null 2>&1); then
+  (cd "$ROOT" && node --input-type=module - \
+    "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+  echo 'ws: ready + tick + ack + chat'
+else
+  echo 'ws: skipped (node_modules/ws отсутствует: нужен npm ci)'
+fi
 
 curl -fsS -m 5 -X POST "$BASE/api/rooms/close" -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $TOKEN" -d '{}' >"$TMP/close.json"
