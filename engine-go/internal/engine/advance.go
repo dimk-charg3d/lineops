@@ -224,25 +224,16 @@ func (e *Engine) moveWorkers(dtSec float64) {
 
 func (e *Engine) moveCouriers(dtSec float64) {
 	s := &e.snapshot.State
+	e.partsTick()
 	if len(s.Couriers) == 0 {
 		return
 	}
 	mapSpanM := e.mapSpanM()
-	pctPerSec := ((s.WeatherSpeeds.VehicleKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0 * s.SimSpeed
+	pctPerSec := ((s.WeatherSpeeds.VehicleKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0
+	delivered := false
 	for i := range s.Couriers {
 		c := &s.Couriers[i]
-		if c.Status == "IDLE" {
-			continue
-		}
-		if c.LoadSecRemaining != nil && *c.LoadSecRemaining > 0 {
-			rem := *c.LoadSecRemaining - dtSec*s.SimSpeed
-			if rem > 0 {
-				c.LoadSecRemaining = &rem
-				continue
-			}
-			c.LoadSecRemaining = nil
-		}
-		if len(c.PathWaypoints) <= 1 {
+		if c.Status == "IDLE" || len(c.PathWaypoints) < 2 {
 			continue
 		}
 		idx := 0
@@ -251,24 +242,61 @@ func (e *Engine) moveCouriers(dtSec float64) {
 		}
 		speed := pctPerSec
 		if c.SpeedPctPerSimSec != nil && *c.SpeedPctPerSimSec > 0 {
-			speed = *c.SpeedPctPerSimSec * s.SimSpeed
+			speed = *c.SpeedPctPerSimSec
 		}
-		nx, ny, nIdx, done := followPath(c.X, c.Y, c.PathWaypoints, idx, speed*dtSec)
-		c.X, c.Y = nx, ny
-		c.CurrentSegmentIndex = &nIdx
-		if done {
-			c.PathWaypoints = nil
-			c.CurrentSegmentIndex = nil
-			if c.Status == "DELIVERING" {
-				if t := e.findTask(c.TaskID); t != nil && t.PartPlan != nil {
-					t.PartPlan.Delivered = true
-				}
-				c.Status = "RETURNING"
+		if speed <= 0 {
+			continue
+		}
+		// Node stepCourier(): drive to loadAtIndex while the loading timer runs,
+		// spend the rest of the tick loading, then drive to the stand.
+		simDt := dtSec * s.SimSpeed
+		remaining := simDt
+		load := 0.0
+		if c.LoadSecRemaining != nil {
+			load = *c.LoadSecRemaining
+		}
+		if load > 0 {
+			limit := len(c.PathWaypoints) - 1
+			if c.LoadAtIndex != nil && *c.LoadAtIndex < limit {
+				limit = *c.LoadAtIndex
+			}
+			if idx < limit && remaining > 0 {
+				nx, ny, nIdx, _ := followPath(c.X, c.Y, c.PathWaypoints, idx, speed*remaining)
+				moved := math.Hypot(nx-c.X, ny-c.Y)
+				remaining = math.Max(0, remaining-moved/speed)
+				c.X, c.Y = nx, ny
+				idx = nIdx
+				c.CurrentSegmentIndex = &idx
+			}
+			if remaining > 0 {
+				spent := math.Min(load, remaining)
+				load -= spent
+				remaining -= spent
+			}
+			if load <= 1e-9 {
+				load = 0
+				c.LoadSecRemaining = nil
 			} else {
-				c.Status = "IDLE"
-				c.TaskID = ""
+				c.LoadSecRemaining = &load
 			}
 		}
+		if load <= 0 {
+			if remaining > 0 {
+				nx, ny, nIdx, _ := followPath(c.X, c.Y, c.PathWaypoints, idx, speed*remaining)
+				c.X, c.Y = nx, ny
+				idx = nIdx
+				c.CurrentSegmentIndex = &idx
+			}
+			if idx >= len(c.PathWaypoints)-1 {
+				if c.Status == "DELIVERING" {
+					delivered = true
+				}
+				e.finishPartsCourierTrip(c)
+			}
+		}
+	}
+	if delivered {
+		e.partsReconsiderQueued()
 	}
 }
 
@@ -405,6 +433,14 @@ func (e *Engine) completeTask(taskID, by, note string) {
 	t.Status = "COMPLETED"
 	t.CompletedAtSimSec = &nowSim
 	t.CompletedAtMs = &nowMs
+	if t.Closure != "" {
+		// Closure task (MEL/NO_FAULT): the part was not consumed. Node calls
+		// parts.releaseTask() here instead of parts.completeTask().
+		e.partsReleaseReservation(taskID, false)
+		e.partsReleaseCourierOf(taskID)
+	} else {
+		e.partsCompleteTask(taskID)
+	}
 	if by != "" {
 		t.CloseApproval = &TaskCloseApproval{By: by, AtSimSec: nowSim, Note: note}
 	}

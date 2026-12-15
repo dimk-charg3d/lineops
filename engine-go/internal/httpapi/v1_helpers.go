@@ -92,6 +92,12 @@ var v1NodeErrorText = map[string]string{
 	"bad_webhook_events":      "Неизвестный тип события",
 	"webhook_private_address": "Адрес вебхука ведёт во внутреннюю сеть",
 	"webhook_unresolved":      "Имя адреса вебхука не найдено",
+	"bad_stock":               "items: непустой список до 500 позиций",
+	"bad_movements":           "items: непустой список до 500 движений",
+	"unknown_shuttle":         "Такого шаттла нет",
+	"unknown_part":            "Такой детали нет в номенклатуре смены",
+	"bad_part_number":         "Каталожный номер: 1–40 знаков, латиница, цифры, точка, дефис, косая черта",
+	"part_number_taken":       "Этот каталожный номер уже закреплён за другой деталью",
 }
 
 // v1KeyRecord is the integration key record shared by Node and Go. Node writes
