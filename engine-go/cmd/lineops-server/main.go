@@ -118,8 +118,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Оба имени: LineOps.sh/Docker традиционно передают LINEOPS_TELEGRAM_TOKEN,
+	// а сам Go-сервер читал TELEGRAM_BOT_TOKEN.
+	telegramToken := os.Getenv("TELEGRAM_BOT_TOKEN")
+	if telegramToken == "" {
+		telegramToken = os.Getenv("LINEOPS_TELEGRAM_TOKEN")
+	}
 	_ = telegram.Start(ctx, telegram.Config{
-		Token:  os.Getenv("TELEGRAM_BOT_TOKEN"),
+		Token:  telegramToken,
 		Logger: log.Default(),
 	})
 	errCh := make(chan error, 1)

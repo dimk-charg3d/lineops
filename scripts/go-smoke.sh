@@ -29,6 +29,13 @@ trap cleanup EXIT
 
 mkdir -p "$TMP" "$TMP/static"
 rm -f "$DB" "$DB-shm" "$DB-wal" "$USERS" "$LOG"
+
+for f in LineOps.sh LineOps.bat scripts/deploy-local.sh; do
+  if grep -q 'node server/index\.mjs' "$ROOT/$f"; then
+    echo "$f still starts Node" >&2
+    exit 1
+  fi
+done
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   echo "port $PORT busy: free it or set SMOKE_PORT" >&2
   exit 1
@@ -51,8 +58,10 @@ done
 echo "health: $(cat "$TMP/health.json")"
 jq -e '.ok == true' "$TMP/health.json" >/dev/null
 
+# На закрытом сервере регистрация без смены возвращает shift_required:
+# смену создаёт начальник смены, поэтому просим роль SHIFT_LEAD и create.
 curl -fsS -m 5 -X POST "$BASE/api/register" -H 'Content-Type: application/json' \
-  -d '{"login":"smoke.user","password":"smoke-pass-123"}' >"$TMP/register.json"
+  -d '{"login":"smoke.user","password":"smoke-pass-123","role":"SHIFT_LEAD","create":true}' >"$TMP/register.json"
 TOKEN="$(jq -r .token "$TMP/register.json")"
 ROOM="$(jq -r .room "$TMP/register.json")"
 [ -n "$TOKEN" ] && [ "$TOKEN" != null ] && [ -n "$ROOM" ] && [ "$ROOM" != null ]
@@ -72,19 +81,24 @@ grep -q '^<html' "$TMP/index.got.html"
 echo 'static SPA: index.html'
 
 cat >"$TMP/ws.mjs" <<'EOF'
-import WebSocket from 'ws';
 const [url, token, room] = process.argv.slice(2);
+if (typeof WebSocket !== 'function') {
+  console.error('global WebSocket is missing: Node.js >=22.13 required');
+  process.exit(1);
+}
 const ws = new WebSocket(url);
 const fail = (m) => { console.error(m); process.exit(1); };
 const timer = setTimeout(() => fail('WS timeout: no ready+tick'), 8000);
+let done = false;
 let ready = false;
 let gotTick = false;
 let gotAck = false;
 let gotChat = false;
-ws.on('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
-ws.on('message', (raw) => {
+ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
+ws.addEventListener('message', (event) => {
+  const raw = typeof event.data === 'string' ? event.data : String(event.data);
   let msg;
-  try { msg = JSON.parse(String(raw)); } catch { return; }
+  try { msg = JSON.parse(raw); } catch { return; }
   if (msg.t === 'room_closed') return fail('room_closed during smoke');
   if (msg.t === 'ready') {
     if (msg.room !== room) return fail(`ready room=${msg.room}, want ${room}`);
@@ -108,17 +122,30 @@ ws.on('message', (raw) => {
     console.log(`chat_msg: id=${msg.message.id} text=${msg.message.text}`);
   }
   if (gotTick && gotAck && gotChat) {
+    done = true;
     clearTimeout(timer);
     ws.close();
     process.exit(0);
   }
 });
-ws.on('error', (e) => fail(`WS error: ${e.message}`));
-ws.on('close', (code) => fail(`WS closed before tick: ${code}`));
+ws.addEventListener('error', () => fail('WS error'));
+ws.addEventListener('close', (event) => {
+  if (!done) fail(`WS closed before tick: ${event.code}`);
+});
 EOF
-# `ws` живёт в node_modules корня (symlink), поэтому запускаем stdin-модуль из корня.
-(cd "$ROOT" && node --input-type=module - \
-  "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+# Node.js 22.13+ (требование LineOps.sh) имеет глобальный WebSocket:
+# отдельный пакет ws и node_modules для проверки сокета не нужны.
+if command -v node >/dev/null 2>&1 \
+   && (cd "$ROOT" && node -e "process.exit(typeof WebSocket === 'function' ? 0 : 1)" >/dev/null 2>&1); then
+  (cd "$ROOT" && node --input-type=module - \
+    "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+  echo 'ws: ready + tick + ack + chat'
+elif [ "${SMOKE_ALLOW_SKIP_WS:-0}" = "1" ]; then
+  echo 'ws: skipped (SMOKE_ALLOW_SKIP_WS=1)'
+else
+  echo 'ws: FAIL: global WebSocket missing (Node.js >=22.13 required; set SMOKE_ALLOW_SKIP_WS=1 to skip)' >&2
+  exit 1
+fi
 
 curl -fsS -m 5 -X POST "$BASE/api/rooms/close" -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $TOKEN" -d '{}' >"$TMP/close.json"

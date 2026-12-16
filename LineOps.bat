@@ -5,19 +5,19 @@ rem
 rem   LineOps.bat                  меню с переключателями; последний выбор запоминается
 rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
 rem   LineOps.bat check | test     проверка здоровья сервисов, API, сокетов и раздачи APK
-rem   LineOps.bat start --build    принудительная пересборка образов Docker / Node
+rem   LineOps.bat start --build    принудительная пересборка образов Docker / Go-сервера и сайта
 rem   LineOps.bat start --lineprx  плюс узел LineProxy - QR и шифрованный туннель для телефонов
 rem   LineOps.bat start --relay=root@VPS  то же из любой сети: через VPS
 rem   LineOps.bat start --stt      плюс голос копилота без интернета - Whisper на этом компьютере
 rem   LineOps.bat start --pg       PostgreSQL вместо SQLite
 rem   LineOps.bat start --cached   каталог аэропортов только из public\airports, без сети при сборке
 rem   LineOps.bat start --fast     без каталога аэропортов
-rem   LineOps.bat start --node     без Docker, на Node.js 22.13+
+rem   LineOps.bat start --node     без Docker: Go-сервер смены + сайт на Node.js 22.13+
 rem   LineOps.bat start --offline  собрать также офлайн-файл LineOps.html
 rem   LineOps.bat stop / status / logs
 rem   --yes                        не спрашивать: ставить недостающее и запускать
 rem
-rem Порядок: Docker Desktop - нет, предложит поставить через winget - Node.js 22.13+ -
+rem Порядок: Docker Desktop - нет, предложит поставить через winget - Node.js 22.13+ и Go 1.26+ -
 rem офлайн-файл LineOps.html или демо https://charg3d.ru/lineops/
 rem Порт: LINEOPS_PORT, иначе 80, а если занят - 8080, 8081 или 8090.
 rem Бот в Telegram - переменными LINEOPS_TELEGRAM_TOKEN и LINEOPS_TELEGRAM_OWNER.
@@ -147,7 +147,7 @@ if defined RELAY_ADDR (
 )
 echo     c  %BX_STT% Голос копилота без интернета (Whisper)
 echo     d  %BX_PG% PostgreSQL вместо встроенного SQLite
-echo     e  %BX_NODE% Без Docker, на чистом Node.js
+echo     e  %BX_NODE% Без Docker: Go-сервер + vite
 echo     f  [▾] Каталог аэропортов: %AP_LABEL%
 echo     g  %BX_BUILD% Принудительная пересборка (--build)
 echo.
@@ -262,26 +262,24 @@ call :wait "%BASE%/lineops/api/health" 30 || set "API=сервер смены н
 set "MODE=Docker"
 goto :started
 
-rem ---- 2. Node.js ----------------------------------------------------------
+rem ---- 2. Node.js + Go -----------------------------------------------------
 :node
 where node >nul 2>&1 || call :offer_node
 where node >nul 2>&1 || goto :fallback
 node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)" || (echo [LineOps] Node.js слишком старый, нужен 22.13 или новее. & goto :fallback)
+where go >nul 2>&1 || (echo [LineOps] Для сервера смены нужен Go 1.26+ - установите Go и запустите снова. & goto :fallback)
 call :pick_port
 set "URL=http://localhost:%LINEOPS_PORT%/"
-echo [LineOps] Node.js найден: проверка зависимостей и запуск...
+echo [LineOps] Node.js и Go найдены: проверка зависимостей и запуск...
 if not exist node_modules call npm ci --no-audit --no-fund || goto :fallback
-if not exist server\node_modules (pushd server & call npm ci --no-audit --no-fund & popd)
 
 set "NEED_BUILD="
 if not exist dist\index.html set "NEED_BUILD=1"
-if not exist server\build\engine.mjs set "NEED_BUILD=1"
 if defined FORCE_BUILD set "NEED_BUILD=1"
 
 if defined NEED_BUILD (
-  echo [LineOps] Собираю веб-интерфейс и ядро смены...
+  echo [LineOps] Собираю веб-интерфейс...
   call npm run build || goto :fallback
-  call npm run --silent build:engine || goto :fallback
 ) else (
   echo [LineOps] Использую готовую сборку dist ^(для пересборки: LineOps.bat start --build^)
 )
@@ -294,15 +292,27 @@ if defined BUILD_OFFLINE (
 )
 
 if not exist %RUN_DIR% mkdir %RUN_DIR%
+if not exist "%RUN_DIR%\bin" mkdir "%RUN_DIR%\bin"
 echo %LINEOPS_PORT% > "%RUN_DIR%\web.port"
 echo 8787 > "%RUN_DIR%\server.port"
+set "SRV_BIN=%RUN_DIR%\bin\lineops-server.exe"
+set "SRV_BIN_ABS=%CD%\%SRV_BIN%"
+echo [LineOps] Сборка сервера смены на Go...
+pushd engine-go
+go build -o "%SRV_BIN_ABS%" ./cmd/lineops-server
+if errorlevel 1 (
+  popd
+  echo [LineOps] Ошибка при сборке сервера смены - см. engine-go\cmd\lineops-server.
+  goto :fallback
+)
+popd
 rem Сервер слушает 8787: на этот адрес vite preview проксирует /api и /ws
-start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& set LINEOPS_OPEN_STAND=%LINEOPS_OPEN_STAND%&& set LINEOPS_ENGINEER_PIN=%LINEOPS_ENGINEER_PIN%&& node server/index.mjs > %RUN_DIR%\server.log 2>&1"
+start "LineOps server" /min cmd /c "set LINEOPS_PORT=8787&& set LINEOPS_OPEN_STAND=%LINEOPS_OPEN_STAND%&& set LINEOPS_ENGINEER_PIN=%LINEOPS_ENGINEER_PIN%&& set LINEOPS_DISPATCHER_PASSWORD=%LINEOPS_DISPATCHER_PASSWORD%&& set LINEOPS_CHIEF_PASSWORD=%LINEOPS_CHIEF_PASSWORD%&& set LINEOPS_DATA_KEY=%LINEOPS_DATA_KEY%&& %SRV_BIN% >> %RUN_DIR%\server.log 2>&1"
 start "LineOps web" /min cmd /c "node node_modules\vite\bin\vite.js preview --host 0.0.0.0 --port %LINEOPS_PORT% --strictPort > %RUN_DIR%\web.log 2>&1"
 call :wait "%URL%" 120 || (echo [LineOps] Сайт не ответил: см. %RUN_DIR%\web.log & goto :fallback)
 set "API=сервер смены отвечает"
 call :wait "%URL%api/health" 30 || set "API=сервер смены не ответил - см. %RUN_DIR%\server.log; сайт работает без него"
-set "MODE=Node.js"
+set "MODE=Go"
 goto :started
 
 :started
@@ -332,9 +342,9 @@ if not "%LP_HOST%"=="" if not "%LP_HOST%"=="127.0.0.1" (
 if "%LINEOPS_OPEN_STAND%"=="1" start "" "%URL%"
 goto :end
 
-rem ---- 3. Без Docker и Node.js ---------------------------------------------
+rem ---- 3. Без Docker, Node.js и Go -----------------------------------------
 :fallback
-echo [LineOps] Без Docker и Node.js сервер не запустить.
+echo [LineOps] Без Docker нужны Node.js 22.13+ (сайт) и Go 1.26+ (сервер смены).
 :offline
 if exist LineOps.html (echo [LineOps] Открываю офлайн-версию LineOps.html - без установки и без интернета. & start "" "%CD%\LineOps.html" & goto :end)
 if exist dist-offline\LineOps.html (echo [LineOps] Открываю офлайн-версию dist-offline\LineOps.html. & start "" "%CD%\dist-offline\LineOps.html" & goto :end)
@@ -376,8 +386,9 @@ if not exist %RUN_DIR% mkdir %RUN_DIR%
 set "LP_CFG=%RUN_DIR%\lineproxy.json"
 rem Узел всегда перезапускается: настройки он читает только при старте, а сервер и адрес могли смениться
 taskkill /fi "WINDOWTITLE eq LineOps proxy*" /t /f >nul 2>&1
-rem Сайт на Node.js только раздаёт страницы, сервер смены слушает отдельно
+rem Сайт (vite preview) только раздаёт страницы, Go-сервер смены слушает отдельно
 set "LP_UP=%URL%"
+if "%MODE%"=="Go" set "LP_UP=http://127.0.0.1:8787/"
 if "%MODE%"=="Node.js" set "LP_UP=http://127.0.0.1:8787/"
 rem Адрес берётся при каждом запуске: на другой сети QR должен вести на новый адрес
 set "LP_HOST=%LINEPROXY_HOST%"
@@ -417,7 +428,7 @@ exit /b %errorlevel%
 
 :status
 call :compose_detect && %COMPOSE% --profile db ps
-netstat -ano -p tcp | findstr /i "LISTENING" | findstr /c:":8787 " >nul 2>&1 && echo [LineOps] Режим Node.js: работает, журналы - %RUN_DIR%\
+netstat -ano -p tcp | findstr /i "LISTENING" | findstr /c:":8787 " >nul 2>&1 && echo [LineOps] Локальный режим (Go + vite): работает, журналы - %RUN_DIR%\
 call :stt_running && (echo [LineOps] Голос копилота: Whisper на 127.0.0.1:%STT_PORT%) || (echo [LineOps] Голос копилота: через браузер, Whisper не запущен)
 netstat -ano -p tcp | findstr /i "LISTENING" | findstr /c:":%LINEPROXY_PORT% " >nul 2>&1 && (echo [LineOps] LineProxy туннель: работает на порту %LINEPROXY_PORT%) || (echo [LineOps] LineProxy туннель: выключен)
 call :relay_running && (echo [LineOps] Туннель через VPS: работает (%RELAY%))
@@ -450,7 +461,7 @@ echo   LineOps.bat start --stt      плюс голос копилота без 
 echo   LineOps.bat start --pg       PostgreSQL вместо SQLite
 echo   LineOps.bat start --cached   каталог аэропортов только из public\airports, без сети при сборке
 echo   LineOps.bat start --fast     без каталога аэропортов
-echo   LineOps.bat start --node     без Docker, на Node.js 22.13+
+echo   LineOps.bat start --node     без Docker: Go-сервер смены + сайт на Node.js 22.13+
 echo   LineOps.bat start --offline  собрать также офлайн-файл LineOps.html
 echo   LineOps.bat stop ^| status ^| logs
 echo   --yes                        не спрашивать: ставить недостающее и запускать
