@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Локальный деплой LineOps без Docker (Node.js 22+).
+# Локальный деплой LineOps без Docker (Node.js 22.13+ для сайта, Go 1.26+ для сервера смены).
 #
 #   ./scripts/deploy-local.sh start           — запуск сервера и веб-клиента
 #   ./scripts/deploy-local.sh start -f        — запуск на переднем плане (Ctrl+C для остановки)
@@ -73,6 +73,12 @@ pid_is_ours() {
   [ "$cwd" = "$ROOT" ]
 }
 
+# Go-бинарник могли запустить как .lineops-run/..., ./... или абсолютным путём;
+# pid_is_ours отсекает такие же серверы из соседних worktree.
+go_server_pids() {
+  pgrep -f '^([^ ]*/)?\.lineops-run/bin/lineops-server( |$)' 2>/dev/null || true
+}
+
 stop_services() {
   say "Остановка локальных сервисов LineOps..."
   local pids=()
@@ -86,8 +92,10 @@ stop_services() {
     fi
   done
 
-  # Проверяем также процессы из текущего рабочего каталога
-  for p in $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null || true) \
+  # Проверяем также Go-сервер и оставшиеся от миграции Node-процессы
+  # из текущего рабочего каталога: соседние worktree не трогаем.
+  for p in $(go_server_pids) \
+           $(pgrep -f '^[^ ]*node [^ ]*server/index\.mjs' 2>/dev/null || true) \
            $(pgrep -f '^[^ ]*node [^ ]*vite(\.js)? preview' 2>/dev/null || true); do
     if pid_is_ours "$p" 2>/dev/null; then
       pids+=("$p")
@@ -147,28 +155,35 @@ start_services() {
   stop_services
   pick_web_port
 
-  say "Запуск локального стенда LineOps (Node.js $(node -v))..."
+  command -v go >/dev/null 2>&1 || die "Для сервера смены нужен Go 1.26+ (engine-go). Установите Go и запустите снова."
+  say "Запуск локального стенда LineOps (Node.js $(node -v), Go $(go version | awk '{print $3}'))..."
 
   # Сборка если необходимо
   local need_build=0
   [ ! -f dist/index.html ] && need_build=1
-  [ ! -f server/build/engine.mjs ] && need_build=1
   [ "$FORCE_BUILD" -eq 1 ] && need_build=1
 
   if [ "$need_build" -eq 1 ]; then
-    say "Сборка фронтенда и ядра смены..."
-    npm run build
-    npm run --silent build:engine
+    say "Сборка фронтенда..."
+    npm run build || die "Ошибка при сборке веб-клиента (npm run build)."
   fi
 
   sync_apk
 
-  # 1. Запуск backend сервера смены
+  # 1. Сборка и запуск Go-сервера смены
+  local srv_bin="$RUN_DIR/bin/lineops-server"
+  mkdir -p "$RUN_DIR/bin"
+  say "Сборка Go-сервера смены..."
+  ( cd engine-go && go build -o "$srv_bin" ./cmd/lineops-server ) \
+    || die "Ошибка при сборке сервера смены (engine-go/cmd/lineops-server)."
   say "Запуск backend API (порт $API_PORT)..."
   LINEOPS_PORT="$API_PORT" \
-  LINEOPS_OPEN_STAND="1" \
+  LINEOPS_OPEN_STAND="${LINEOPS_OPEN_STAND:-1}" \
   LINEOPS_ENGINEER_PIN="$PIN" \
-  nohup node server/index.mjs >>"$RUN_DIR/server.log" 2>&1 &
+  LINEOPS_DISPATCHER_PASSWORD="${LINEOPS_DISPATCHER_PASSWORD:-}" \
+  LINEOPS_CHIEF_PASSWORD="${LINEOPS_CHIEF_PASSWORD:-}" \
+  LINEOPS_DATA_KEY="${LINEOPS_DATA_KEY:-}" \
+  nohup "$srv_bin" >>"$RUN_DIR/server.log" 2>&1 &
   echo $! >"$RUN_DIR/server.pid"
   echo "$API_PORT" >"$RUN_DIR/server.port"
 
@@ -205,6 +220,13 @@ status_services() {
   [ -f "$RUN_DIR/web.pid" ] && w_pid="$(cat "$RUN_DIR/web.pid")"
   [ -n "$s_pid" ] && kill -0 "$s_pid" 2>/dev/null && s_alive=1
   [ -n "$w_pid" ] && kill -0 "$w_pid" 2>/dev/null && w_alive=1
+  # pid-файл мог устареть: ищем живой Go-сервер именно из этой папки
+  if [ "$s_alive" -eq 0 ]; then
+    local p
+    for p in $(go_server_pids); do
+      if pid_is_ours "$p" 2>/dev/null; then s_pid="$p"; s_alive=1; fi
+    done
+  fi
 
   local wp; wp="$(cat "$RUN_DIR/web.port" 2>/dev/null || echo "$WEB_PORT")"
   local sp; sp="$(cat "$RUN_DIR/server.port" 2>/dev/null || echo "$API_PORT")"
@@ -213,9 +235,9 @@ status_services() {
   echo " Статус локального деплоя LineOps"
   echo "=========================================="
   if [ "$s_alive" -eq 1 ]; then
-    printf '  Backend (API):   \033[32mАКТИВЕН\033[0m (PID %s, порт %s)\n' "$s_pid" "$sp"
+    printf '  Backend (Go API): \033[32mАКТИВЕН\033[0m (PID %s, порт %s)\n' "$s_pid" "$sp"
   else
-    printf '  Backend (API):   \033[31mОСТАНОВЛЕН\033[0m\n'
+    printf '  Backend (Go API): \033[31mОСТАНОВЛЕН\033[0m\n'
   fi
 
   if [ "$w_alive" -eq 1 ]; then
