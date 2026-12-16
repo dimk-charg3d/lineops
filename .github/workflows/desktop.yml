@@ -43,6 +43,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Go (version from engine-go/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: engine-go/go.mod
+          cache-dependency-path: engine-go/go.sum
+
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
