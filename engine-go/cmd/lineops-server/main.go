@@ -29,6 +29,13 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// productionMode turns on the production bootstrap (random passwords instead
+// of the public "demo" default). LINEOPS_PROD is the Go-native switch; NODE_ENV
+// stays as a fallback for older launch scripts and local .env files.
+func productionMode() bool {
+	return os.Getenv("LINEOPS_PROD") == "1" || os.Getenv("NODE_ENV") == "production"
+}
+
 // splitCIDRs parses a comma-separated proxy CIDR list. Empty means that no
 // X-Forwarded-For header is trusted.
 func splitCIDRs(raw string) []string {
@@ -62,7 +69,7 @@ func main() {
 	_ = flag.String("users", "", "deprecated: ignored, accounts are stored in SQLite")
 	staticDir := flag.String("static", envOr("LINEOPS_STATIC", "dist"), "каталог собранного SPA")
 	snapshotPath := flag.String("snapshot", os.Getenv("LINEOPS_SNAPSHOT"), "JSON ShiftEngine snapshot (по умолчанию полный v1)")
-	prod := flag.Bool("prod", os.Getenv("NODE_ENV") == "production", "production-режим: случайные пароли при первом старте")
+	prod := flag.Bool("prod", productionMode(), "production-режим: случайные пароли при первом старте")
 	trustedProxies := flag.String("trusted-proxies", os.Getenv("LINEOPS_TRUSTED_PROXIES"), "CIDR доверенных прокси (через запятую), которым можно доверять X-Forwarded-For")
 	flag.Parse()
 

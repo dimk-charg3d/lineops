@@ -18,6 +18,8 @@
 #   LINEOPS_TELEGRAM_OWNER       владелец стикерпака (числовой ID в Telegram)
 #   LINEOPS_DATA_KEY             ключ шифрования данных в базе: 64 шестнадцатеричных знака (openssl rand -hex 32)
 #                                или фраза от 16 знаков. Потеряете ключ — зашифрованные данные не восстановить
+#   LINEOPS_JWT_SECRET           ключ подписи токенов входа (необязательно; без него ключ
+#                                генерируется при старте и токены не переживают перезапуск)
 #   PostgreSQL (по желанию; пошаговый перенос — docs/tech/DEPLOY_POSTGRES.md):
 #     COMPOSE_PROFILES=pg        поднять сервис db рядом
 #     POSTGRES_PASSWORD          пароль базы (обязателен при профиле pg)
@@ -52,8 +54,9 @@ services:
       LINEOPS_WEBHOOK_ALLOW_PRIVATE: "${LINEOPS_WEBHOOK_ALLOW_PRIVATE:-}"
       LINEOPS_ARCHIVE_KEEP: "${LINEOPS_ARCHIVE_KEEP:-}"
       LINEOPS_IDLE_MS: "${LINEOPS_IDLE_MS:-}"
-      # Куча V8 меньше предела контейнера: сборщик мусора срабатывает раньше, чем ядро убьёт процесс
-      NODE_OPTIONS: "--max-old-space-size=256"
+      # Ключ подписи токенов (необязательно): без него сервер генерирует свой,
+      # и после перезапуска все сессии придётся открыть заново
+      LINEOPS_JWT_SECRET: "${LINEOPS_JWT_SECRET:-}"
     volumes:
       - lineops_data:/data
     # С профилем pg api ждёт базу; без профиля зависимость не требуется и ничего не меняется
@@ -66,7 +69,8 @@ services:
       interval: 2s
       timeout: 2s
       retries: 3
-      start_period: 1s
+      # Холодный старт (база + восстановление смен) не должен считаться провалом
+      start_period: 5s
     # До 5 смен одновременно, мессенджер LineTime и картинки маршрутов для бота
     mem_limit: 384m
     cpus: 0.5
