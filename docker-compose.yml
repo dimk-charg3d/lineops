@@ -50,7 +50,8 @@ services:
     restart: unless-stopped
     depends_on:
       api:
-        condition: service_started
+        # Сайт ждёт готовый сервер: первые запросы /api не должны получать 502
+        condition: service_healthy
         required: false
     ports:
       - "${LINEOPS_BIND:-127.0.0.1}:${LINEOPS_PORT:-80}:8080"
@@ -75,6 +76,10 @@ services:
     build:
       context: .
       target: api
+      args:
+        # Версия и время сборки попадают в окружение образа и в /api/health
+        LINEOPS_VERSION: "${LINEOPS_VERSION:-dev}"
+        LINEOPS_BUILT_AT: "${LINEOPS_BUILT_AT:-}"
     image: lineops-api:latest
     container_name: lineops_api
     restart: unless-stopped
@@ -95,6 +100,9 @@ services:
       LINEOPS_TELEGRAM_TOKEN: "${LINEOPS_TELEGRAM_TOKEN:-}"
       LINEOPS_TELEGRAM_OWNER: "${LINEOPS_TELEGRAM_OWNER:-}"
       LINEOPS_DATA_KEY: "${LINEOPS_DATA_KEY:-}"
+      # Ключ подписи токенов (необязательно): без него сервер генерирует свой,
+      # и после перезапуска всем придётся войти заново
+      LINEOPS_JWT_SECRET: "${LINEOPS_JWT_SECRET:-}"
       # Внешний LLM / Copilot AI (OpenAI API / Ollama / vLLM)
       AI_API_URL: "${AI_API_URL:-${OLLAMA_BASE_URL:-}}"
       AI_MODEL: "${AI_MODEL:-qwen2.5:7b}"
@@ -103,6 +111,13 @@ services:
       OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
     volumes:
       - lineops_data:/data
+    # /healthz — дешёвая проверка живости Go-сервера, без авторизации
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 3
+      start_period: 1s
     tmpfs:
       - /tmp
     mem_limit: 256m

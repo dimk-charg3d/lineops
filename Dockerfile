@@ -34,7 +34,11 @@ LABEL org.opencontainers.image.title="LineOps API" \
       org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 WORKDIR /app
+# RuntimeConfig читает версию и время сборки из окружения: /api/health отдаёт их,
+# а deploy.sh сверяет version с тегом выкаченного образа.
 ENV NODE_ENV=production LINEOPS_DB=/data/lineops.db LINEOPS_VERSION=$LINEOPS_VERSION LINEOPS_BUILT_AT=$LINEOPS_BUILT_AT
+# LINEOPS_JWT_SECRET (необязательно) задаётся при запуске контейнера, не при сборке:
+# без него сервер сгенерирует ключ сам и токены не переживут перезапуск.
 RUN adduser -D -u 10001 lineops && mkdir -p /data && chown lineops:lineops /data
 COPY --from=go-build /out/lineops-server /usr/local/bin/lineops-server
 USER lineops
