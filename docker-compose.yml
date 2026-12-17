@@ -117,7 +117,9 @@ services:
       interval: 2s
       timeout: 2s
       retries: 3
-      start_period: 1s
+      # Go-сервер при холодном старте открывает базу и восстанавливает смены:
+      # 5 с не считаются провалом, дальше — три попытки по 2 с
+      start_period: 5s
     tmpfs:
       - /tmp
     mem_limit: 256m
