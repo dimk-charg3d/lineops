@@ -169,34 +169,23 @@ func cloneSlice[T any](s []T) []T {
 }
 
 // State returns a snapshot-safe copy of EngineState (ShiftEngine.getState()).
+//
+// The copy must be deep: workers/tasks carry nested pointers and slices
+// (GPS, awaitingAck, crew, part plans) that Advance() mutates on the host tick
+// goroutine while HTTP handlers marshal the returned state. A shallow slice
+// copy left those nested values shared and the race detector caught a real
+// read/write race between followGps() and json.Marshal. Marshal under the
+// read lock, then unmarshal into an independent value.
 func (e *Engine) State() State {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-	st := e.snapshot.State
-	st.Workers = cloneSlice(st.Workers)
-	st.Tasks = cloneSlice(st.Tasks)
-	st.ArchivedTasks = cloneSlice(st.ArchivedTasks)
-	st.AllHistoricalTasks = cloneSlice(st.AllHistoricalTasks)
-	st.Notifications = cloneSlice(st.Notifications)
-	st.Closures = cloneSlice(st.Closures)
-	st.EmergencyLog = cloneSlice(st.EmergencyLog)
-	st.DeferredDefects = cloneSlice(st.DeferredDefects)
-	st.DispatchStats = cloneSlice(st.DispatchStats)
-	st.ManualAckWorkerIds = cloneSlice(st.ManualAckWorkerIds)
-	st.VehiclePool = cloneSlice(st.VehiclePool)
-	st.CustomElements = cloneSlice(st.CustomElements)
-	st.CustomConnections = cloneSlice(st.CustomConnections)
-	st.Couriers = cloneSlice(st.Couriers)
-	st.Phantoms = cloneSlice(st.Phantoms)
-	st.Requests = cloneSlice(st.Requests)
-	st.CustomFaults = cloneSlice(st.CustomFaults)
-	st.FaultCatalog.Custom = cloneSlice(st.FaultCatalog.Custom)
-	if st.FaultCatalog.Overrides != nil {
-		overrides := make(map[string]json.RawMessage, len(st.FaultCatalog.Overrides))
-		for id, raw := range st.FaultCatalog.Overrides {
-			overrides[id] = append(json.RawMessage(nil), raw...)
-		}
-		st.FaultCatalog.Overrides = overrides
+	raw, err := json.Marshal(e.snapshot.State)
+	e.mu.RUnlock()
+	if err != nil {
+		return State{}
+	}
+	var st State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return State{}
 	}
 	return st
 }
