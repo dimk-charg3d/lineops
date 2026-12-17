@@ -3,8 +3,8 @@
  * LINEOPS DESKTOP: ВСТРОЕННЫЙ СЕРВЕР И ПРОКСИ-ШЛЮЗ (EMBEDDED DESKTOP GATEWAY)
  * ----------------------------------------------------------------------------
  * Превращает LineOps Desktop в полноценное автономное приложение:
- *   1. Запускает бэкенд LineOps (server/index.mjs с SQLite в userData) при его
- *      отсутствии или подключается к уже запущенному экземпляру.
+ *   1. Запускает Go-бэкенд LineOps (bin/lineops-server с SQLite в userData) при
+ *      его отсутствии или подключается к уже запущенному экземпляру.
  *   2. Раздаёт статический фронтенд (dist/) по HTTP на 127.0.0.1 с правильными
  *      MIME-типами и SPA-фолбеком на index.html.
  *   3. Проксирует запросы /api/* и сокеты /ws на локальный бэкенд.
@@ -132,28 +132,40 @@ class EmbeddedServerGateway {
   }
 
   /**
-   * Разрешение пути к Go-бинарнику (приоритетно) или fallback на server/index.mjs.
+   * Разрешение пути к Go-бинарнику lineops-server.
+   * Фолбэк на Node-сервер отсутствует: без Go-бинарника запуск невозможен.
+   * @throws {Error} если бинарник не найден ни в одном из кандидатов.
    */
   resolveBackendExec() {
     const binName = process.platform === 'win32' ? 'lineops-server.exe' : 'lineops-server';
     const binCandidates = [
-      path.join(this.rootDir, 'engine-go', binName),
+      process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bin', binName) : null,
       path.join(this.rootDir, 'bin', binName),
+      path.join(this.rootDir, 'engine-go', 'bin', binName),
       process.resourcesPath ? path.join(process.resourcesPath, 'bin', binName) : null,
       process.resourcesPath ? path.join(process.resourcesPath, binName) : null
     ].filter(Boolean);
+
+    // Бинарник внутри app.asar не исполняется ОС — такой путь не годится.
+    const isVirtualAsarPath = (p) =>
+      p.includes(`${path.sep}app.asar${path.sep}`) && !p.includes(`${path.sep}app.asar.unpacked${path.sep}`);
+
     for (const b of binCandidates) {
-      if (fs.existsSync(b)) return { cmd: b, args: [], cwd: this.rootDir };
+      if (isVirtualAsarPath(b)) continue;
+      if (fs.existsSync(b)) {
+        // cwd должен быть реальным каталогом: rootDir в упакованном приложении
+        // указывает на app.asar (файл), и spawn() с таким cwd падает с ENOTDIR.
+        const cwd = path.dirname(b);
+        if (isVirtualAsarPath(cwd) || !fs.statSync(cwd).isDirectory()) {
+          throw new Error(`Некорректный рабочий каталог Go-бэкенда: ${cwd}`);
+        }
+        return { cmd: b, args: [], cwd };
+      }
     }
 
-    let serverScript = path.join(this.rootDir, 'server/index.mjs');
-    if (!fs.existsSync(serverScript) && process.resourcesPath) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'server', 'index.mjs');
-      if (fs.existsSync(unpacked)) serverScript = unpacked;
-    }
-    return fs.existsSync(serverScript)
-      ? { cmd: process.execPath, args: [serverScript], cwd: path.dirname(path.dirname(serverScript)), isNode: true }
-      : null;
+    throw new Error(
+      `Go-бинарник ${binName} не найден. Ожидался один из путей: ${binCandidates.join(', ')}`
+    );
   }
 
   /**
@@ -163,10 +175,6 @@ class EmbeddedServerGateway {
     if (this.isStopping) return;
 
     const target = this.resolveBackendExec();
-    if (!target) {
-      console.warn('[Desktop Gateway] lineops-server / server/index.mjs не найден, пропуск запуска ядра');
-      return;
-    }
 
     const dbDir = path.join(this.userDataPath, 'data');
     fs.mkdirSync(dbDir, { recursive: true });
@@ -189,7 +197,6 @@ class EmbeddedServerGateway {
 
     const env = {
       ...process.env,
-      ...(target.isNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       NODE_ENV: 'production',
       LINEOPS_PORT: String(this.backendPort),
       LINEOPS_DB: dbPath,
@@ -232,7 +239,13 @@ class EmbeddedServerGateway {
       if (this.crashRestarts.length <= 5) {
         console.warn(`[Desktop Supervisor] Аварийный перезапуск бэкенда LineOps (попытка ${this.crashRestarts.length}/5)...`);
         setTimeout(() => {
-          if (!this.isStopping) this.spawnBackendProcess();
+          if (!this.isStopping) {
+            try {
+              this.spawnBackendProcess();
+            } catch (err) {
+              console.error('[Desktop Supervisor] Не удалось перезапустить Go-бинарник:', err.message);
+            }
+          }
         }, 500);
       } else {
         console.error('[Desktop Supervisor] Превышен лимит перезапусков ядра за 60 секунд. Ожидание вмешательства оператора.');
@@ -286,7 +299,7 @@ class EmbeddedServerGateway {
   }
 
   /**
-   * Запуск встроенного процесса LineOps API (server/index.mjs).
+   * Запуск встроенного Go-процесса LineOps API (bin/lineops-server).
    */
   async startBackendIfNeeded() {
     const isAlive = await this.checkBackend(this.backendPort);
