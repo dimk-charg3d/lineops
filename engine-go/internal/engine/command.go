@@ -1026,60 +1026,10 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if s.Emergency != nil {
-			return CommandError("emergency_active")
-		}
-		if p.Kind != "AIR" && p.Kind != "FIRE" && p.Kind != "BOMB" && p.Kind != "STORM" {
-			return CommandError("bad_emergency")
-		}
-		e.emergencySeq++
-		roll := make([]EmergencyRollEntry, 0)
-		for i := range s.Workers {
-			w := &s.Workers[i]
-			if e.isWorkerInZone(*w, p.Zone) {
-				shelterID := w.BaseID
-				if shelterID == "" {
-					shelterID = "DUTY_MAIN"
-				}
-				w.EmergencyShelter = shelterID
-				roll = append(roll, EmergencyRollEntry{
-					WorkerID:     w.ID,
-					WorkerName:   w.Name,
-					ShelterID:    shelterID,
-					ShelterLabel: shelterID,
-					State:        "EN_ROUTE",
-					Phone:        w.IsLiveSession != nil && *w.IsLiveSession,
-					FromX:        w.X,
-					FromY:        w.Y,
-				})
-			}
-		}
-		s.Emergency = &Emergency{
-			ID:             fmt.Sprintf("EM-%04d", e.emergencySeq),
-			Kind:           p.Kind,
-			Label:          p.Kind,
-			Zone:           p.Zone,
-			Reason:         p.Reason,
-			DeclaredSimSec: s.SimClockSec,
-			Roll:           roll,
-		}
-		e.touch()
-		return nil
+		return e.declareEmergency(p.Kind, p.Zone, p.Reason)
 
 	case CmdClearEmergency:
-		if s.Emergency == nil {
-			return CommandError("no_emergency")
-		}
-		nowSim := s.SimClockSec
-		cleared := *s.Emergency
-		cleared.ClearedSimSec = &nowSim
-		s.EmergencyLog = append(s.EmergencyLog, cleared)
-		s.Emergency = nil
-		for i := range s.Workers {
-			s.Workers[i].EmergencyShelter = ""
-		}
-		e.touch()
-		return nil
+		return e.clearEmergency()
 
 	case CmdEmergencyAck:
 		p, err := decodePayload[struct {

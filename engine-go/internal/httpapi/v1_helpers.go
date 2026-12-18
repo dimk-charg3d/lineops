@@ -814,28 +814,11 @@ type v1ShiftMeta struct {
 	Engineers int      `json:"engineers"`
 }
 
+// v1HostArchiveInfo mirrors Host.archiveInfo(): every desk/engineer that was
+// ever seen in the shift, not only the clients still connected when the report
+// is built (server/host.mjs:832-835).
 func v1HostArchiveInfo(h *hub.ShiftHost) ([]string, int) {
-	desks := map[string]bool{}
-	engineers := map[string]bool{}
-	for _, c := range h.ClientsInfo() {
-		role, _ := c["role"].(string)
-		switch role {
-		case hub.RoleDispatcher, hub.RoleShiftLead:
-			if login, _ := c["login"].(string); login != "" {
-				desks[login] = true
-			}
-		case hub.RoleEngineer:
-			if wid, _ := c["workerId"].(string); wid != "" {
-				engineers[wid] = true
-			}
-		}
-	}
-	out := make([]string, 0, len(desks))
-	for login := range desks {
-		out = append(out, login)
-	}
-	sort.Strings(out)
-	return out, len(engineers)
+	return h.ArchiveInfo()
 }
 
 // persistRoomClose is the hub.OnClose callback: Node saves the final snapshot
@@ -1814,7 +1797,7 @@ func v1SLALevel(t engine.OtoTask, st engine.State, clock v1Clock, risk *v1Risk) 
 	if t.EmergencyHold != nil && *t.EmergencyHold {
 		out["deadlineAt"] = nil
 		out["state"] = "PAUSED"
-		if t.EmergencyPauseSec != nil {
+		if t.EmergencyPauseSec != nil && *t.EmergencyPauseSec > 0 {
 			out["pausedMin"] = v1Round1(*t.EmergencyPauseSec / 60)
 		}
 		return out
@@ -1834,7 +1817,7 @@ func v1SLALevel(t engine.OtoTask, st engine.State, clock v1Clock, risk *v1Risk) 
 	if risk != nil {
 		out["expectedLateMin"] = v1Round1(risk.Late)
 	}
-	if t.EmergencyPauseSec != nil {
+	if t.EmergencyPauseSec != nil && *t.EmergencyPauseSec > 0 {
 		out["pausedMin"] = v1Round1(*t.EmergencyPauseSec / 60)
 	}
 	return out
