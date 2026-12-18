@@ -418,9 +418,10 @@ func (d *deps) v1Anomalies(w http.ResponseWriter, r *http.Request) {
 
 // ── предупреждения ─────────────────────────────────────────────────────────
 
-func v1AlertRound1(v *float64) float64 {
+// v1AlertNullableRound1 is round1() from api.mjs: null stays null.
+func v1AlertNullableRound1(v *float64) any {
 	if v == nil {
-		return 0
+		return nil
 	}
 	return v1Round1(*v)
 }
@@ -487,7 +488,7 @@ func (d *deps) v1AlertViews(st engine.State) []map[string]any {
 			"kind": kindName, "severity": severity, "callId": risk.TaskID,
 			"stand": stand, "priority": priority,
 			"deadlineAt": v1AlertDeadlineAt(st, nowMs, risk.SlaLeft),
-			"leftMin":    v1Round1(risk.SlaLeft), "etaLeftMin": v1AlertRound1(risk.EtaLeft),
+			"leftMin":    v1Round1(risk.SlaLeft), "etaLeftMin": v1AlertNullableRound1(risk.EtaLeft),
 			"lateMin": v1Round1(risk.Late), "message": message,
 		}
 		if externalRef != "" {
