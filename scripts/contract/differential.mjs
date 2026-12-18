@@ -621,10 +621,13 @@ op('POST /api/v1/calls/{id}/mcc', 'MCC decision without inspection is rejected',
 op(null, 'assign and accept worker for finding', [200], async side =>
   rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/assign`, { worker: 'w-b1-04', reason: 'дифференциальная проверка' }, { auth: 'key' }));
 
-op(null, 'accept before crew finding', [200], async side =>
+// Withdraw above correctly replaces w-b1-03 with w-b1-04, so this assign is a
+// no-op and there is no notification to accept. Node returns 409 not_yours;
+// the Go engine must agree instead of accepting an unassigned worker.
+op(null, 'accept worker without a notification is rejected', [409], async side =>
   rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/crew/w-b1-04/accept`, undefined, { auth: 'key' }));
 
-op('POST /api/v1/calls/{id}/crew/{worker}/finding', 'crew finding before arrival is rejected', [409], async side =>
+op('POST /api/v1/calls/{id}/crew/{worker}/finding', 'crew finding without ownership is rejected', [409], async side =>
   rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/crew/w-b1-04/finding`, { finding: 'CONFIRMED', note: 'течь' }, { auth: 'key' }));
 
 op('POST /api/v1/calls', 'create call to complete', [201], async side => {

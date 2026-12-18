@@ -136,9 +136,26 @@ func checkCommandPermission(c *Client, cmd engine.Command, st engine.State) stri
 	if role == RoleEngineer {
 		switch cmd.Type {
 		case engine.CmdRespond, engine.CmdWithdraw, engine.CmdArrivedOnSite,
-			engine.CmdFinishWork, engine.CmdEmergencyAck, engine.CmdMCCFinding,
+			engine.CmdFinishWork, engine.CmdEmergencyAck,
 			engine.CmdGPSFix, engine.CmdGPSClear:
 			return ""
+		case engine.CmdMCCFinding:
+			// Node #check() checks notification ownership before the inspecting
+			// phase (server/host.mjs:1384): a finding is only yours after you
+			// accepted this call.
+			var p struct {
+				TaskID string `json:"taskId"`
+			}
+			if json.Unmarshal(cmd.Payload, &p) != nil || p.TaskID == "" {
+				return "bad_command"
+			}
+			workerID := c.WorkerID()
+			for _, n := range st.Notifications {
+				if n.TaskID == p.TaskID && n.WorkerID == workerID && n.Status == "ACCEPTED" {
+					return ""
+				}
+			}
+			return "not_yours"
 		case engine.CmdSetPriority:
 			var p struct {
 				TaskID   string `json:"taskId"`
