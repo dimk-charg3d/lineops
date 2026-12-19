@@ -55,17 +55,6 @@ func (d *deps) closeRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.owned.forget(claims.Login, claims.Room)
-	if d.Store != nil {
-		if room, err := d.Store.GetRoom(claims.Room); err == nil && room != nil {
-			now := d.Now().UnixMilli()
-			room.ClosedAt = &now
-			room.CloseReason = "closed_by_desk"
-			if err := d.Store.UpsertRoom(*room); err != nil {
-				d.log.Printf("close room %s in store: %v", claims.Room, err)
-			}
-		}
-	}
-	d.addEvent(claims.Login, "room_closed", map[string]any{"reason": "closed_by_desk"}, claims.Room)
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -118,6 +107,11 @@ func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 				return "", err
 			}
 		}
+		// Node writes room_opened from RoomManager.create() and shift_started
+		// from the host constructor when there is no snapshot
+		// (server/rooms.mjs:115, server/host.mjs:493).
+		d.addEvent("system", "room_opened", map[string]any{}, code)
+		d.addEvent("system", "shift_started", map[string]any{}, code)
 		d.owned.byOwner[login] = code
 		return code, nil
 	}

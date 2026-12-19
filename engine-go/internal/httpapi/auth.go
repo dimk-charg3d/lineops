@@ -249,9 +249,27 @@ func (d *deps) loginAttempt(w http.ResponseWriter, r *http.Request, register boo
 	if register {
 		event = "registered"
 	}
-	d.addEvent(login, event, map[string]any{"role": role}, entered.Room)
 	claims := auth.Claims{Role: role, Login: login, Room: entered.Room}
 	devFrom(&claims, body.Device.ID, body.Device.Label)
+	// Node's login row carries role/ip/device; registered carries ip/device
+	// only (server/app.mjs:1290,1338). The integration journal redacts ip.
+	eventData := map[string]any{"ip": clientIP(r, d.trusted)}
+	if register {
+		if claims.Dev != "" {
+			eventData["device"] = claims.Dev
+		}
+	} else {
+		eventData["role"] = role
+		if claims.Dev != "" {
+			eventData["device"] = claims.Dev
+			if claims.DevName != "" {
+				eventData["deviceName"] = claims.DevName
+			} else {
+				eventData["deviceName"] = nil
+			}
+		}
+	}
+	d.addEvent(login, event, eventData, entered.Room)
 	issued, err := d.issue(claims)
 	if err != nil {
 		d.log.Printf("issue token: %v", err)
