@@ -1911,7 +1911,11 @@ func v1ResolveRoadBlock(st engine.State, body map[string]any) (*v1RoadBlockCmd, 
 	if kind == "ROAD" && who != "ALL" && who != "VEHICLE" && who != "WALK" {
 		return nil, http.StatusBadRequest, "bad_command", nil
 	}
-	var sourceDetailRaw json.RawMessage
+	// resolveRoadBlock() in server/integration/api.mjs stores `body?.sourceDetail ?? {}`:
+	// an omitted detail becomes an empty object, not nil, so roadBlockView keeps {}
+	// instead of synthesizing the A-SMGCS default. Core-created closures still omit
+	// the field and keep the synthesized default.
+	sourceDetailRaw := json.RawMessage("{}")
 	if detail, exists := body["sourceDetail"]; exists && detail != nil {
 		switch detail.(type) {
 		case map[string]any, []any:

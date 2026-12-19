@@ -560,6 +560,53 @@ func TestV1WorkersAndRoadBlockAliases(t *testing.T) {
 		v1WantError(t, rec, http.StatusNotFound, "unknown_stand")
 	})
 
+	t.Run("road block omitted sourceDetail", func(t *testing.T) {
+		// Node's resolveRoadBlock() stores `body?.sourceDetail ?? {}`, so an API
+		// closure keeps an empty object instead of the A-SMGCS default.
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/road-blocks", token, map[string]any{
+			"targets": []any{"EDGE-NS|EDGE-NT"}, "kind": "ROAD",
+			"label": "Без деталей", "reason": "Ремонт покрытия",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+		}
+		body := v1Body(t, rec)
+		closure, _ := body["closure"].(map[string]any)
+		detail, ok := closure["sourceDetail"].(map[string]any)
+		if !ok || len(detail) != 0 {
+			t.Fatalf("sourceDetail = %v, want {}", closure["sourceDetail"])
+		}
+		if _, has := detail["eventType"]; has {
+			t.Fatalf("sourceDetail must not synthesize eventType: %v", detail)
+		}
+		id, _ := closure["id"].(string)
+		rec = doJSONReq(t, h, http.MethodDelete, "/api/v1/road-blocks/"+id, token, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
+		}
+
+		// A closure created by the core (scenario/desk) has no sourceDetail and
+		// must still get the synthesized A-SMGCS view.
+		v1Dispatch(t, room, `{"type":"ADD_CLOSURE","kind":"ROAD","targets":["EDGE-CORE"],"label":"Буксировка","reason":"Буксировка борта"}`)
+		all := v1Body(t, doJSONReq(t, h, http.MethodGet, "/api/v1/road-blocks", token, nil))
+		items, _ := all["items"].([]any)
+		found := false
+		for _, raw := range items {
+			row, _ := raw.(map[string]any)
+			if row["label"] != "Буксировка" {
+				continue
+			}
+			coreDetail, _ := row["sourceDetail"].(map[string]any)
+			if coreDetail["eventType"] != "AIRCRAFT_TOWING" {
+				t.Fatalf("core closure sourceDetail = %v, want synthesized eventType", row["sourceDetail"])
+			}
+			found = true
+		}
+		if !found {
+			t.Fatalf("core closure not listed: %v", items)
+		}
+	})
+
 	t.Run("road block closure limit", func(t *testing.T) {
 		_, limitToken := v1SVRoomWithWorker(t, d, "WRK3", 10, 10, nil, nil)
 		for i := 0; i < 100; i++ {

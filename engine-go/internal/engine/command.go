@@ -1043,6 +1043,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			closure.SourceDetail = append(json.RawMessage(nil), p.SourceDetail...)
 		}
 		s.Closures = append(s.Closures, closure)
+		e.reconcileClosureQueue()
 		e.touch()
 		return nil
 
@@ -1054,12 +1055,18 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			return err
 		}
 		kept := s.Closures[:0]
+		removed := false
 		for _, c := range s.Closures {
-			if c.ID != p.ID {
-				kept = append(kept, c)
+			if c.ID == p.ID {
+				removed = true
+				continue
 			}
+			kept = append(kept, c)
 		}
 		s.Closures = kept
+		if removed {
+			e.reconcileClosureQueue()
+		}
 		e.touch()
 		return nil
 
@@ -1083,6 +1090,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 			Reason:     "Оперативное ограничение движения",
 			FromSimSec: s.SimClockSec,
 		})
+		e.reconcileClosureQueue()
 		e.touch()
 		return nil
 
