@@ -4,6 +4,11 @@ import "fmt"
 
 func (e *Engine) runScenario(scenarioID string) {
 	s := &e.snapshot.State
+	// A scenario started on pause would look frozen: Node runScenario() unpauses
+	// before switching (src/engine/scenarios.ts:423-425); stopScenario() does not.
+	if scenarioID != "stop" {
+		s.IsPaused = false
+	}
 	switch scenarioID {
 	case "stop", "reset":
 		s.ActiveScenarioName = "Оперативный план"
@@ -52,14 +57,14 @@ func (e *Engine) runScenario(scenarioID string) {
 			}
 		}
 		_ = e.createCall(OtoTask{
-			ID:           e.nextID("T-SCN"),
-			StandID:      standID,
-			AircraftType: "Airbus A321neo",
-			CategoryCode: "B1",
+			ID:            e.nextID("T-SCN"),
+			StandID:       standID,
+			AircraftType:  "Airbus A321neo",
+			CategoryCode:  "B1",
 			CategoryLabel: "ОТО · Шасси и тормоза",
-			DefectLabel:  "Отказ датчика шасси",
-			Priority:     "AOG",
-			CreatedAt:    "12:00:00",
+			DefectLabel:   "Отказ датчика шасси",
+			Priority:      "AOG",
+			CreatedAt:     "12:00:00",
 		}, true)
 	default:
 		s.ActiveScenarioName = scenarioID
