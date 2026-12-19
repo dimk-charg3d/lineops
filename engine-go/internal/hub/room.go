@@ -336,6 +336,18 @@ func (r *Room) close(reason string) bool {
 	for _, c := range r.Host.clientsSnapshot() {
 		c.requestClose(CloseRoomClosed, "room_closed")
 	}
+	// Node records the archive close as a system event after the clients are
+	// gone (server/rooms.mjs:141). Shutdown ("closed") keeps the room open and
+	// writes no room_closed row.
+	if reason != "closed" && r.Host.store != nil {
+		simSec := rounded(r.Host.State().SimClockSec)
+		if raw, err := json.Marshal(map[string]any{"reason": reason, "simSec": simSec}); err == nil {
+			_ = r.Host.store.AddEvent(store.Event{
+				TS: r.Host.opts.Now().UnixMilli(), Actor: "system", Type: "room_closed",
+				Data: raw, Room: r.Code,
+			})
+		}
+	}
 	return true
 }
 
@@ -441,6 +453,11 @@ func (h *ShiftHost) AddClient(c *Client) {
 	h.revision++
 	rev := h.revision
 	h.mu.Unlock()
+	// Node records every authenticated socket in the journal
+	// (server/host.mjs:887). The worker id is null for desks.
+	h.addEvent(h.opts.Now().UnixMilli(), c.Login(), "connect", map[string]any{
+		"role": c.Role(), "workerId": nullable(c.WorkerID()),
+	})
 
 	state := h.engine.State()
 	switch c.Role() {
@@ -464,6 +481,10 @@ func (h *ShiftHost) RemoveClient(c *Client) {
 	if !ok {
 		return
 	}
+	// Node records the disconnect before presence updates (server/host.mjs:931).
+	h.addEvent(h.opts.Now().UnixMilli(), c.Login(), "disconnect", map[string]any{
+		"role": c.Role(), "workerId": nullable(c.WorkerID()),
+	})
 	// Node refreshes lastDeskAt continuously while a desk is connected, so its
 	// last value is effectively the disconnect time. Record it when the last
 	// web desk leaves; another connected desk already refreshed it on connect.
@@ -586,6 +607,18 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 	}
 	before := h.engine.Version()
 	if dispatchErr := h.engine.Dispatch(cmd); dispatchErr != nil {
+		// Node validates command shape/stage in #check/#validate before dispatch
+		// and journals those as command_rejected (server/host.mjs:1239-1247).
+		// The Go engine returns the same codes as CommandError; only real
+		// internal failures stay command_failed.
+		var cmdErr engine.CommandError
+		if errors.As(dispatchErr, &cmdErr) {
+			code := string(cmdErr)
+			h.addEvent(nowMs, actor, "command_rejected", map[string]any{
+				"type": string(cmd.Type), "code": code, "role": role,
+			})
+			return code, nil
+		}
 		h.addEvent(nowMs, actor, "command_failed", map[string]any{
 			"type": string(cmd.Type), "error": dispatchErr.Error(),
 		})
@@ -1002,11 +1035,44 @@ func (h *ShiftHost) publishEngineEvents() {
 		case "toast":
 			h.broadcast(map[string]any{"t": "toast", "message": ev.Message, "durationMs": ev.DurationMs}, false)
 		case "alert":
+			// Node writes AOG_NO_REPLY and PRIORITY_CHANGED to the audit journal
+			// (server/host.mjs:503-509) before broadcasting them.
+			name := "priority_changed"
+			if ev.Kind == "AOG_NO_REPLY" {
+				name = "aog_no_reply"
+			}
+			data := map[string]any{"kind": ev.Kind, "simSec": ev.SimSec}
+			if ev.TaskID != "" {
+				data["taskId"] = ev.TaskID
+			}
+			if ev.WorkerID != "" {
+				data["workerId"] = ev.WorkerID
+			}
+			if ev.WorkerName != "" {
+				data["workerName"] = ev.WorkerName
+			}
+			if ev.StandLabel != "" {
+				data["standLabel"] = ev.StandLabel
+			}
+			if ev.From != "" {
+				data["from"] = ev.From
+			}
+			if ev.To != "" {
+				data["to"] = ev.To
+			}
+			if ev.By != "" {
+				data["by"] = ev.By
+			}
+			h.addEvent(h.opts.Now().UnixMilli(), "system", name, data)
 			h.broadcast(map[string]any{
 				"t": "alert", "kind": ev.Kind, "taskId": ev.TaskID,
 				"standLabel": ev.StandLabel, "from": ev.From, "to": ev.To,
 				"by": ev.By, "workerName": ev.WorkerName,
 			}, true)
+		case "journal":
+			// Node stores engine journal events under their kind, actor system
+			// (server/host.mjs:510-512).
+			h.addEvent(h.opts.Now().UnixMilli(), "system", ev.Kind, ev.Data)
 		}
 	}
 }
