@@ -132,7 +132,13 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if by == "" {
 			by = "DISPATCHER"
 		}
-		e.promotePriority(t, p.Priority, by, p.WorkerID)
+		workerName := ""
+		if by == "ENGINEER" {
+			if w := e.findWorker(p.WorkerID); w != nil {
+				workerName = w.Name
+			}
+		}
+		e.promotePriority(t, p.Priority, by, workerName)
 		e.touch()
 		return nil
 
@@ -414,12 +420,36 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 
 	case CmdAddWorker:
 		p, err := decodePayload[struct {
-			Worker Worker `json:"worker"`
+			Worker struct {
+				Worker
+				LastName   string `json:"lastName"`
+				FirstName  string `json:"firstName"`
+				MiddleName string `json:"middleName"`
+			} `json:"worker"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		w := p.Worker
+		w := p.Worker.Worker
+		// The integration route (and Node's engine) takes the person's name in
+		// three parts; derive the display forms when only those are present.
+		if strings.TrimSpace(w.Name) == "" && (strings.TrimSpace(p.Worker.LastName) != "" || strings.TrimSpace(p.Worker.FirstName) != "") {
+			last := strings.Join(strings.Fields(p.Worker.LastName), " ")
+			first := strings.Join(strings.Fields(p.Worker.FirstName), " ")
+			middle := strings.Join(strings.Fields(p.Worker.MiddleName), " ")
+			w.FullName = strings.Join(strings.Fields(strings.Join([]string{last, first, middle}, " ")), " ")
+			w.Name = workerShortName(last, first, middle)
+		}
+		if w.Category == "" {
+			switch w.CategoryCode {
+			case "B1":
+				w.Category = "ENGINES_AIRFRAME"
+			case "B2":
+				w.Category = "AVIONICS"
+			case "A":
+				w.Category = "GENERAL_MECHANIC"
+			}
+		}
 		if strings.TrimSpace(w.Name) == "" || (w.CategoryCode != "B1" && w.CategoryCode != "B2" && w.CategoryCode != "A") {
 			return CommandError("bad_worker")
 		}
@@ -1996,6 +2026,28 @@ func normalizeAircraftType(aircraftType string) string {
 		return "Ка-32"
 	}
 	return t
+}
+
+// workerShortName mirrors v1WorkerShortName/server worker naming: the last name
+// plus initials of the first and middle names ("Паритетов И. С.").
+func workerShortName(last, first, middle string) string {
+	initial := func(s string) string {
+		s = strings.Join(strings.Fields(s), " ")
+		if s == "" {
+			return ""
+		}
+		r := []rune(s)
+		return strings.ToUpper(string(r[0])) + "."
+	}
+	parts := make([]string, 0, 2)
+	last = strings.Join(strings.Fields(last), " ")
+	if last != "" {
+		parts = append(parts, last)
+	}
+	if initials := strings.TrimSpace(initial(first) + " " + initial(middle)); initials != "" {
+		parts = append(parts, initials)
+	}
+	return strings.Join(parts, " ")
 }
 
 func (e *Engine) cascadeDecision(taskID, workerID string, approve bool) error {

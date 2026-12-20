@@ -638,6 +638,7 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 		})
 		return code, nil
 	}
+	cmd = normalizeCommandForNode(cmd, actor, role, workerID, state.SimClockSec)
 	before := h.engine.Version()
 	if dispatchErr := h.engine.Dispatch(cmd); dispatchErr != nil {
 		// Node validates command shape/stage in #check/#validate before dispatch
@@ -660,7 +661,7 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 	if h.store != nil && cmd.Type != engine.CmdSetManualAck {
 		_ = h.store.AddCommand(store.Command{
 			TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
-			Role: role, Type: string(cmd.Type), Payload: rawCmd, Room: h.code,
+			Role: role, Type: string(cmd.Type), Payload: cmd.Payload, Room: h.code,
 		})
 	}
 	if h.engine.Version() != before {
@@ -668,6 +669,65 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 		h.broadcastStateSnapshot()
 	}
 	return "", nil
+}
+
+// normalizeCommandForNode applies the server-side rewrite Node's host #command
+// performs before dispatch and before the audit row is written
+// (server/host.mjs:1283-1290). Only the fields Node itself derives or strips
+// are touched; everything else is left byte-for-byte as the caller sent it.
+func normalizeCommandForNode(cmd engine.Command, actor, role, workerID string, simSec float64) engine.Command {
+	switch cmd.Type {
+	case engine.CmdSetPriority:
+		var p struct {
+			TaskID   string `json:"taskId"`
+			Priority string `json:"priority"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil {
+			return cmd
+		}
+		// Node: by = isDesk(role) ? 'DISPATCHER' : 'ENGINEER'; workerId is
+		// copied from the authenticated engineer context, never from the body.
+		by := "ENGINEER"
+		if role == RoleDispatcher || role == RoleShiftLead {
+			by = "DISPATCHER"
+		}
+		out := map[string]any{"type": string(cmd.Type), "taskId": p.TaskID, "priority": p.Priority, "by": by}
+		if workerID != "" {
+			out["workerId"] = workerID
+		}
+		if raw, err := json.Marshal(out); err == nil {
+			cmd.Payload = raw
+		}
+	case engine.CmdCreateCall:
+		var p struct {
+			Task map[string]any `json:"task"`
+			Auto bool           `json:"auto"`
+		}
+		if json.Unmarshal(cmd.Payload, &p) != nil || p.Task == nil {
+			return cmd
+		}
+		// createdBy is put in by the server; Node's buildExternalCall always
+		// emits part/tool (null when absent) and never elapsedQueueSec.
+		p.Task["createdBy"] = map[string]any{"login": actor, "role": role}
+		if _, ok := p.Task["part"]; !ok {
+			p.Task["part"] = nil
+		}
+		if _, ok := p.Task["tool"]; !ok {
+			p.Task["tool"] = nil
+		}
+		delete(p.Task, "elapsedQueueSec")
+		if _, ok := p.Task["createdAtSimSec"]; !ok {
+			p.Task["createdAtSimSec"] = simSec
+		}
+		out := map[string]any{"type": string(cmd.Type), "task": p.Task}
+		if p.Auto {
+			out["auto"] = true
+		}
+		if raw, err := json.Marshal(out); err == nil {
+			cmd.Payload = raw
+		}
+	}
+	return cmd
 }
 
 func (h *ShiftHost) addEvent(ts int64, actor, typ string, data map[string]any) {
@@ -986,6 +1046,11 @@ func (h *ShiftHost) execCommand(c *Client, id any, cid string, rawCmd json.RawMe
 		h.sendAck(c, id, cid, false, code)
 		return
 	}
+	actor := c.Login()
+	if actor == "" {
+		actor = c.WorkerID()
+	}
+	cmd = normalizeCommandForNode(cmd, actor, c.Role(), c.WorkerID(), state.SimClockSec)
 	beforeVer := h.engine.Version()
 	if err := h.engine.Dispatch(cmd); err != nil {
 		h.sendAck(c, id, cid, false, err.Error())
@@ -994,14 +1059,10 @@ func (h *ShiftHost) execCommand(c *Client, id any, cid string, rawCmd json.RawMe
 	ack := h.buildAck(id, cid, true, "")
 	if h.store != nil {
 		nowMs := h.opts.Now().UnixMilli()
-		actor := c.Login()
-		if actor == "" {
-			actor = c.WorkerID()
-		}
 		if cmd.Type != engine.CmdSetManualAck {
 			_ = h.store.AddCommand(store.Command{
 				TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
-				Role: c.Role(), Type: string(cmd.Type), Payload: rawCmd, Room: h.code,
+				Role: c.Role(), Type: string(cmd.Type), Payload: cmd.Payload, Room: h.code,
 			})
 		}
 		if cid != "" {
