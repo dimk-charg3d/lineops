@@ -353,6 +353,11 @@ func (f *v1EventFeed) Observe(
 	nextResponses := make(map[string]string, len(st.Notifications))
 	for _, n := range st.Notifications {
 		nextResponses[n.ID] = n.Status
+		// Node's syncCrewNotifications() cancels notices for a removed call,
+		// so its feed never reports an acceptance for a task that is gone.
+		if _, still := nextCalls[n.TaskID]; !still {
+			continue
+		}
 		if first || prevResponses[n.ID] == n.Status {
 			continue
 		}

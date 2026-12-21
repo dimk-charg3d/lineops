@@ -393,6 +393,9 @@ func newShiftHost(code string, eng *engine.Engine, st store.Store, opts Options)
 
 // Start runs Tick() at the contract interval (100 ms by default).
 func (h *ShiftHost) Start() {
+	if h.opts.NoClock {
+		return
+	}
 	h.mu.Lock()
 	if h.ticker != nil {
 		h.mu.Unlock()

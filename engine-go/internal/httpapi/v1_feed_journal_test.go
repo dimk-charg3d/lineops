@@ -121,6 +121,28 @@ func TestEventFeedEmergencyLifecycle(t *testing.T) {
 	}
 }
 
+// TestEventFeedIgnoresNotificationsForAbsentTasks: Node cancels crew notices
+// when a call disappears, so the feed must not report an acceptance for a task
+// that is no longer in state (the differential saw one extra Go event).
+func TestEventFeedIgnoresNotificationsForAbsentTasks(t *testing.T) {
+	nowMs := int64(1_700_000_000_000)
+	feed := newV1EventFeed(func() time.Time { return time.UnixMilli(nowMs) })
+	feed.Observe(engine.State{}, nil, nil, nil) // seed
+
+	st := engine.State{Notifications: []engine.CrewNotification{{
+		ID: "N-GONE", TaskID: "CALL-GONE", WorkerID: "w-b1-04", WorkerName: "Комаров В. Е.",
+		StandLabel: "Стоянка МС-03", Status: "ACCEPTED",
+	}}}
+	feed.Observe(st, nil, nil, nil)
+	feed.mu.Lock()
+	defer feed.mu.Unlock()
+	for _, event := range feed.events {
+		if event.Type == "call.crew_accepted" {
+			t.Fatalf("emitted acceptance for an absent task: %#v", event.Data)
+		}
+	}
+}
+
 // TestJournalCommandRowsMatchNode pins the write paths: a successful command
 // produces one command row and no event, while an engine validation error is a
 // command_rejected event (not command_failed) with the Node error code.

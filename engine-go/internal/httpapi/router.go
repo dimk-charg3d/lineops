@@ -36,6 +36,10 @@ type Deps struct {
 	StaticDir string
 	Now       func() time.Time
 
+	// TestTick registers POST /api/test/tick for differential tests only.
+	// The room clock is stopped by the caller in this mode.
+	TestTick bool
+
 	// LoginLimit is the number of login/register attempts per IP per
 	// LoginWindow. Zero selects 5 attempts per minute.
 	LoginLimit  int
@@ -170,6 +174,17 @@ func NewRouter(d Deps) http.Handler {
 	}
 
 	mux := http.NewServeMux()
+	if r.TestTick {
+		mux.HandleFunc("POST /api/test/tick", func(w http.ResponseWriter, req *http.Request) {
+			codes := r.Rooms.ListOpenCodes()
+			for _, code := range codes {
+				if room, ok := r.Rooms.Get(code); ok {
+					room.Host.Tick()
+				}
+			}
+			writeJSON(w, req, http.StatusOK, map[string]any{"ok": true, "ticks": len(codes)})
+		})
+	}
 	mux.HandleFunc("GET /healthz", r.healthz)
 	mux.HandleFunc("GET /api/health", r.health)
 	mux.HandleFunc("POST /api/login", r.login)

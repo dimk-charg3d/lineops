@@ -125,6 +125,9 @@ function serverEnv(kind, port, dbPath) {
     LINEOPS_ARCHIVE_KEEP: '100',
     LINEOPS_WEBHOOK_ALLOW_PRIVATE: '1',
     LINEOPS_VERSION: 'parity-1.0',
+    // Оба сервера тикуют только по вызову: лента событий не зависит от фазы
+    // фонового 100 мс таймера и секундной каденции SLA/anomaly.
+    LINEOPS_TEST_TICK: '1',
     LINEOPS_BUILT_AT: '2026-12-01T00:00:00Z',
     LINEOPS_OPEN_STAND: '0',
     NODE_ENV: 'test',
@@ -181,6 +184,12 @@ async function rawRequest(side, method, path, body, { auth = 'none', headers = {
     text,
     path,
   };
+}
+
+async function tick(side) {
+  const res = await rawRequest(side, 'POST', '/api/test/tick');
+  if (res.status !== 200) throw new Error(`${side.name}: manual tick ${res.status}: ${res.text}`);
+  return res;
 }
 
 // ── нормализация ──────────────────────────────────────────────────────────────
@@ -905,6 +914,7 @@ async function main() {
   // Базовый API: здоровье, регистрация, список смен, вход инженера, PIN смены.
   const apiA = await apiChecks(a);
   const apiB = await apiChecks(b);
+  await Promise.all([tick(a), tick(b)]);
   for (const [name, left, right] of [
     ['GET /api/health', apiA.health, apiB.health],
     ['POST /api/account/check', apiA.check, apiB.check],
@@ -924,6 +934,7 @@ async function main() {
     let right;
     let error = '';
     try {
+      await Promise.all([tick(a), tick(b)]);
       left = await item.run(a);
       right = await item.run(b);
     } catch (err) {

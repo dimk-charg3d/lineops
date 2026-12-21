@@ -131,6 +131,8 @@ if (openStand) log.warn('открытый стенд: диспетчерская
 
 const app = createApp({
   store,
+  // Только для differential: фоновые тики выключены, тик вызывается через /api/test/tick.
+  testTick: process.env.LINEOPS_TEST_TICK === '1',
   engineerPin: pin,
   openStand,
   // Регистрация своих учётных записей диспетчера; LINEOPS_REGISTRATION=0 — выключить (закрытый стенд)

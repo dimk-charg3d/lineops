@@ -562,6 +562,34 @@ describe('отказы команд: код и текст', () => {
   });
 });
 
+describe('differential: управляемый тик', () => {
+  let app;
+  afterEach(async () => { await app?.close(); app = null; });
+
+  const start = async testTick => {
+    app = createApp({
+      store: openStore(), engineerPin: '4321', secret: 's', openStand: true, testTick,
+      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s)
+    });
+    const port = await app.listen(0, '127.0.0.1', { runClock: false });
+    const base = `http://127.0.0.1:${port}`;
+    const desk = await (await fetch(`${base}/api/rooms`, { method: 'POST', body: '{}' })).json();
+    return { base, desk };
+  };
+
+  it('без testTick маршрут принудительного тика не открыт', async () => {
+    const { base } = await start(false);
+    expect((await fetch(`${base}/api/test/tick`, { method: 'POST' })).status).toBe(404);
+  });
+
+  it('с testTick один вызов тикает все открытые смены', async () => {
+    const { base } = await start(true);
+    const res = await fetch(`${base}/api/test/tick`, { method: 'POST' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, ticks: 1 });
+  });
+});
+
 describe('конфигурация nginx стенда', () => {
   it('открытый стенд: страницы, API, сокет и APK открыты без пароля nginx, вход и регистрация ограничены по частоте, метрики — только с самой машины', async () => {
     const { readFileSync } = await import('node:fs');
