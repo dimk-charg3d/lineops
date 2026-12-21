@@ -2,7 +2,8 @@
 
 Источник истины: `src/` (фронт), `server/app.mjs`, `server/integration/api.mjs`, `server/host.mjs`,
 `src/engine/types.ts`. Старые `.md`-отчёты и `openapi.mjs` приоритетом не пользуются.
-Проверено 2026-11-30.
+Проверено 2026-12-01. Решение 2026-12-01: Go-паритет включает весь публичный B2B API, а не
+только маршруты, которые SPA вызывает напрямую. Это supersedes прежнее ограничение ниже.
 
 ## Базовое решение
 
@@ -26,20 +27,34 @@ Docker и workflow уже ссылаются на `engine-go/`.
 | POST | `/api/weather/metar` |
 | GET | `/api/requests/form?room`, `/api/requests`, `/api/requests/status` (POST /api/requests) |
 
-`/api/v1` — **только реально вызываемые фронтом пути**:
+`/api/v1` разделяется на прямые вызовы SPA и внешний B2B API. Оба входят в Go migration scope.
 
-- `src/shiftLead/IntegrationsTab.tsx` (`call()` на L1232): `GET /api/v1/keys`,
+### Пути, вызываемые SPA напрямую
+
+- `src/shiftLead/IntegrationsTab.tsx` (`call()`): `GET /api/v1/keys`,
   `POST /api/v1/keys`, `POST /api/v1/keys/{id}/rotate`, `DELETE /api/v1/keys/{id}`,
   `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `POST /api/v1/webhooks/{id}/test`,
   `DELETE /api/v1/webhooks/{id}`, `GET /api/v1/events?limit=500`,
   `GET /api/v1/access`, `POST /api/v1/access`.
-- `src/engineer/EngineerApp.tsx` (L546, L602): `POST /api/v1/track` (пакеты GPS).
+- `src/engineer/EngineerApp.tsx`: `POST /api/v1/track` (пакеты GPS).
 
-Остальные строки `api/v1/...` в `src/` — **не HTTP-запросы**:
-`API_DOCS` (массив справочника с cURL-примерами, `IntegrationsTab.tsx:154`), `OUTGOING`
-в `IntegrationModal.tsx` и комментарий в `services/partsLogistics.ts:30`. Соответствующие
-~70 моковых B2B-роутов в `server/integration/api.mjs` в Go **не переносим**, включая дубль
-`/api/v1/road_block`.
+`API_DOCS` в `IntegrationsTab.tsx` и OpenAPI/cURL-примеры сами не являются запросами от SPA,
+но описывают публичный контракт для внешних систем. `OUTGOING` в `IntegrationModal.tsx` также
+сам по себе не доказывает frontend fetch; наличие внешнего route подтверждается `server/app.mjs`
+и `server/integration/api.mjs`.
+
+### Полный внешний `/api/v1` B2B контракт — переносить все routes
+
+`server/integration/api.mjs` строит таблицу через `R(method, path, scope, handler)`. На дату
+проверки таблица содержит **94 method/path entries**. Переносить все entries, независимо от того,
+вызывает ли их текущий SPA. Это действующий HTTP API, покрытый `server/integration.test.mjs`, а не
+неиспользуемый mock. Группы: identity/reference, смена/report/weather, emergency, regulation и
+vehicle parks, archive/journal, calls/crew/decision/MCC/CRS/deferred, workers/track/stands,
+road-blocks/telematics, faults, requests, parts/stocks/deliveries/shuttles, vehicles, anomalies/
+alerts/events, webhooks/keys/access/sessions.
+
+Сохранить route aliases `/api/v1/road-blocks` и `/api/v1/road_block`; не удалять alias из-за
+различия в стиле имени. При расширении Node route registry обновлять inventory и Go contract tests.
 
 Прочее: `/api/ai/parse-call`, `/api/docs`, `/api/openapi.json`, `/api/metrics`, `/healthz`.
 

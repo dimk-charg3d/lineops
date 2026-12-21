@@ -27,7 +27,10 @@ describe('интеграционный API /api/v1', () => {
     sent = [];
     app = createApp({
       store: openStore(), engineerPin: '4321', secret: 's', openStand: true,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s),
+      // Оракул B2B API описан на Шереметьево: без явного SVO ядро стартует в VDNKH,
+      // и тесты сравнивают стоянки/ЗИП/перекрытия не с тем аэродромом.
+      createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }),
+      restoreEngine: s => ShiftEngine.restore(s, { airfieldMode: 'SVO' }),
       webhookFetch: async (url, init) => { sent.push({ url, init }); return { status: 200 }; },
       allowPrivateWebhooks: true, ...opts
     });
