@@ -104,10 +104,10 @@ func TestSlice3AuthRefreshLogoutRoleV1AndCopilot(t *testing.T) {
 		t.Fatalf("auth /api/v1/track = %d, want 403: %s", authTrack.Code, authTrack.Body.String())
 	}
 
-	// LineOps Copilot without AI_API_URL returns 503 cleanly
+	// LineOps Copilot without AI_API_URL falls back cleanly to local parser
 	ai := doJSONReq(t, h, http.MethodPost, "/api/ai/parse-call", tokResp.Token, map[string]any{"text": "МС-104 отказ"})
-	if ai.Code != http.StatusServiceUnavailable {
-		t.Fatalf("ai/parse-call = %d, want 503", ai.Code)
+	if ai.Code != http.StatusOK {
+		t.Fatalf("ai/parse-call = %d, want 200: %s", ai.Code, ai.Body.String())
 	}
 
 	// Scene & Timeline & Sessions

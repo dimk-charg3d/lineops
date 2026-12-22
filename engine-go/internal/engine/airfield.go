@@ -384,16 +384,221 @@ func vehicleKinematicFactor(x, y float64, wp []Point, idx int) float64 {
 	return math.Max(vMin, math.Min(1.0, factor))
 }
 
+func (e *Engine) activeClosedTargets(drive bool) map[string]bool {
+	s := &e.snapshot.State
+	closed := make(map[string]bool)
+	for _, c := range s.Closures {
+		if c.UntilSimSec != nil && *c.UntilSimSec <= s.SimClockSec {
+			continue
+		}
+		if c.For == "WALK" && drive {
+			continue
+		}
+		if c.For == "VEHICLE" && !drive {
+			continue
+		}
+		for _, t := range c.Targets {
+			closed[t] = true
+		}
+	}
+	return closed
+}
+
 func (e *Engine) routeToPoint(from Point, to Point, drive bool) ([]Point, float64) {
+	s := &e.snapshot.State
+	closedTargets := e.activeClosedTargets(drive)
+
+	if s.AirfieldMode == "SVO" && len(s.CustomConnections) == 0 && len(closedTargets) == 0 && len(core.SVO.Data.Nodes) > 0 {
+		connected := make(map[string]bool, len(core.SVO.Data.Edges)*2)
+		for _, ed := range core.SVO.Data.Edges {
+			connected[ed.From] = true
+			connected[ed.To] = true
+		}
+		var bestNode core.GraphNode
+		bestD := math.Inf(1)
+		for _, n := range core.SVO.Data.Nodes {
+			if len(connected) > 0 && !connected[n.ID] {
+				continue
+			}
+			if d := math.Hypot(n.X-to.X, n.Y-to.Y); d < bestD {
+				bestD = d
+				bestNode = n
+			}
+		}
+		mode := core.Walk
+		if drive {
+			mode = core.Drive
+		}
+		r := core.SVO.RouteFromPointMode(core.Point{X: from.X, Y: from.Y}, bestNode.ID, mode)
+		if len(r.Waypoints) >= 2 && !math.IsInf(r.DistanceMeters, 0) && !math.IsNaN(r.DistanceMeters) {
+			pts := make([]Point, len(r.Waypoints))
+			for i, wp := range r.Waypoints {
+				pts[i] = Point{X: wp.X, Y: wp.Y}
+			}
+			distM := r.DistanceMeters
+			last := pts[len(pts)-1]
+			if rem := math.Hypot(to.X-last.X, to.Y-last.Y); rem > 0.005 {
+				pts = append(pts, to)
+				distM += rem / 100.0 * e.mapSpanM()
+			}
+			return pts, distM
+		}
+	}
+
+	if pts, distM, ok := e.routeCustomDijkstra(from, to, drive, closedTargets); ok {
+		return pts, distM
+	}
+
 	distPct := math.Hypot(to.X-from.X, to.Y-from.Y)
 	distM := distPct / 100.0 * e.mapSpanM()
-	_ = drive
 	return []Point{from, to}, distM
+}
+
+func (e *Engine) routeCustomDijkstra(from Point, to Point, drive bool, closedTargets map[string]bool) ([]Point, float64, bool) {
+	s := &e.snapshot.State
+	if len(s.CustomConnections) == 0 || len(s.CustomElements) == 0 {
+		return nil, 0, false
+	}
+
+	nodeIdx := make(map[string]int, len(s.CustomElements))
+	nodes := make([]Point, 0, len(s.CustomElements))
+	for _, el := range s.CustomElements {
+		if closedTargets[el.ID] || el.Kind == "RUNWAY" {
+			continue
+		}
+		nodeIdx[el.ID] = len(nodes)
+		nodes = append(nodes, Point{X: el.X, Y: el.Y})
+	}
+	if len(nodes) < 2 {
+		return nil, 0, false
+	}
+
+	type adjEdge struct {
+		to   int
+		dist float64
+		pts  []Point
+	}
+	adj := make([][]adjEdge, len(nodes))
+	spanM := e.mapSpanM()
+
+	for _, c := range s.CustomConnections {
+		if (c.Closed != nil && *c.Closed) || closedTargets[c.ID] || c.Kind == "RUNWAY" {
+			continue
+		}
+		if drive && c.Kind == "WALKWAY" {
+			continue
+		}
+		u, okU := nodeIdx[c.From]
+		v, okV := nodeIdx[c.To]
+		if !okU || !okV || u == v {
+			continue
+		}
+		var fwdPts []Point
+		fwdPts = append(fwdPts, nodes[u])
+		fwdPts = append(fwdPts, c.Points...)
+		fwdPts = append(fwdPts, nodes[v])
+
+		distPct := 0.0
+		for i := 0; i < len(fwdPts)-1; i++ {
+			distPct += math.Hypot(fwdPts[i+1].X-fwdPts[i].X, fwdPts[i+1].Y-fwdPts[i].Y)
+		}
+		distM := distPct / 100.0 * spanM
+		if distM <= 0 {
+			distM = 0.1
+		}
+
+		revPts := make([]Point, len(fwdPts))
+		for i := range fwdPts {
+			revPts[i] = fwdPts[len(fwdPts)-1-i]
+		}
+		adj[u] = append(adj[u], adjEdge{to: v, dist: distM, pts: fwdPts[1:]})
+		adj[v] = append(adj[v], adjEdge{to: u, dist: distM, pts: revPts[1:]})
+	}
+
+	closestConnected := func(p Point) (int, float64) {
+		best, bestD := -1, math.Inf(1)
+		for i, np := range nodes {
+			if len(adj[i]) == 0 {
+				continue
+			}
+			if d := math.Hypot(np.X-p.X, np.Y-p.Y); d < bestD {
+				best, bestD = i, d
+			}
+		}
+		return best, bestD
+	}
+
+	startNode, startOff := closestConnected(from)
+	endNode, endOff := closestConnected(to)
+	if startNode < 0 || endNode < 0 {
+		return nil, 0, false
+	}
+	if startNode == endNode {
+		pts := []Point{from}
+		if startOff > 0.05 {
+			pts = append(pts, nodes[startNode])
+		}
+		pts = append(pts, to)
+		return pts, (startOff + endOff) / 100.0 * spanM, true
+	}
+
+	dist := make([]float64, len(nodes))
+	prevNode := make([]int, len(nodes))
+	prevEdgePts := make([][]Point, len(nodes))
+	visited := make([]bool, len(nodes))
+	for i := range dist {
+		dist[i] = math.Inf(1)
+		prevNode[i] = -1
+	}
+	dist[startNode] = 0
+
+	for step := 0; step < len(nodes); step++ {
+		u := -1
+		best := math.Inf(1)
+		for i := range nodes {
+			if !visited[i] && dist[i] < best {
+				best = dist[i]
+				u = i
+			}
+		}
+		if u < 0 || u == endNode {
+			break
+		}
+		visited[u] = true
+		for _, ed := range adj[u] {
+			if nd := dist[u] + ed.dist; nd < dist[ed.to] {
+				dist[ed.to] = nd
+				prevNode[ed.to] = u
+				prevEdgePts[ed.to] = ed.pts
+			}
+		}
+	}
+	if math.IsInf(dist[endNode], 0) {
+		return nil, 0, false
+	}
+
+	var segs [][]Point
+	for cur := endNode; cur != startNode && prevNode[cur] >= 0; cur = prevNode[cur] {
+		segs = append(segs, prevEdgePts[cur])
+	}
+	pts := []Point{from}
+	if startOff > 0.05 {
+		pts = append(pts, nodes[startNode])
+	}
+	for i := len(segs) - 1; i >= 0; i-- {
+		pts = append(pts, segs[i]...)
+	}
+	if endOff > 0.005 {
+		pts = append(pts, to)
+	}
+	totalM := dist[endNode] + (startOff+endOff)/100.0*spanM
+	return pts, totalM, true
 }
 
 func (e *Engine) returnToBaseWaypoints(w Worker) []Point {
 	if fac, ok := e.findFacility(w.BaseID); ok {
-		return []Point{{X: w.X, Y: w.Y}, {X: fac.X, Y: fac.Y}}
+		wp, _ := e.routeToPoint(Point{X: w.X, Y: w.Y}, Point{X: fac.X, Y: fac.Y}, w.Vehicle == "APRON_VEHICLE")
+		return wp
 	}
 	return []Point{{X: w.X, Y: w.Y}}
 }

@@ -601,6 +601,15 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		}
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
+		if s.Regulation.DispatchMode == "AUTO" {
+			for i := range s.Tasks {
+				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
+					s.Tasks[i].AwaitingApproval = nil
+					s.Tasks[i].WaitingReason = ""
+				}
+			}
+			e.drainQueue()
+		}
 		e.touch()
 		return nil
 
@@ -994,6 +1003,15 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		s.WeatherMode = p.Mode
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
+		if s.Regulation.DispatchMode == "AUTO" {
+			for i := range s.Tasks {
+				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
+					s.Tasks[i].AwaitingApproval = nil
+					s.Tasks[i].WaitingReason = ""
+				}
+			}
+			e.drainQueue()
+		}
 		e.touch()
 		return nil
 
@@ -1379,6 +1397,7 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 		r.DecidedAtSimSec = &nowSim
 	}
 	e.planPartsForTask(task.ID)
+	e.drainQueue()
 	e.touch()
 	return nil
 }

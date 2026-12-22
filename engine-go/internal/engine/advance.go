@@ -262,14 +262,14 @@ func (e *Engine) moveCouriers(dtSec float64) {
 				limit = *c.LoadAtIndex
 			}
 			if idx < limit && remaining > 0 {
-				nx, ny, nIdx, _ := followPath(c.X, c.Y, c.PathWaypoints, idx, speed*remaining)
+				nx, ny, nIdx, _ := followPath(c.X, c.Y, c.PathWaypoints[:limit+1], idx, speed*remaining)
 				moved := math.Hypot(nx-c.X, ny-c.Y)
 				remaining = math.Max(0, remaining-moved/speed)
 				c.X, c.Y = nx, ny
 				idx = nIdx
 				c.CurrentSegmentIndex = &idx
 			}
-			if remaining > 0 {
+			if idx >= limit && remaining > 0 {
 				spent := math.Min(load, remaining)
 				load -= spent
 				remaining -= spent
