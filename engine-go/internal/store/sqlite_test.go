@@ -457,6 +457,9 @@ func copyRealDB(t *testing.T) string {
 	t.Helper()
 	src := filepath.Join("..", "..", "..", "data", "lineops.db")
 	if _, err := os.Lstat(src); err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("real DB unavailable at %s: %v", src, err)
+		}
 		t.Fatalf("real DB unavailable at %s: %v", src, err)
 	}
 	before, err := os.Stat(src) // follow the symlink: the target DB must not change
