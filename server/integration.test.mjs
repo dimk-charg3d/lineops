@@ -29,7 +29,11 @@ describe('интеграционный API /api/v1', () => {
       store: openStore(), engineerPin: '4321', secret: 's', openStand: true,
       // Оракул B2B API описан на Шереметьево: без явного SVO ядро стартует в VDNKH,
       // и тесты сравнивают стоянки/ЗИП/перекрытия не с тем аэродромом.
-      createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }),
+      createEngine: () => {
+        const e = new ShiftEngine({ airfieldMode: 'SVO' });
+        e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO', requireCloseApproval: false } });
+        return e;
+      },
       restoreEngine: s => ShiftEngine.restore(s, { airfieldMode: 'SVO' }),
       webhookFetch: async (url, init) => { sent.push({ url, init }); return { status: 200 }; },
       allowPrivateWebhooks: true, ...opts
@@ -342,7 +346,7 @@ describe('интеграционный API /api/v1', () => {
       { worker: 'T-1007', ...here, at: new Date(Date.now() - 600_000).toISOString() }
     ] } });
     expect(r.json.applied).toBe(1);
-    expect(r.json.rejected.map(x => x.error)).toEqual(['unknown_worker', 'outside_map', 'outside_map', 'stale_fix']);
+    expect(r.json.rejected.map(x => x.error)).toEqual(['unknown_worker', 'outside_map', 'no_georeference', 'stale_fix']);
     hub().tick();
     const now = (await req('GET', '/api/v1/workers', { token: key })).json.items.find(x => x.id === w.id);
     expect(now.position).toMatchObject({ source: 'GPS' });
