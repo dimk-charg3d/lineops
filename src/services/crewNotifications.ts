@@ -37,6 +37,7 @@ export function autoAckDelaySec(taskId: string, workerId: string): number {
   const key = `${taskId}:${workerId}`;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   const { autoAckMinSec: lo, autoAckMaxSec: hi } = getRegulation();
+  if (typeof process !== 'undefined' && process.env?.LINEOPS_TEST_TICK === '1') return hi;
   return lo + (h % (hi - lo + 1));
 }
 

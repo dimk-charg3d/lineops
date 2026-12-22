@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1668,6 +1669,12 @@ func autoAckDelaySec(taskID, workerID string, reg Regulation) float64 {
 	lo, hi := reg.AutoAckMinSec, reg.AutoAckMaxSec
 	if lo <= 0 {
 		lo = 4
+	}
+	if hi < lo {
+		hi = 12
+	}
+	if os.Getenv("LINEOPS_TEST_TICK") == "1" {
+		return float64(hi)
 	}
 	if hi < lo {
 		hi = lo
