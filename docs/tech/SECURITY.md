@@ -102,7 +102,7 @@
 
 ```bash
 npm audit --omit=dev                 # зависимости
-npm test                             # 1201 тест Vitest (1201 passing, 1 skipped в 131 файле), среди них server/*.test.mjs
+npm test                             # 1264 теста Vitest (1259 passing, 5 skipped в 143 файлах), среди них server/*.test.mjs
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer x' -X POST https://<стенд>/lineops/api/rooms
                                      # на закрытом стенде ожидается 401
 ```
