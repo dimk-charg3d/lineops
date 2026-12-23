@@ -526,26 +526,28 @@ export function contentionSweep(
   const workers = shift(staff.b1, staff.b2, staff.catA, staff.vehicles);
   let better = 0, equal = 0, worse = 0, bestGain = 0;
   const sum = { l: 0, g: 0, d: 0 };
-  const sla = { l: 0, g: 0, d: 0, n: 0 };
+  // Числитель и знаменатель SLA у каждой стратегии свои: число назначенных вызовов у них разное
+  const sla = { l: 0, g: 0, d: 0, ln: 0, gn: 0, dn: 0 };
   const acc = (r: AlgorithmBenchmarkResult, key: 'l' | 'g' | 'd') => {
     if (r.averageEtaMinutes !== null) sum[key] += r.averageEtaMinutes;
     sla[key] += (r.slaCompliancePct ?? 0) * r.dispatchedCount;
+    sla[key === 'l' ? 'ln' : key === 'g' ? 'gn' : 'dn'] += r.dispatchedCount;
   };
   for (let q = 0; q < queues; q++) {
     const res = fixedBenchmark(rand, workers, queueSize);
     const by = Object.fromEntries(res.map(r => [r.id, r]));
     const l = by.LINEOPS, g = by.GREEDY_GRAPH, d = by.GREEDY_DIRECT;
     acc(l, 'l'); acc(g, 'g'); acc(d, 'd');
-    sla.n += l.dispatchedCount;
     const diff = (g.averageEtaMinutes ?? 0) - (l.averageEtaMinutes ?? 0);
     if (diff > 0.05) better++; else if (diff < -0.05) worse++; else equal++;
     bestGain = Math.max(bestGain, diff);
   }
   const r2 = (v: number) => Math.round(v * 100) / 100;
+  const slaPct = (v: number, n: number) => (n > 0 ? r2(v / n) : 0);
   return {
     queues, queueSize, staff, better, equal, worse,
     lineopsAvgEta: r2(sum.l / queues), greedyGraphAvgEta: r2(sum.g / queues), greedyDirectAvgEta: r2(sum.d / queues),
-    lineopsSlaPct: r2(sla.l / sla.n), greedyGraphSlaPct: r2(sla.g / sla.n), greedyDirectSlaPct: r2(sla.d / sla.n),
+    lineopsSlaPct: slaPct(sla.l, sla.ln), greedyGraphSlaPct: slaPct(sla.g, sla.gn), greedyDirectSlaPct: slaPct(sla.d, sla.dn),
     bestGainMin: r2(bestGain)
   };
 }

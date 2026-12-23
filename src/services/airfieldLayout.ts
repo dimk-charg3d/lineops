@@ -41,9 +41,14 @@ const SLA_MIN = 15;
 
 function isLayout(data: unknown): data is AirfieldLayout {
   const d = data as AirfieldLayout;
+  // Дорога задаётся либо концами from/to, либо ломаной points (так хранятся схемы из OSM и ВДНХ)
+  const isConnection = (c: AirportConnection) => !!c && typeof c.id === 'string' && (
+    (typeof c.from === 'string' && typeof c.to === 'string') ||
+    (Array.isArray(c.points) && c.points.length >= 2 && c.points.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)))
+  );
   return !!d && Array.isArray(d.elements) && Array.isArray(d.connections) &&
     d.elements.every(e => e && typeof e.id === 'string' && KINDS.includes(e.kind) && Number.isFinite(e.x) && Number.isFinite(e.y)) &&
-    d.connections.every(c => c && typeof c.id === 'string' && typeof c.from === 'string' && typeof c.to === 'string');
+    d.connections.every(isConnection);
 }
 
 /** Приводит схему к безопасному виду: координаты в пределах карты, связи только между существующими объектами */
@@ -58,8 +63,25 @@ function normalize(layout: AirfieldLayout): AirfieldLayout {
   });
   const ids = new Set(elements.map(e => e.id));
   const connections = layout.connections
-    .filter(c => ids.has(c.from as string) && ids.has(c.to as string) && c.from !== c.to)
-    .map(c => ({ id: c.id, from: c.from, to: c.to, kind: ROAD_KINDS.includes(c.kind) ? c.kind : 'ROAD' as const, closed: c.closed ? true : undefined }));
+    .map((c): AirportConnection | null => {
+      // Геометрия ломаной и параметры участка (скорость, тип, примечание) не должны теряться при сохранении и обмене
+      const points = Array.isArray(c.points)
+        ? c.points.filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)).map(p => ({ x: clamp(p.x), y: clamp(p.y) }))
+        : [];
+      const endsOk = typeof c.from === 'string' && typeof c.to === 'string' && ids.has(c.from) && ids.has(c.to) && c.from !== c.to;
+      if (!endsOk && points.length < 2) return null;
+      return {
+        id: c.id,
+        ...(endsOk ? { from: c.from, to: c.to } : {}),
+        kind: ROAD_KINDS.includes(c.kind) ? c.kind : 'ROAD' as const,
+        ...(points.length >= 2 ? { points } : {}),
+        ...(c.closed ? { closed: true } : {}),
+        ...(Number.isFinite(c.spdKmh) && (c.spdKmh as number) > 0 ? { spdKmh: c.spdKmh } : {}),
+        ...(typeof c.roadType === 'string' && c.roadType ? { roadType: c.roadType } : {}),
+        ...(typeof c.commentary === 'string' && c.commentary ? { commentary: c.commentary } : {})
+      };
+    })
+    .filter((c): c is AirportConnection => c !== null);
   return { elements, connections, ...(isDecor(layout.decor) ? { decor: layout.decor } : {}) };
 }
 

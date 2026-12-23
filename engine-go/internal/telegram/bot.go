@@ -78,7 +78,11 @@ func Start(ctx context.Context, cfg Config) error {
 
 // FormatReply handles basic stateless bot commands without hardcoded dates.
 func FormatReply(text string) string {
-	cmd := strings.TrimSpace(strings.Fields(text)[0])
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return ""
+	}
+	cmd := strings.TrimSpace(fields[0])
 	switch cmd {
 	case "/start", "/help":
 		return "LineOps Copilot: используйте /status для проверки смены."

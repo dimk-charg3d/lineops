@@ -25,3 +25,11 @@ func TestFormatReplyAndPoll(t *testing.T) {
 		t.Fatalf("poll = (%d, %d, %v)", len(updates), next, err)
 	}
 }
+
+func TestFormatReplyEmptyText(t *testing.T) {
+	for _, text := range []string{"", " ", "\n\t"} {
+		if got := FormatReply(text); got != "" {
+			t.Fatalf("FormatReply(%q) = %q, want empty", text, got)
+		}
+	}
+}

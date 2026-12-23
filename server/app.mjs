@@ -819,7 +819,12 @@ export function createApp({
     }
     if (!r || (w && !canSeeRoom(w, r))) throw new HttpError(404, 'not_found');
     const tasks = snap ? taskRows(snap.snapshot || snap) : [];
-    const csvEscape = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const csvEscape = val => {
+      // Формулы Excel/LibreOffice не должны исполняться из данных смены: экранируем опасное начало
+      let s = String(val ?? '');
+      if (typeof val === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
     const fmtClock = sec => {
       if (sec == null || !Number.isFinite(sec)) return '';
       const h = Math.floor(sec / 3600) % 24;
@@ -1098,18 +1103,25 @@ export function createApp({
         const dev = typeof body?.dev === 'string' ? body.dev.trim() : null;
         if (!sid && !dev) throw new HttpError(400, 'missing_target');
 
+        // Только своя смена: диспетчер может отозвать свой вход, начальник смены — любой в своей смене.
+        // Чужие смены и чужие устройства не трогаем.
+        const mayRevoke = s => s.room === w.room && (w.role === ROLES.SHIFT_LEAD || s.sid === w.sid);
+
         let revokedCount = 0;
         if (sid) {
+          const target = trackedSessions.get(sid);
+          if (!target) throw new HttpError(404, 'not_found');
+          if (!mayRevoke(target)) throw new HttpError(403, 'forbidden');
           revokeSession(sid);
           store.addEvent(now(), w.login, 'session_revoked', { sid, by: w.login }, w.room);
           revokedCount++;
         }
         if (dev) {
-          for (const s of trackedSessions.values()) {
-            if (s.dev === dev) {
-              revokeSession(s.sid);
-              revokedCount++;
-            }
+          const targets = [...trackedSessions.values()].filter(s => s.dev === dev);
+          if (targets.some(s => !mayRevoke(s))) throw new HttpError(403, 'forbidden');
+          for (const s of targets) {
+            revokeSession(s.sid);
+            revokedCount++;
           }
           store.addEvent(now(), w.login, 'device_revoked', { dev, by: w.login }, w.room);
         }
@@ -1555,22 +1567,33 @@ export function createApp({
 
         const range = req.headers.range;
         if (range && req.method === 'GET') {
-          const parts = range.replace(/bytes=/, '').split('-');
-          const start = parseInt(parts[0], 10);
-          const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-          if (start >= stat.size || end >= stat.size) {
-            res.writeHead(416, { 'content-range': `bytes */${stat.size}` });
-            res.end();
+          // bytes=start-end | bytes=start- | bytes=-suffix; всё остальное считается обычным запросом
+          const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+          if (m && (m[1] !== '' || m[2] !== '')) {
+            let start;
+            let end;
+            if (m[1] === '') {
+              const suffix = parseInt(m[2], 10);
+              start = Math.max(0, stat.size - suffix);
+              end = stat.size - 1;
+            } else {
+              start = parseInt(m[1], 10);
+              end = m[2] ? Math.min(parseInt(m[2], 10), stat.size - 1) : stat.size - 1;
+            }
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= stat.size) {
+              res.writeHead(416, { 'content-range': `bytes */${stat.size}` });
+              res.end();
+              return;
+            }
+            headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
+            headers['content-length'] = String(end - start + 1);
+            res.writeHead(206, headers);
+            const stream = createReadStream(found, { start, end });
+            stream.on('error', () => { try { res.destroy(); } catch {} });
+            res.on('close', () => { stream.destroy(); });
+            stream.pipe(res);
             return;
           }
-          headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
-          headers['content-length'] = String(end - start + 1);
-          res.writeHead(206, headers);
-          const stream = createReadStream(found, { start, end });
-          stream.on('error', () => { try { res.destroy(); } catch {} });
-          res.on('close', () => { stream.destroy(); });
-          stream.pipe(res);
-          return;
         }
 
         headers['content-length'] = String(stat.size);

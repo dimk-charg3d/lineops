@@ -910,15 +910,17 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if t == nil || t.Status == "COMPLETED" {
 			return CommandError("unknown_task")
 		}
-		if len(p.RequiredCrew) == 0 {
+		if len(p.RequiredCrew) == 0 || len(p.RequiredCrew) > 10 {
 			return CommandError("bad_task_crew")
 		}
 		rc := append([]CrewRequirement(nil), p.RequiredCrew...)
 		total := 0
 		for _, r := range rc {
-			if r.Count > 0 {
-				total += r.Count
+			// Те же границы, что у сервера Node (#validCrew): строка 1..20 человек, не больше 10 строк
+			if r.Count < 1 || r.Count > 20 {
+				return CommandError("bad_task_crew")
 			}
+			total += r.Count
 		}
 		why := ""
 		if strings.TrimSpace(p.Reason) != "" {

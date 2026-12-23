@@ -296,7 +296,7 @@ export function downloadMelHilPdf(report: MelHilReport): void {
  * Генерация валидного, соответствующего спецификации PDF 1.4 бинарного документа
  * без внешних библиотек
  */
-function generateValidPdfBytes(report: MelHilReport): Uint8Array {
+export function generateValidPdfBytes(report: MelHilReport): Uint8Array {
   const lines: string[] = [];
   lines.push('%PDF-1.4');
   lines.push('%âãÏÓ');
@@ -384,7 +384,11 @@ function generateValidPdfBytes(report: MelHilReport): Uint8Array {
   textLines.push('ET');
 
   const streamContent = textLines.join('\n');
-  const streamLength = streamContent.length;
+  const encoder = new TextEncoder();
+  // PDF-смещения и /Length считаются в байтах итогового UTF-8, а не в символах JS:
+  // кириллица и бинарная шапка занимают больше одного байта.
+  const byteLen = (s: string) => encoder.encode(s).length;
+  const streamLength = byteLen(streamContent);
 
   // Obj 1: Catalog
   addObject('<< /Type /Catalog /Pages 2 0 R >>');
@@ -399,35 +403,26 @@ function generateValidPdfBytes(report: MelHilReport): Uint8Array {
   // Obj 6: Contents
   addObject(`<< /Length ${streamLength} >>\nstream\n${streamContent}\nendstream`);
 
-  // Build PDF structure
-  let offset = lines.join('\n').length + 1;
+  // Build PDF structure: смещения xref и startxref — в байтах, как их увидит читалка
+  let body = lines.join('\n') + '\n';
   const xref: number[] = [0];
-
-  const fullPdf: string[] = [...lines];
-
   objects.forEach((obj, idx) => {
-    xref.push(offset);
-    const chunk = `${idx + 1} 0 obj\n${obj}\nendobj\n`;
-    fullPdf.push(chunk);
-    offset += chunk.length;
+    xref.push(byteLen(body));
+    body += `${idx + 1} 0 obj\n${obj}\nendobj\n`;
   });
 
-  const startxref = offset;
-  fullPdf.push('xref');
-  fullPdf.push(`0 ${objects.length + 1}`);
-  fullPdf.push('0000000000 65535 f ');
+  const startxref = byteLen(body);
+  const tail: string[] = ['xref', `0 ${objects.length + 1}`, '0000000000 65535 f '];
   for (let i = 1; i <= objects.length; i++) {
-    fullPdf.push(String(xref[i]).padStart(10, '0') + ' 00000 n ');
+    tail.push(String(xref[i]).padStart(10, '0') + ' 00000 n ');
   }
-  fullPdf.push('trailer');
-  fullPdf.push(`<< /Size ${objects.length + 1} /Root 1 0 R >>`);
-  fullPdf.push('startxref');
-  fullPdf.push(String(startxref));
-  fullPdf.push('%%EOF');
+  tail.push('trailer');
+  tail.push(`<< /Size ${objects.length + 1} /Root 1 0 R >>`);
+  tail.push('startxref');
+  tail.push(String(startxref));
+  tail.push('%%EOF');
 
-  const finalString = fullPdf.join('\n');
-  const encoder = new TextEncoder();
-  return encoder.encode(finalString);
+  return encoder.encode(body + tail.join('\n'));
 }
 
 /**

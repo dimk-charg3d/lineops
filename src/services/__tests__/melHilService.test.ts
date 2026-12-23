@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildShiftMelHil } from '../melHilService';
+import { buildShiftMelHil, generateValidPdfBytes } from '../melHilService';
 import type { OtoTask } from '../../types';
 
 describe('Служба сводной ведомости MEL (HIL) на смену (Критерий 14)', () => {
@@ -80,5 +80,27 @@ describe('Служба сводной ведомости MEL (HIL) на смен
     // Проверка блока визирования
     expect(html).toContain('Дежурный инженер MCC');
     expect(html).toContain('Контроль летной годности (CRS)');
+  });
+
+  it('PDF: xref-смещения и длина потока посчитаны в байтах UTF-8', () => {
+    const report = buildShiftMelHil([], [], 0, 8, 'Тестовый Начальник Смены');
+    const bytes = generateValidPdfBytes(report);
+    // latin1: один символ = один байт, поэтому индексы строки совпадают с байтовыми смещениями
+    const text = new TextDecoder('latin1').decode(bytes);
+
+    const startxref = Number(/startxref\s+(\d+)/.exec(text)![1]);
+    expect(text.slice(startxref, startxref + 4)).toBe('xref');
+
+    const table = text.slice(startxref).split('\n');
+    const count = Number(table[1].split(' ')[1]);
+    for (let i = 1; i < count; i++) {
+      const off = Number(table[2 + i].slice(0, 10));
+      expect(text.slice(off, off + `${i} 0 obj`.length), `объект ${i}`).toBe(`${i} 0 obj`);
+    }
+
+    const declared = Number(/\/Length (\d+)/.exec(text)![1]);
+    const from = text.indexOf('stream\n') + 'stream\n'.length;
+    const to = text.indexOf('\nendstream');
+    expect(to - from).toBe(declared);
   });
 });

@@ -52,6 +52,8 @@ export function useVoiceRecorder() {
   }, []);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
+    // Повторный запуск поверх активной записи оставил бы первый микрофон и таймер бесхозными
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') return false;
     try {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         console.warn('getUserMedia not supported in this environment');
@@ -59,6 +61,11 @@ export function useVoiceRecorder() {
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Пока ждали разрешение, компонент могли размонтировать: очистка уже прошла, микрофон нужно выключить здесь
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return false;
+      }
       streamRef.current = stream;
 
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -124,6 +131,9 @@ export function useVoiceRecorder() {
       return true;
     } catch (err) {
       console.warn('Failed to start voice recording', err);
+      // Микрофон уже мог быть получен (ошибка конструктора MediaRecorder): не оставляем его включённым
+      streamRef.current?.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
       return false;
     }
   }, []);

@@ -3105,6 +3105,8 @@ export class ShiftEngine {
       this.tasks = this.tasks.map(t => t.id === taskId ? {
         ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, maxEtaMinutes: 0,
         requiredCrew: crew, waitingReason: `Бригада пересобирается по новому составу (${total} чел.)${why}.`,
+        // План детали относился к прежней бригаде: шаттл отозван, и без сброса план держал бы резерв и не пересобирался
+        partPlan: undefined, partHold: undefined,
         removedWorkers: [...(t.removedWorkers ?? []), ...t.crew.map(m => ({ workerId: m.workerId, workerName: m.workerName, reason: `пересборка бригады${why}`, atSimSec: this.simClockSec }))]
       } : t);
       this.parts.releaseCourierOf(taskId);
@@ -3204,7 +3206,7 @@ export class ShiftEngine {
     const crewIds = new Set(target.crew.map(c => c.workerId));
     this.workers = this.workers.map(w => {
       if (!crewIds.has(w.id)) return w;
-      if (w.status === 'IN_TRANSIT' || w.status === 'WORKING_ON_SITE') {
+      if (w.status === 'IN_TRANSIT' || w.status === 'WORKING_ON_SITE' || w.status === 'BOARDING_VEHICLE') {
         if (w.borrowedVehicleFrom) {
           returnVehicle(w.borrowedVehicleFrom, w.borrowedVehicleKind);
         }
@@ -3711,9 +3713,9 @@ export class ShiftEngine {
   private applyShiftConfig(b1: number, b2: number, catA: number, vehicles: number, couriers?: number) {
     this.shiftCounts = { b1, b2, catA, vehicles, couriers: couriers ?? this.shiftCounts.couriers ?? DEFAULT_COURIERS };
     this.workers = this.spawnShift();
-    // Прежних сотрудников больше нет: все задачи возвращаются в очередь
-    // с пустой бригадой, и очередь собирается заново из новой смены
-    this.tasks = this.tasks.map(t => ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0, paidSec: 0, nightPaidSec: 0, partPlan: undefined }));
+    // Прежних сотрудников больше нет: открытые задачи возвращаются в очередь
+    // с пустой бригадой, а закрытые остаются в истории как есть
+    this.tasks = this.tasks.map(t => t.status === 'COMPLETED' ? t : ({ ...t, status: 'QUEUED' as const, crew: [], arrivedCount: 0, elapsedTransitSec: 0, elapsedWorkSec: 0, paidSec: 0, nightPaidSec: 0, partPlan: undefined }));
     this.couriers = this.spawnCouriersForAirfield();
     this.touch();
     this.drainQueue();
