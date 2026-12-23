@@ -17,6 +17,7 @@ const mulberry = (seed: number) => () => {
 const makeEngine = () => {
   let clock = 1_760_000_000_000;
   const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, rand: mulberry(42), simSpeed: 5 });
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const run = (realSec: number) => { for (let t = 0; t < realSec; t += 0.5) { clock += 500; engine.advance(0.5); } };
   return { engine, run };
 };
@@ -160,6 +161,7 @@ describe('ЧС на смене', () => {
 
   it('телефоны: в зоне — укрытие и маршрут, вне зоны — предупреждение; ЧС получает каждый на смене', () => {
     const { engine } = makeEngine();
+    const pathsBefore = new Map(engine.getState().workers.map(w => [w.id, w.pathWaypoints]));
     engine.dispatch({ type: 'DECLARE_EMERGENCY', kind: 'AIR', zone: { kind: 'NORTH' } });
     const st = engine.getState();
     const list = engineerEmergencies(st.emergency, st.workers);
@@ -173,7 +175,10 @@ describe('ЧС на смене', () => {
     const snap = buildSnapshot(st.workers, st.tasks, st.notifications, st.simClockSec, 0, 'SVO', 8, st.emergency);
     const moving = st.emergency!.roll.find(r => r.state === 'EN_ROUTE')!;
     expect(snap.workers.find(w => w.id === moving.workerId)!.pathWaypoints!.length).toBeGreaterThan(1);
-    expect(snap.workers.find(w => w.id === outside.workerId)!.pathWaypoints).toBeUndefined();
+    // Вне зоны маршрут не подменяется маршрутом в укрытие: остаётся прежний (например, патрульный)
+    const outsideWorker = st.workers.find(w => w.id === outside.workerId)!;
+    expect(outsideWorker.pathWaypoints).toEqual(pathsBefore.get(outside.workerId));
+    expect(st.emergency!.roll.some(r => r.workerId === outside.workerId)).toBe(false);
   });
 
   it('в укрытии до отбоя: никто не уходит на обход, сдав машину в автопарке-укрытии остаётся там, вручную не назначить', () => {

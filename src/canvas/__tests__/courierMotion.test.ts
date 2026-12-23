@@ -21,8 +21,12 @@ const applyTick = (prev: Courier[], m: { c: [string, number, number, number | nu
 
 function play(onFrame: (cs: Courier[]) => void) {
   let clock = 1_760_000_000_000;
-  const e = new ShiftEngine({ now: () => clock, simSpeed: SPEED });
+  // SVO: на ВДНХ (режим по умолчанию) концепция ЗИП отключена, шаттлы не выезжают
+  const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, simSpeed: SPEED });
   e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'shuttles' });
+  // Режим по умолчанию — SEMI: вызовы ждут одобрения диспетчера и шаттлы не выезжают.
+  // Сценарий проверяет движение шаттлов, поэтому смена ставится в AUTO (как в motionPredict).
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const tracker = new SimClockTracker();
   let view = e.getState().couriers;
   let sim = e.getState().simClockSec;

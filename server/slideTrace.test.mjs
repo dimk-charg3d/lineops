@@ -62,7 +62,13 @@ describe('данные слайда «архитектура»', () => {
     store.putUser('chief', hashPassword('pw-c'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 'slide-secret', openStand: false,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
+      // Стенд слайда — Шереметьево, бригаду назначает ядро автоматически.
+      createEngine: () => {
+        const e = new ShiftEngine({ airfieldMode: 'SVO' });
+        e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+        return e;
+      },
+      restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
       log: createLogger({ level: 'info', format: 'json', write: l => lines.push({ ms: Math.round((performance.now() - t0) * 10) / 10, line: l.trim() }) })
     });
     const port = await app.listen(0, '127.0.0.1');

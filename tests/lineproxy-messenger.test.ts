@@ -1,9 +1,22 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { connect } from 'node:net';
 import { WebSocket } from 'ws';
 import { LineProxyClient, tunnelFetch } from '../src/lineproxy/client';
 import { parseLink } from '../src/lineproxy/protocol';
+
+/** Быстрая проверка, что на host:port кто-то слушает: без узла тест не должен падать */
+function canConnect(host: string, port: number, timeoutMs = 500): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = connect({ host, port });
+    const done = (ok: boolean) => { socket.removeAllListeners(); socket.destroy(); resolve(ok); };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
 
 describe('LineProxy local offline messenger E2E test', () => {
   const cfgPath = resolve('.lineops-run/lineproxy.json');
@@ -16,6 +29,16 @@ describe('LineProxy local offline messenger E2E test', () => {
   const key = cfg.keys[0].key;
   const lpPort = cfg.port || 8443;
   const lpHost = '127.0.0.1';
+  const srvPort = 8787;
+
+  // Конфиг может остаться от прошлого запуска, а узел и сервер смены уже не слушать порт:
+  // тогда тест пропускается с понятной причиной, а не падает на ECONNREFUSED
+  let lpAvailable = false;
+  let srvAvailable = false;
+  beforeAll(async () => {
+    lpAvailable = await canConnect(lpHost, lpPort);
+    srvAvailable = await canConnect(lpHost, srvPort);
+  });
 
   let client: LineProxyClient | null = null;
   let dispatcherWs: WebSocket | null = null;
@@ -32,7 +55,8 @@ describe('LineProxy local offline messenger E2E test', () => {
     if (client) client.close();
   });
 
-  it('1. Connects to local LineProxy without internet access and checks health', async () => {
+  it('1. Connects to local LineProxy without internet access and checks health', async ctx => {
+    if (!lpAvailable) return ctx.skip(`LineProxy не слушает ${lpHost}:${lpPort} — поднимите локальный узел`);
     const link = `lineproxy://${lpHost}:${lpPort}?k=${key}&n=LocalTest`;
     const target = parseLink(link);
     expect(target).toBeTruthy();
@@ -78,7 +102,8 @@ describe('LineProxy local offline messenger E2E test', () => {
     expect(deskToken).toBeTruthy();
   });
 
-  it('2. Authenticates mobile engineer via LineProxy tunnel', async () => {
+  it('2. Authenticates mobile engineer via LineProxy tunnel', async ctx => {
+    if (!lpAvailable) return ctx.skip(`LineProxy не слушает ${lpHost}:${lpPort} — поднимите локальный узел`);
     expect(client).toBeTruthy();
     const res = await tunnelFetch(client, `/api/workers?room=${encodeURIComponent(roomCode)}`);
     expect(res.status).toBe(200);
@@ -110,11 +135,12 @@ describe('LineProxy local offline messenger E2E test', () => {
     expect(engineerToken).toBeTruthy();
   });
 
-  it('3. Runs messenger exchange with read receipts through LineProxy tunnel', async () => {
+  it('3. Runs messenger exchange with read receipts through LineProxy tunnel', async ctx => {
+    if (!lpAvailable) return ctx.skip(`LineProxy не слушает ${lpHost}:${lpPort} — поднимите локальный узел`);
+    if (!srvAvailable) return ctx.skip(`сервер смены не слушает ${lpHost}:${srvPort} — поднимите backend`);
     expect(client).toBeTruthy();
 
     // 1. Open Desktop Dispatcher WebSocket directly to backend
-    const srvPort = 8787;
     dispatcherWs = new WebSocket(`ws://127.0.0.1:${srvPort}/ws`);
     await new Promise<void>((resolve, reject) => {
       dispatcherWs!.on('open', () => resolve());

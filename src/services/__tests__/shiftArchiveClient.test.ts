@@ -26,7 +26,10 @@ describe('архив смен: клиент против настоящего с
   const start = async () => {
     const store = openStore();
     store.putUser('dispatcher', hashPassword('pw'), 'DISPATCHER');
-    app = createApp({ store, engineerPin: '1111', secret: 's', openStand: true, publishMs: 50, createEngine: () => new ShiftEngine(), restoreEngine: (s: any) => ShiftEngine.restore(s) });
+    app = createApp({ store, engineerPin: '1111', secret: 's', openStand: true, publishMs: 50,
+      // Стенд Шереметьево: стоянки SVO_STAND_GROUPS есть только на этой схеме. Полный автомат для бригады
+      createEngine: () => { const e = new ShiftEngine({ airfieldMode: 'SVO' }); e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } }); return e; },
+      restoreEngine: (s: any) => ShiftEngine.restore(s) });
     const port = await app.listen(0, '127.0.0.1');
     return `http://127.0.0.1:${port}/`;
   };

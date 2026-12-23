@@ -25,7 +25,9 @@ const callFor = (id: string, standId: string, defectId: string, priority: OtoTas
 
 const engineAt = () => {
   let clock = 1_760_000_000_000;
-  const e = new ShiftEngine({ now: () => clock, rand: mulberry(4), simSpeed: 5 });
+  const e = new ShiftEngine({ now: () => clock, rand: mulberry(4), simSpeed: 5, airfieldMode: 'SVO' });
+  // Тесты про логистику детали, а не про одобрение бригады диспетчером
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const run = (realSec: number) => { for (let t = 0; t < realSec; t += 0.25) { clock += 250; e.advance(0.25); } };
   return { e, run };
 };
@@ -240,7 +242,8 @@ describe('распределение шаттлов: глобально прот
     let better = 0;
     let worse = 0;
     for (let b = 0; b < 40; b++) {
-      const e = new ShiftEngine({ rand: mulberry(b + 1) });
+      const e = new ShiftEngine({ rand: mulberry(b + 1), airfieldMode: 'SVO' });
+      e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
       for (let k = 0; k < 4; k++) {
         const s = SVO_STANDS[Math.floor(rand() * SVO_STANDS.length)];
         // Вызов без детали: бригада назначается, а логистику считаем ниже двумя способами

@@ -65,7 +65,8 @@ describe('полуавтомат и отпечаток устройства че
   it('вызов ждёт одобрения; одобряет вошедший, в журнале — логин и устройство', async () => {
     const store = openStore();
     store.putUser('ivanov', hashPassword('pw-ivanov'), 'SHIFT_LEAD');
-    app = createApp({ store, engineerPin: '4321', secret: 's', openStand: false, publishMs: 50, createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+    // Вызов создаётся на стоянке Шереметьево (SVO_STAND_GROUPS.D).
+    app = createApp({ store, engineerPin: '4321', secret: 's', openStand: false, publishMs: 50, createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }), restoreEngine: s => ShiftEngine.restore(s) });
     const port = await app.listen(0, '127.0.0.1');
     const base = `http://127.0.0.1:${port}`;
     const d = await (await post(base, '/api/login', { login: 'ivanov', password: 'pw-ivanov', device: DEVICE })).json();

@@ -16,7 +16,11 @@ const ON_TAXIWAY = { x: (NAMED.a.x + NAMED.b.x) / 2, y: (NAMED.a.y + NAMED.b.y) 
 const RWY = SVO_BUILDINGS.find(b => b.name === '06C/24C')!.points;
 const ON_RUNWAY = { x: (RWY[0].x + RWY[1].x) / 2, y: (RWY[0].y + RWY[1].y) / 2 };
 
-const engine = () => new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+const engine = () => {
+  const e = new ShiftEngine({ now: () => 0, rand: () => 0.5, airfieldMode: 'SVO' });
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+  return e;
+};
 const worker = (over: Partial<Worker> = {}): Worker => ({
   id: 'w-b1-90', name: 'Тест', category: 'ENGINES_AIRFRAME', categoryCode: 'B1', status: 'FREE_STATIONARY',
   x: 30, y: 60, baseId: 'PTO_2', vehicle: 'APRON_VEHICLE', isPatrolPreference: false, dispatchedCount: 0, ...over

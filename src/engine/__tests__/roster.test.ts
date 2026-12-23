@@ -6,7 +6,8 @@ import { REAL_SVO_FACILITIES } from '../../constants';
 
 const makeEngine = () => {
   let clock = 1_760_000_000_000;
-  const engine = new ShiftEngine({ now: () => clock, rand: () => 0.42, simSpeed: 5 });
+  const engine = new ShiftEngine({ now: () => clock, rand: () => 0.42, simSpeed: 5, airfieldMode: 'SVO' });
+  engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   const toasts: string[] = [];
   engine.on((e: EngineEvent) => { if (e.type === 'toast') toasts.push(e.message); });
   const run = (sec: number) => { for (let t = 0; t < sec; t += 0.5) { clock += 500; engine.advance(0.5); } };

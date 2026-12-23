@@ -33,9 +33,15 @@ const fake = (role, login, workerId = null, deviceId = null) => {
 
 const setup = (store = openStore()) => {
   let clock = 1_760_000_000_000;
+  // Стенд этих тестов — Шереметьево (стоянки из SVO_STAND_GROUPS), автоматическое назначение бригад.
+  const mkEngine = () => {
+    const e = new ShiftEngine({ now: () => clock, rand: mulberry(3), airfieldMode: 'SVO' });
+    e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+    return e;
+  };
   const host = new ShiftHost({
     store,
-    createEngine: () => new ShiftEngine({ now: () => clock, rand: mulberry(3) }),
+    createEngine: mkEngine,
     restoreEngine: snap => ShiftEngine.restore(snap, { now: () => clock, rand: mulberry(3) }),
     now: () => clock,
     publishMs: 250,
@@ -702,7 +708,12 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     store.putUser('chief', hashPassword('pw-c'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 'test-secret', openStand,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
+      createEngine: () => {
+        const e = new ShiftEngine({ airfieldMode: 'SVO' });
+        e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
+        return e;
+      },
+      restoreEngine: s => ShiftEngine.restore(s), publishMs: 50,
       parseMetar: parseMetarWeather, fetchMetar
     });
     const port = await app.listen(0, '127.0.0.1');
@@ -938,7 +949,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
   it('смены переживают перезапуск сервера', async () => {
     const store = openStore();
     const mk = () => createApp({ store, engineerPin: '1', secret: 's', openStand: true,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s) });
+      createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }), restoreEngine: s => ShiftEngine.restore(s) });
     app = mk();
     const port = await app.listen(0, '127.0.0.1', { runClock: false });
     const r = await (await post(`http://127.0.0.1:${port}`, '/api/rooms', {})).json();
@@ -968,7 +979,7 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect(host.engine.getState().shiftOperators?.dispatcher?.shortName).toBe('Иванов А.П.');
   });
 
-  it('вход второго устройства под тем же workerId вытесняет предыдущую сессию инженера', () => {
+  it('вход второго устройства под тем же workerId не вытесняет первую сессию: устройства работают параллельно', () => {
     const { host } = setup();
     const me = host.engine.getState().workers[0].id;
     const dev1 = fake(ROLES.ENGINEER, me, me, 'dev-alpha');
@@ -977,9 +988,9 @@ describe('сервер целиком: HTTP и WebSocket', () => {
     expect([...host.clients]).toContain(dev1);
 
     host.addClient(dev2);
-    expect([...host.clients]).not.toContain(dev1);
+    expect([...host.clients]).toContain(dev1);
     expect([...host.clients]).toContain(dev2);
-    expect(dev1.last('session_preempted')).toMatchObject({ t: 'session_preempted' });
+    expect(dev1.last('session_preempted')).toBeUndefined();
   });
 
   it('реконнект того же устройства (deviceId) тихо замещает старый сокет без session_preempted', () => {

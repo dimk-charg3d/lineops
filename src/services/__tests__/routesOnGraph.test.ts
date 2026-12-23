@@ -29,7 +29,9 @@ function offGraph(p: { x: number; y: number }) {
  */
 function runScenario(id: string, seconds: number) {
   let clock = 1_760_000_000_000;
-  const e = new ShiftEngine({ now: () => clock, rand: mulberry(7), simSpeed: 5 });
+  const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, rand: mulberry(7), simSpeed: 5 });
+  // Движение по дорогам проверяем в полном автомате: по умолчанию режим SEMI ждёт одобрения диспетчера и никто не выезжает
+  e.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'AUTO' } });
   e.dispatch({ type: 'RUN_SCENARIO', scenarioId: id } as any);
   const prev = new Map<string, { x: number; y: number }>();
   let worstOff = 0;

@@ -56,7 +56,7 @@ describe('синонимы и вставные слова в отмене', () =
 describe('контекст последних вызовов из движка', () => {
   const setup = () => {
     let clock = 1_760_000_000_000;
-    const engine = new ShiftEngine({ now: () => clock, simSpeed: 5 });
+    const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, simSpeed: 5 });
     const stands = engine.getStands();
     const known = stands.map(s => s.label || s.id);
     const create = (label: string, defectId = 'ATA72') => {

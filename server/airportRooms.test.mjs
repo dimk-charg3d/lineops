@@ -27,7 +27,8 @@ describe('смены по аэропортам и продление входа'
     store.putUser('ivanov', hashPassword('password1'), 'SHIFT_LEAD');
     app = createApp({
       store, engineerPin: '4321', secret: 's', openStand: false, now: () => clock, maxRooms: 10,
-      createEngine: () => new ShiftEngine(), restoreEngine: s => ShiftEngine.restore(s), airportKeyOf
+      // Первый аэропорт в сценарии — Шереметьево: с него начинается переключение между аэропортами.
+      createEngine: () => new ShiftEngine({ airfieldMode: 'SVO' }), restoreEngine: s => ShiftEngine.restore(s), airportKeyOf
     });
     const port = await app.listen(0, '127.0.0.1', { runClock: false });
     return `http://127.0.0.1:${port}`;

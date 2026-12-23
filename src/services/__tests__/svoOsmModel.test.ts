@@ -17,7 +17,7 @@ describe('запасная модель Шереметьево из OpenStreetMa
 
 describe('смена, сохранённая на прежней модели', () => {
   it('не поднимается на новой карте: её координаты относятся к другой схеме', () => {
-    const e = new ShiftEngine({ now: () => 0, rand: () => 0.5 });
+    const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => 0, rand: () => 0.5 });
     e.dispatch({ type: 'SET_SPEED', speed: 3 });
     const snap = e.snapshot();
     snap.state.simClockSec = 5000;
