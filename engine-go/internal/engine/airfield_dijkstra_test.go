@@ -103,3 +103,31 @@ func TestAutoDispatchAlgorithms(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoModeSkipsCloseApproval(t *testing.T) {
+	e := newEngine(Snapshot{State: State{
+		AirfieldMode: "SVO",
+		Regulation: Regulation{
+			DispatchMode:         "AUTO",
+			RequireCloseApproval: true,
+		},
+		Tasks: []OtoTask{
+			{ID: "T-AUTO-CLOSE", StandID: "STAND_101", StandLabel: "101", Status: "WORKING"},
+		},
+	}})
+	payload, _ := json.Marshal(map[string]any{"taskId": "T-AUTO-CLOSE"})
+	if err := e.Dispatch(Command{Type: CmdFinishWork, Payload: payload}); err != nil {
+		t.Fatalf("CmdFinishWork: %v", err)
+	}
+	st := e.State()
+	var found *OtoTask
+	for i := range st.AllHistoricalTasks {
+		if st.AllHistoricalTasks[i].ID == "T-AUTO-CLOSE" {
+			found = &st.AllHistoricalTasks[i]
+			break
+		}
+	}
+	if found == nil || found.Status != "COMPLETED" {
+		t.Fatalf("expected COMPLETED directly in AUTO mode, got %+v", found)
+	}
+}

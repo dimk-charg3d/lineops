@@ -603,11 +603,18 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
 		if s.Regulation.DispatchMode == "AUTO" {
+			var awaitingCloseIDs []string
 			for i := range s.Tasks {
 				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
 					s.Tasks[i].AwaitingApproval = nil
 					s.Tasks[i].WaitingReason = ""
 				}
+				if s.Tasks[i].Status == "AWAITING_CLOSE" {
+					awaitingCloseIDs = append(awaitingCloseIDs, s.Tasks[i].ID)
+				}
+			}
+			for _, id := range awaitingCloseIDs {
+				e.completeTask(id, "", "")
 			}
 			e.drainQueue()
 		}
@@ -818,7 +825,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if t.Status != "WORKING" && t.Status != "AWAITING_CLOSE" {
 			return CommandError("not_in_work")
 		}
-		if s.Regulation.RequireCloseApproval {
+		if e.needsCloseApproval() {
 			t.Status = "AWAITING_CLOSE"
 			nowSim := s.SimClockSec
 			t.AwaitingCloseAtSimSec = &nowSim
@@ -1005,11 +1012,18 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
 		if s.Regulation.DispatchMode == "AUTO" {
+			var awaitingCloseIDs []string
 			for i := range s.Tasks {
 				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
 					s.Tasks[i].AwaitingApproval = nil
 					s.Tasks[i].WaitingReason = ""
 				}
+				if s.Tasks[i].Status == "AWAITING_CLOSE" {
+					awaitingCloseIDs = append(awaitingCloseIDs, s.Tasks[i].ID)
+				}
+			}
+			for _, id := range awaitingCloseIDs {
+				e.completeTask(id, "", "")
 			}
 			e.drainQueue()
 		}
@@ -1259,6 +1273,11 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 	default:
 		return CommandError("unknown_command")
 	}
+}
+
+func (e *Engine) needsCloseApproval() bool {
+	r := e.snapshot.State.Regulation
+	return r.DispatchMode != "AUTO" && r.RequireCloseApproval
 }
 
 func (e *Engine) findWorker(id string) *Worker {
