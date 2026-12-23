@@ -42,9 +42,7 @@ describe('погода в ядре смены', () => {
     expect(getWeatherSpeeds()).toEqual({ pedestrianKmH: 5, vehicleKmH: 20, tunnelVehicleKmH: 40 });
   });
 
-  // TODO(bug): кэш маршрутов computeCustomAirfieldRoute не учитывает скорости погоды,
-  // поэтому после первого расчёта ETA не меняется при смене погоды (assertions оставлены как есть)
-  it.skip('одинаковый вызов в снегопад едет дольше, чем в ясную погоду', () => {
+  it('одинаковый вызов в снегопад едет дольше, чем в ясную погоду', () => {
     const eta = (mode: 'CLEAR' | 'BLIZZARD') => {
       vi.spyOn(Math, 'random').mockReturnValue(0.3);
       const e = new ShiftEngine({ rand: () => 0.3 });

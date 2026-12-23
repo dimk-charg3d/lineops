@@ -40,9 +40,7 @@ describe('своя схема', () => {
     expect(engine.getState().couriers.every(c => c.storeId === 'ZIP')).toBe(true);
   });
 
-  // TODO(bug): в режиме CUSTOM withPart вырезает деталь и план доставки (partsDesk: host.isCustomMode),
-  // хотя склады и шаттлы на своей схеме работают; вызов при этом закрывается без детали
-  it.skip('вызов с заменой блока на своей схеме получает план доставки и закрывается', () => {
+  it('вызов с заменой блока на своей схеме получает план доставки и закрывается', () => {
     const { engine, run } = makeEngine();
     const fault = FAULT_CATALOG.find(f => !f.requiredVehicle && f.category === 'B1')!;
     const stand = engine.getStands().find(s => s.id === 'S2')!;

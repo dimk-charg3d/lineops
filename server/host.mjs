@@ -287,6 +287,7 @@ const cleanText = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f
 export const COMMAND_ERROR_TEXT = {
   bad_command: 'Команда не распознана сервером',
   not_awaiting: 'Вызов уже не ждёт одобрения: бригаду назначили или его отменили',
+  not_awaiting_close: 'Вызов ещё не ждёт закрытия: принять или отклонить закрытие можно после завершения работ',
   not_in_work: 'Вызов сейчас не в работе: закрыть можно только начатые работы',
   stale_fix: 'Точка устарела: старше 5 минут',
   bad_position: 'Точка: нужны workerId и координаты x, y или lat, lon',

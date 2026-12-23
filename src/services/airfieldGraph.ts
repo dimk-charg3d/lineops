@@ -476,7 +476,20 @@ export function computeCustomAirfieldRoute(
     return { points: [], waypoints: [], distanceMeters: Infinity, reachable: false };
   }
 
-  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}:${isVeh ? "V" : "P"}${options?.allowRunway ? ":RW" : ""}`;
+  // Скорости входят в результат маршрута (и выбор пути, и длительность),
+  // поэтому они же входят в ключ кэша: смена погоды/времени суток даёт новый расчёт.
+  const ws = getWeatherSpeeds();
+  const maxSpd = isVeh ? ws.vehicleKmH : ws.pedestrianKmH;
+  // Скорости регламента заданы для ясного дня; погода и ночь меняют их в той же
+  // пропорции. Ограничение участка (spdKmh) задано для тех же условий, поэтому
+  // масштабируем его тем же множителем, а не только обрезаем сверху.
+  const baseSpd = isVeh ? getRegulation().vehicleKmH : getRegulation().walkKmH;
+  const envFactor = baseSpd > 0 ? Math.min(1, maxSpd / baseSpd) : 1;
+  const effectiveSpeedKmH = (limit?: number): number => {
+    if (!limit || limit <= 0) return maxSpd;
+    return Math.max(1, Math.min(maxSpd, limit * envFactor));
+  };
+  const routeKey = `${start.x.toFixed(3)},${start.y.toFixed(3)}>${target.x.toFixed(3)},${target.y.toFixed(3)}:${isVeh ? "V" : "P"}${options?.allowRunway ? ":RW" : ""}@${maxSpd}/${baseSpd}`;
   const cached = entry.routes.get(routeKey);
   if (cached) return { ...cached, points: cached.points.slice(), waypoints: cached.waypoints.slice() };
   const remember = (res: RouteResult): RouteResult => {
@@ -499,9 +512,6 @@ export function computeCustomAirfieldRoute(
   if (vertices.length > baseVertexCount) connectPointsAlongOriginalEdges(graph, baseVertexCount);
 
   // Dijkstra Shortest Time Path Search (минимизация времени движения с учётом скоростных знаков)
-  const ws = getWeatherSpeeds();
-  const maxSpd = isVeh ? ws.vehicleKmH : ws.pedestrianKmH;
-
   const distTimeSec = new Array(vertices.length).fill(Infinity);
   const prev = new Array(vertices.length).fill(-1);
   const heap = new MinHeap();
@@ -514,8 +524,7 @@ export function computeCustomAirfieldRoute(
     if (d > distTimeSec[u]) continue;
     if (u === targetNode) break;
     for (const edge of adj[u]) {
-      const edgeSpd = edge.spdKmh && edge.spdKmh > 0 ? edge.spdKmh : maxSpd;
-      const speedKmH = Math.min(maxSpd, edgeSpd);
+      const speedKmH = effectiveSpeedKmH(edge.spdKmh);
       const edgeCostSec = (edge.dist / ((Math.max(1, speedKmH) * 1000) / 3600));
       const alt = d + edgeCostSec;
       if (alt < distTimeSec[edge.to]) {
@@ -594,15 +603,9 @@ export function computeCustomAirfieldRoute(
     const isNearStand = distBetweenMeters(fullPath[i + 1], target) <= 25 || (i === fullPath.length - 2);
     let speedKmH: number;
     if (isVeh) {
-      if (isNearStand) {
-        speedKmH = 5;
-      } else if (segSpd !== undefined) {
-        speedKmH = segSpd;
-      } else {
-        speedKmH = ws.vehicleKmH;
-      }
+      speedKmH = isNearStand ? 5 : effectiveSpeedKmH(segSpd);
     } else {
-      speedKmH = Math.min(ws.pedestrianKmH, segSpd ?? ws.pedestrianKmH);
+      speedKmH = effectiveSpeedKmH(segSpd);
     }
     totalDurationMin += d / ((Math.max(1, speedKmH) * 1000) / 60);
   }

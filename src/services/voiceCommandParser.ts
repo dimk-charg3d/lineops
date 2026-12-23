@@ -494,7 +494,8 @@ const ORDINAL_IRREGULAR: Record<string, string> = {
 
 /** «сто четырнадцатая» → «114», «двадцать четыре» → «24», «пятая» → «5» */
 function wordNumber(w: string): { kind: 'h' | 't' | 'u'; v: number } | null {
-  let word = w;
+  // Регистр и «ё» не должны менять значение: «Сто», «четвёртой» и «сто», «четвертой» — одно и то же
+  let word = w.toLowerCase().replace(/ё/g, 'е');
   const ord = word.match(/^(.+?)(ая|ую|ой|ый|ое|ого|ых|ья|ью|ьей)$/);
   if (ord) {
     const stem = ord[1];
@@ -950,7 +951,14 @@ export function parseVoiceCommandOffline(text: string, knownStandIds: string[] =
   }
 
   // 4. Перевод в AOG существующего борта (только если нет дефекта, спецтехники или ЗИП)
-  const hasDefectOrComposite = matchDefect(norm, context?.catalog) || extractVehicleFromSpeech(norm) || extractPartFromSpeech(norm);
+  // Служебные слова AOG-статуса не описывают неисправность, но matchDefect стеммит их до «стат»/«бор»
+  // и находит чужие позиции каталога («статус AOG» → расхождение показаний, «борт … AOG» → кофемашина).
+  // Поэтому в фразе со словом AOG они не участвуют в определении дефекта.
+  const aogSaid = /(?<![а-я])(?:aog|аог)(?![а-я])/i.test(norm);
+  const defectText = aogSaid
+    ? norm.replace(/(?<![а-я])(?:статус|борт[а-я]*|объявл[а-я]*)(?![а-я])/g, ' ')
+    : norm;
+  const hasDefectOrComposite = matchDefect(defectText, context?.catalog) || extractVehicleFromSpeech(norm) || extractPartFromSpeech(norm);
   if (!hasDefectOrComposite && /объяв\S*.*(?:aog|аог)|переведи.*(?:aog|аог)|статус (?:aog|аог)|тревог.*(?:aog|аог)|аог/i.test(norm) && !/вызов|создай|новый/i.test(norm)) {
     const standId = extractStandId(norm, knownStandIds);
     return { type: 'PROMOTE_AOG', standId: standId || undefined, rawText: raw };

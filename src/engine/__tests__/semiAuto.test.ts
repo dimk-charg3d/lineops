@@ -94,10 +94,7 @@ describe('режим работы: автомат и полуавтомат', ()
     expect(task(engine, 'T-2').status).toBe('DISPATCHED');
   });
 
-  // TODO(bug): повторное одобрение уже отправленного вызова не идемпотентно и смешивает состав:
-  // approveCrew снимает crew[0], но declineAssignment дёргает drainQueue, который в SEMI
-  // тут же снова отправляет прежнего исполнителя, а затем добавляются вновь выбранные.
-  it.skip('повторное одобрение уже отправленного вызова ничего не меняет', () => {
+  it('повторное одобрение уже отправленного вызова ничего не меняет', () => {
     const { engine } = makeEngine();
     engine.dispatch({ type: 'SET_REGULATION', regulation: { dispatchMode: 'SEMI' } });
     engine.dispatch({ type: 'CREATE_CALL', task: callFor('T-R') });
@@ -106,6 +103,9 @@ describe('режим работы: автомат и полуавтомат', ()
     const crew = task(engine, 'T-R').crew.map(m => m.workerId);
     engine.dispatch({ type: 'APPROVE_CREW', taskId: 'T-R', workerIds: opts.workers.slice(-2).map(w => w.workerId) });
     expect(task(engine, 'T-R').crew.map(m => m.workerId)).toEqual(crew);
-    expect(engine.crewOptions('T-R')).toBeNull();
+    // Вызов уже отправлен и не ждёт решения по бригаде; конструктор для него остаётся доступен
+    // (клик по предупреждению открывает переназначение), поэтому проверяем статус, а не null.
+    expect(task(engine, 'T-R').status).toBe('DISPATCHED');
+    expect(task(engine, 'T-R').awaitingApproval).toBeUndefined();
   });
 });
