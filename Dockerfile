@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lineops-server ./c
 
 # ── сервер: единый Go-бинарник (HTTP + WS + engine + SQLite/Postgres + TG) ──
 # docker build --target api -t lineops-api .
-FROM alpine:3.21 AS api
+FROM alpine:3.25 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
