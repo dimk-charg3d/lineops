@@ -283,8 +283,8 @@ function compareResponses(aSide, a, bSide, b) {
 // ── сценарий ─────────────────────────────────────────────────────────────────
 
 const ops = [];
-function op(route, name, expect, run) {
-  ops.push({ route, name, expect, run });
+function op(route, name, expect, run, opts = {}) {
+  ops.push({ route, name, expect, run, ...opts });
 }
 
 function record(side, name, value, placeholder) {
@@ -391,7 +391,7 @@ op('GET /api/v1/vehicle-parks', 'vehicle parks before change', [200], async side
   rawRequest(side, 'GET', '/api/v1/vehicle-parks', undefined, { auth: 'key' }));
 
 op('PATCH /api/v1/vehicle-parks', 'change parking capacity', [200], async side =>
-  rawRequest(side, 'PATCH', '/api/v1/vehicle-parks', { items: [{ id: 'PARK_APRON', capacity: 3 }] }, { auth: 'key' }));
+  rawRequest(side, 'PATCH', '/api/v1/vehicle-parks', { items: [{ id: 'PARKING_1', capacity: 3 }] }, { auth: 'key' }));
 
 op('GET /api/v1/workers', 'worker list', [200], async side =>
   rawRequest(side, 'GET', '/api/v1/workers', undefined, { auth: 'key' }));
@@ -399,7 +399,7 @@ op('GET /api/v1/workers', 'worker list', [200], async side =>
 op('POST /api/v1/workers', 'hire worker', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/workers', {
     lastName: 'Паритетов', firstName: 'Иван', middleName: 'Сергеевич',
-    category: 'B1', baseId: 'HANGAR_MAIN', transport: 'WALK',
+    category: 'B1', baseId: 'AK_4', transport: 'WALK',
     employeeNumber: 'PAR-001', position: 'Инженер по ТО ВС',
     phone: '+7 999 111-22-33', respondsViaApi: true,
   }, { auth: 'key' });
@@ -446,12 +446,12 @@ const PARITY_PART = 'масляный фильтр и уплотнения';
 
 op('PUT /api/v1/parts/stock', 'set part stock', [200], async side =>
   rawRequest(side, 'PUT', '/api/v1/parts/stock', {
-    items: [{ store: 'STORE_1', partName: PARITY_PART, qty: 5 }],
+    items: [{ store: 'AK_4', partName: PARITY_PART, qty: 5 }],
   }, { auth: 'key' }));
 
 op('POST /api/v1/parts/stock/movements', 'stock movement', [200], async side =>
   rawRequest(side, 'POST', '/api/v1/parts/stock/movements', {
-    items: [{ store: 'STORE_1', partName: PARITY_PART, delta: 1 }],
+    items: [{ store: 'AK_4', partName: PARITY_PART, delta: 1 }],
   }, { auth: 'key' }));
 
 op('GET /api/v1/parts/items', 'parts items', [200], async side =>
@@ -493,7 +493,7 @@ op('POST /api/v1/faults/import', 'import faults', [200], async side =>
 
 op('POST /api/v1/requests', 'create request', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/requests', {
-    source: 'PILOT', stand: 'MS-01', text: 'Течёт гидравлика на стоянке',
+    source: 'PILOT', stand: 'STAND_1A', text: 'Течёт гидравлика на стоянке',
     reporter: 'Иван Петров', tail: 'RA-12345', flight: 'SU123', externalRef: 'PAR-REQ-1',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'requestId', res.body.id, '<request-id>');
@@ -516,7 +516,7 @@ op('POST /api/v1/requests/{id}/accept', 'accept request creates call', [201], as
 
 op('POST /api/v1/requests', 'create request to reject', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/requests', {
-    source: 'GROUND_STAFF', stand: 'MS-02', text: 'Посторонний предмет у борта', externalRef: 'PAR-REQ-2',
+    source: 'GROUND_STAFF', stand: 'STAND_2', text: 'Посторонний предмет у борта', externalRef: 'PAR-REQ-2',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'rejectRequestId', res.body.id, '<request-id>');
   return res;
@@ -546,12 +546,12 @@ op(null, 'cancel call from request', [200], async side =>
 
 op('POST /api/v1/calls/preview', 'preview dispatch', [200], async side =>
   rawRequest(side, 'POST', '/api/v1/calls/preview', {
-    stand: 'MS-01', faultId: 'parity_fault', tail: 'RA-73001', flight: 'SU1234',
+    stand: 'STAND_1A', faultId: 'parity_fault', tail: 'RA-73001', flight: 'SU1234',
   }, { auth: 'key' }));
 
 op('POST /api/v1/calls', 'create call', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/calls', {
-    stand: 'MS-01', faultId: 'parity_fault', externalRef: 'PAR-CALL-1', tail: 'RA-73001', flight: 'SU1234',
+    stand: 'STAND_1A', faultId: 'parity_fault', externalRef: 'PAR-CALL-1', tail: 'RA-73001', flight: 'SU1234',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'callB', res.body.id, '<call-id>');
   return res;
@@ -571,7 +571,7 @@ op('POST /api/v1/calls/{id}/crew/{worker}/aog', 'crew sets AOG', [200], async si
 
 op('POST /api/v1/calls', 'create call to decline', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/calls', {
-    stand: 'MS-02', faultId: 'parity_fault', externalRef: 'PAR-CALL-2', tail: 'RA-73002',
+    stand: 'STAND_2', faultId: 'parity_fault', externalRef: 'PAR-CALL-2', tail: 'RA-73002',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'callC', res.body.id, '<call-id>');
   return res;
@@ -585,7 +585,7 @@ op('POST /api/v1/calls/{id}/crew/{worker}/decline', 'crew declines', [200], asyn
 
 op('POST /api/v1/calls', 'create call to withdraw', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/calls', {
-    stand: 'MS-03', faultId: 'parity_fault', externalRef: 'PAR-CALL-3', tail: 'RA-73003',
+    stand: 'STAND_3', faultId: 'parity_fault', externalRef: 'PAR-CALL-3', tail: 'RA-73003',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'callD', res.body.id, '<call-id>');
   return res;
@@ -602,7 +602,7 @@ op('POST /api/v1/calls/{id}/crew/{worker}/withdraw', 'crew withdraws', [200], as
 
 op('POST /api/v1/calls', 'create call to remove crew', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/calls', {
-    stand: 'MS-04', faultId: 'parity_fault', externalRef: 'PAR-CALL-4', tail: 'RA-73004',
+    stand: 'STAND_4', faultId: 'parity_fault', externalRef: 'PAR-CALL-4', tail: 'RA-73004',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'callE', res.body.id, '<call-id>');
   return res;
@@ -632,14 +632,14 @@ op(null, 'assign and accept worker for finding', [200], async side =>
 // no-op and there is no notification to accept. Node returns 409 not_yours;
 // the Go engine must agree instead of accepting an unassigned worker.
 op(null, 'accept worker without a notification is rejected', [409], async side =>
-  rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/crew/w-b1-04/accept`, undefined, { auth: 'key' }));
+  rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/crew/w-b1-24/accept`, undefined, { auth: 'key' }));
 
 op('POST /api/v1/calls/{id}/crew/{worker}/finding', 'crew finding without ownership is rejected', [409], async side =>
   rawRequest(side, 'POST', `/api/v1/calls/${encodeURIComponent(side.vars.callE)}/crew/w-b1-04/finding`, { finding: 'CONFIRMED', note: 'течь' }, { auth: 'key' }));
 
 op('POST /api/v1/calls', 'create call to complete', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/calls', {
-    stand: 'MS-05', faultId: 'parity_fault', externalRef: 'PAR-CALL-5', tail: 'RA-73005',
+    stand: 'STAND_5', faultId: 'parity_fault', externalRef: 'PAR-CALL-5', tail: 'RA-73005',
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'callF', res.body.id, '<call-id>');
   return res;
@@ -674,8 +674,9 @@ op('POST /api/v1/emergency', 'declare emergency', [201], async side => {
   return res;
 });
 
+// Отбой сразу после объявления, без тика между ними: перекличка сверяется в исходном состоянии.
 op('POST /api/v1/emergency/clear', 'clear emergency', [200], async side =>
-  rawRequest(side, 'POST', '/api/v1/emergency/clear', undefined, { auth: 'key' }));
+  rawRequest(side, 'POST', '/api/v1/emergency/clear', undefined, { auth: 'key' }), { noTick: true });
 
 op('GET /api/v1/alerts', 'alerts list', [200], async side =>
   rawRequest(side, 'GET', '/api/v1/alerts', undefined, { auth: 'key' }));
@@ -710,7 +711,7 @@ op('GET /api/v1/road-blocks', 'road blocks list', [200], async side =>
 
 op('POST /api/v1/road-blocks', 'create road block', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/road-blocks', {
-    stand: 'MS-01', kind: 'STAND', reason: 'Паритетная проверка', durationMin: 15,
+    stand: 'STAND_1A', kind: 'STAND', reason: 'Паритетная проверка', durationMin: 15,
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'closureId', res.body.closure?.id, '<closure-id>');
   return res;
@@ -725,7 +726,7 @@ op('GET /api/v1/road-blocks/telematics', 'telematics status', [200], async side 
 op('POST /api/v1/road-blocks/telematics', 'telematics congestion', [200], async side =>
   rawRequest(side, 'POST', '/api/v1/road-blocks/telematics', {
     source: 'GLONASS_TELEMATICS', avgSpeedKmH: 3, nominalSpeedKmH: 20,
-    targets: ['MS-02'], reason: 'Затор по телематике', durationMin: 10, sampleCount: 12,
+    targets: ['STAND_2'], reason: 'Затор по телематике', durationMin: 10, sampleCount: 12,
   }, { auth: 'key' }));
 
 op('GET /api/v1/road_block', 'road_block alias list', [200], async side =>
@@ -733,7 +734,7 @@ op('GET /api/v1/road_block', 'road_block alias list', [200], async side =>
 
 op('POST /api/v1/road_block', 'road_block alias create', [201], async side => {
   const res = await rawRequest(side, 'POST', '/api/v1/road_block', {
-    targets: ['MS-03'], kind: 'ROAD', reason: 'Алиас-перекрытие', durationMin: 10,
+    targets: ['STAND_3'], kind: 'ROAD', reason: 'Алиас-перекрытие', durationMin: 10,
   }, { auth: 'key' });
   if (res.status === 201) record(side, 'aliasClosureId', res.body.closure?.id, '<closure-id>');
   return res;
@@ -932,7 +933,7 @@ async function main() {
     let right;
     let error = '';
     try {
-      await Promise.all([tick(a), tick(b)]);
+      if (!item.noTick) await Promise.all([tick(a), tick(b)]);
       left = await item.run(a);
       right = await item.run(b);
     } catch (err) {
