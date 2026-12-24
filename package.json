@@ -17,6 +17,7 @@
     "dist:desktop:win": "node scripts/desktop/build-desktop.mjs --dist --win",
     "deploy": "bash deploy/deploy.sh",
     "preview": "vite preview",
+    "pretest": "npm run build:engine",
     "test": "vitest run",
     "report": "WRITE_REPORT=1 vitest run src/services/__tests__/controlTests.test.ts",
     "study": "WRITE_STUDY=1 vitest run src/services/__tests__/tuningStudy.test.ts",

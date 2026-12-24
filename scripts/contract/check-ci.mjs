@@ -11,7 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = rel => readFileSync(resolve(root, rel), 'utf8');
+const read = rel => readFileSync(resolve(root, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const failures = [];
 const check = (name, ok, detail = '') => {
@@ -26,7 +26,7 @@ const jobSection = (name, next) => {
   const end = next ? workflow.indexOf(`\n  ${next}:`, start + 1) : -1;
   return workflow.slice(start, end === -1 ? undefined : end);
 };
-const goJob = jobSection('go', 'images');
+const goJob = jobSection('go', 'differential');
 
 // Collect the actual commands of every `run:` step. A YAML comment that merely
 // mentions `go build ./cmd/lineops-server` must not satisfy the guard, so the

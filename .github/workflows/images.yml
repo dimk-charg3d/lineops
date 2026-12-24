@@ -178,7 +178,7 @@ jobs:
 
   deploy:
     name: deploy
-    needs: [test, go, images]
+    needs: [test, go, differential, images]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
