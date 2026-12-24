@@ -6,7 +6,7 @@
 
 ![Экран диспетчера: перрон Шереметьево, бригады в пути, самолёты на стоянках](docs/img/screen_map.png)
 
-**Стек:** React 19, TypeScript, Vite, Tailwind CSS, Go, Node.js 22+, Docker, SQLite / PostgreSQL.
+**Стек:** React 19, TypeScript, Vite, Tailwind CSS, Go (сервер и ядро), Node.js 22+ (сборка и оракул контрактных тестов), Docker, SQLite / PostgreSQL.
 
 ---
 
@@ -58,12 +58,12 @@ docker compose --profile test run --rm test       # прогон тестов в
 docker compose --profile dev up                   # режим разработки (:5173)
 ```
 
-### Локальная разработка (Node.js 22+)
+### Локальная разработка (Node.js 22+, Go 1.26+)
 
 ```bash
 npm ci
 npm run dev             # клиент разработки (http://localhost:5173)
-npm run server          # сервер смены (:8787)
+npm run server          # Go-сервер смены (:8787)
 npm run build           # сборка клиентского SPA в dist/
 npm run build:offline   # сборка автономного однофайлового бандла dist-offline/LineOps.html
 npm run build:apk       # сборка и подпись Android APK в dist-apk/LineOps.apk
@@ -174,8 +174,8 @@ src/
 ├── shiftLead/             # Кабинет начальника смены (борд, экономика, сессии, API)
 ├── engineer/              # Мобильное PWA-приложение инженера
 ├── components/            # Интерфейс диспетчера, интерактивная карта, сценарии
-server/                    # Сервер смены: REST API, WebSocket, протокол LineProxy, бот Telegram
-engine-go/                 # Параллельное ядро на Go (HTTP, WebSocket, тесты паритета)
+server/                    # Node-оракул (заморожен): эталон для контрактных тестов и differential
+engine-go/                 # Сервер LineOps на Go и ядро смены: HTTP, WebSocket, движок, паритет с TS
 android/                   # Оболочка Android APK (WebView, NewIntent, push, камера)
 ```
 

@@ -17,8 +17,8 @@
 |   | — голос без облака | `./LineOps.sh start --stt` | плюс Whisper на этой машине ([LOCAL_STT.md](LOCAL_STT.md)) | cmake, C++, ffmpeg (поставит сам) |
 |   | — управление | `./LineOps.sh stop`, `status`, `logs` | | |
 | 4 | Docker Compose вручную | `docker compose up -d --build` | то же, настройки — в `.env` (образец `.env.example`) | Docker Compose |
-| 5 | Без Docker (Node.js) | `npm ci && (cd server && npm ci) && npm run build && npm run server` + `npx vite preview` | сервер на 8787, сайт на 4173 | Node.js 22.13+ |
-| 6 | Разработка | `./scripts/dev.sh` и в соседнем окне `npm run server` | горячая перезагрузка, `/api` и `/ws` проксируются на 8787 | Node.js |
+| 5 | Без Docker (Go) | `npm ci && npm run build && npm run server` + `npx vite preview` | сервер на 8787, сайт на 4173 | Node.js 22.13+, Go 1.26+ |
+| 6 | Разработка | `./scripts/dev.sh` и в соседнем окне `npm run server` | горячая перезагрузка, `/api` и `/ws` проксируются на 8787 | Node.js, Go 1.26+ |
 | 7 | Офлайн одним файлом | `npm run build:offline` → `dist-offline/LineOps.html` | открывается двойным кликом, без сервера и интернета | Node.js для сборки; готовый — https://charg3d.ru/lineops/LineOps.html |
 | 8 | Стенд через CI | `git push` в `main` | тесты → образы в GitHub Container Registry → выкатка → проверка версии | секреты `DEPLOY_*` в GitHub |
 | 9 | Стенд вручную | `deploy/deploy.sh charg3d.ru [--tag хэш \| --rollback]` | выкатка готовых образов, откат при неудаче | SSH-ключ к серверу |
