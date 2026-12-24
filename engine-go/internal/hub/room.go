@@ -374,6 +374,8 @@ type ShiftHost struct {
 	seenDesks     map[string]struct{}
 	seenEngineers map[string]struct{}
 	revision      uint64
+	chatMu        sync.Mutex
+	chatMessages  []store.ChatMessage
 	ticker        *time.Ticker
 	stop          chan struct{}
 	stopOnce      sync.Once
@@ -1193,9 +1195,6 @@ func (h *ShiftHost) broadcastStateSnapshot() {
 }
 
 func (h *ShiftHost) onChatHistory(c *Client, msg map[string]json.RawMessage) {
-	if h.store == nil {
-		return
-	}
 	limit := 100
 	var given float64
 	if err := json.Unmarshal(msg["limit"], &given); err == nil {
@@ -1207,16 +1206,80 @@ func (h *ShiftHost) onChatHistory(c *Client, msg map[string]json.RawMessage) {
 	if limit > 200 {
 		limit = 200
 	}
-	msgs, err := h.store.ListChatMessages(h.code, limit)
-	if err != nil {
-		return
-	}
+	msgs := h.chatSnapshot(limit)
 	c.enqueue(map[string]any{"t": "chat_history", "messages": chatWireList(msgs)}, false)
 }
 
+// chatSnapshot returns the last limit messages from the shift chat memory
+// (Node keeps this.chatMessages, up to 50 entries). If the memory is still
+// empty, persisted history is loaded once.
+func (h *ShiftHost) chatSnapshot(limit int) []store.ChatMessage {
+	h.chatMu.Lock()
+	defer h.chatMu.Unlock()
+	if len(h.chatMessages) == 0 && h.store != nil {
+		if msgs, err := h.store.ListChatMessages(h.code, 300); err == nil && len(msgs) > 0 {
+			// Store returns newest first; live memory is chronological.
+			chron := make([]store.ChatMessage, 0, len(msgs))
+			for i := len(msgs) - 1; i >= 0; i-- {
+				chron = append(chron, msgs[i])
+			}
+			h.chatMessages = chron
+		}
+	}
+	msgs := h.chatMessages
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	out := make([]store.ChatMessage, len(msgs))
+	copy(out, msgs)
+	return out
+}
+
+func isDeskRole(role string) bool {
+	return role == RoleDispatcher || role == RoleShiftLead
+}
+
+func chatRecipientMatches(cl *Client, to string) bool {
+	role := cl.Role()
+	wid := cl.WorkerID()
+	if to == "all" {
+		return true
+	}
+	if to == "desk" && isDeskRole(role) {
+		return true
+	}
+	if to == "lead" && isDeskRole(role) {
+		return true
+	}
+	if wid != "" && wid == to {
+		return true
+	}
+	if strings.HasPrefix(to, "crew_") {
+		return true
+	}
+	if strings.HasPrefix(to, "stand_") && wid != "" {
+		for _, part := range strings.Split(to, "_") {
+			if part == wid {
+				return true
+			}
+		}
+	}
+	return isDeskRole(role)
+}
+
 func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
+	// Node protocol wraps the message in {t:'chat_msg', message:{...}}; the
+	// legacy flat shape (fields on the envelope) is also accepted.
+	payload := msg
+	if nested, ok := msg["message"]; ok && len(nested) > 0 && string(nested) != "null" {
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(nested, &inner) == nil && inner != nil {
+			payload = inner
+		}
+	}
 	var in struct {
 		ID            string   `json:"id"`
+		Room          string   `json:"room"`
 		SenderID      string   `json:"senderId"`
 		SenderName    string   `json:"senderName"`
 		SenderRole    string   `json:"senderRole"`
@@ -1232,46 +1295,97 @@ func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
 		AudioURL      string   `json:"audioUrl"`
 		AudioDuration *float64 `json:"audioDuration"`
 		Transcription string   `json:"transcription"`
+		SimTime       *float64 `json:"simTime"`
 	}
-	raw, _ := json.Marshal(msg)
+	raw, _ := json.Marshal(payload)
 	if json.Unmarshal(raw, &in) != nil {
 		return
 	}
-	senderID := in.SenderID
+	if in.Text == "" && in.PhotoURL == "" && in.VideoURL == "" && in.FileURL == "" && in.AudioURL == "" {
+		return
+	}
+	if len(in.Text) > 3000 {
+		in.Text = in.Text[:3000]
+	}
+	if len(in.Transcription) > 3000 {
+		in.Transcription = in.Transcription[:3000]
+	}
+	senderID := c.WorkerID()
 	if senderID == "" {
-		senderID = c.WorkerID()
-		if senderID == "" {
+		if isDeskRole(c.Role()) {
+			senderID = in.SenderID
+			if len(senderID) > 80 {
+				senderID = senderID[:80]
+			}
+			if senderID == "" {
+				senderID = "desk"
+			}
+		} else {
 			senderID = c.Login()
-		}
-		if senderID == "" {
-			senderID = "desk"
+			if senderID == "" {
+				senderID = "user"
+			}
 		}
 	}
+	nowMs := h.opts.Now().UnixMilli()
 	if in.ID == "" {
-		in.ID = fmt.Sprintf("msg-%d", h.opts.Now().UnixNano())
+		in.ID = fmt.Sprintf("msg_%d_%d", nowMs, nowMs%10000)
 	}
-	if in.RecipientID == "" {
-		in.RecipientID = "all"
+	to := in.RecipientID
+	if len(to) > 80 {
+		to = to[:80]
 	}
-	if in.SenderName == "" {
-		in.SenderName = senderID
+	if to == "" {
+		to = "all"
 	}
-	if in.SenderRole == "" {
-		in.SenderRole = c.Role()
+	room := in.Room
+	if room == "" {
+		room = h.code
+	}
+	senderName := in.SenderName
+	if len(senderName) > 80 {
+		senderName = senderName[:80]
+	}
+	if senderName == "" {
+		senderName = c.WorkerID()
+		if senderName == "" {
+			senderName = c.Login()
+		}
+		if senderName == "" {
+			senderName = "Пользователь"
+		}
+	}
+	simTime := 0.0
+	if in.SimTime != nil && !math.IsNaN(*in.SimTime) && !math.IsInf(*in.SimTime, 0) {
+		simTime = math.Round(*in.SimTime)
+	} else if h.engine != nil {
+		simTime = math.Round(h.engine.State().SimClockSec)
 	}
 	rec := store.ChatMessage{
-		ID: in.ID, Room: h.code, SenderID: senderID, SenderName: in.SenderName,
-		SenderRole: in.SenderRole, Stand: in.Stand, Tail: in.Tail,
-		RecipientID: in.RecipientID, Text: in.Text, PhotoURL: in.PhotoURL,
+		ID: in.ID, Room: room, SenderID: senderID, SenderName: senderName,
+		SenderRole: c.Role(), Stand: in.Stand, Tail: in.Tail,
+		RecipientID: to, Text: in.Text, PhotoURL: in.PhotoURL,
 		VideoURL: in.VideoURL, FileURL: in.FileURL, FileName: in.FileName,
 		FileSize: in.FileSize, AudioURL: in.AudioURL, AudioDuration: in.AudioDuration,
 		Transcription: in.Transcription, Reactions: json.RawMessage(`{}`),
-		CreatedAt: h.opts.Now().UnixMilli(),
+		CreatedAt: nowMs, Timestamp: nowMs, SimTime: simTime, Read: false,
 	}
 	if h.store != nil {
 		_ = h.store.SaveChatMessage(rec)
 	}
-	h.broadcast(map[string]any{"t": "chat_msg", "message": chatWire(rec)}, true)
+	h.chatMu.Lock()
+	h.chatMessages = append(h.chatMessages, rec)
+	if len(h.chatMessages) > 50 {
+		h.chatMessages = h.chatMessages[len(h.chatMessages)-50:]
+	}
+	h.chatMu.Unlock()
+	wire := map[string]any{"t": "chat_msg", "message": chatWire(rec)}
+	for _, cl := range h.clientsSnapshot() {
+		if cl == c || !chatRecipientMatches(cl, to) {
+			continue
+		}
+		cl.enqueue(wire, false)
+	}
 }
 
 func (h *ShiftHost) onChatUpdate(c *Client, msg map[string]json.RawMessage) {
@@ -1366,20 +1480,52 @@ func (h *ShiftHost) onChatUpdate(c *Client, msg map[string]json.RawMessage) {
 		}
 	}
 	_ = h.store.UpdateChatMessage(*target)
+	h.chatMu.Lock()
+	for i := range h.chatMessages {
+		if h.chatMessages[i].ID == target.ID {
+			updated := *target
+			updated.Timestamp = h.chatMessages[i].Timestamp
+			updated.SimTime = h.chatMessages[i].SimTime
+			updated.Read = h.chatMessages[i].Read
+			h.chatMessages[i] = updated
+			break
+		}
+	}
+	h.chatMu.Unlock()
 	h.broadcast(map[string]any{"t": "chat_updated", "message": chatWire(*target)}, true)
 }
 
 func (h *ShiftHost) onChatRead(c *Client, msg map[string]json.RawMessage) {
 	contactID := stringField(msg, "contactId")
-	readerID := c.WorkerID()
-	if readerID == "" {
-		readerID = c.Login()
+	uid := c.WorkerID()
+	if uid == "" {
+		uid = c.Login()
 	}
-	if readerID == "" {
-		readerID = "desk"
+	if uid == "" {
+		uid = "desk"
+	}
+	updatedIDs := make([]string, 0)
+	h.chatMu.Lock()
+	for i := range h.chatMessages {
+		m := &h.chatMessages[i]
+		if m.SenderID == uid {
+			continue
+		}
+		match := m.RecipientID == uid ||
+			(contactID == "all" && m.RecipientID == "all") ||
+			(contactID == "desk" && (m.RecipientID == "desk" || m.SenderID == uid)) ||
+			m.RecipientID == contactID || m.SenderID == contactID
+		if match && !m.Read {
+			m.Read = true
+			updatedIDs = append(updatedIDs, m.ID)
+		}
+	}
+	h.chatMu.Unlock()
+	if len(updatedIDs) == 0 {
+		return
 	}
 	h.broadcast(map[string]any{
-		"t": "chat_read", "contactId": contactID, "readerId": readerID, "ids": []string{},
+		"t": "chat_read", "contactId": contactID, "readerId": uid, "ids": updatedIDs,
 	}, false)
 }
 
@@ -1390,6 +1536,10 @@ func chatWire(m store.ChatMessage) map[string]any {
 		if json.Unmarshal(m.Reactions, &tmp) == nil && tmp != nil {
 			react = tmp
 		}
+	}
+	ts := m.Timestamp
+	if ts == 0 {
+		ts = m.CreatedAt
 	}
 	out := map[string]any{
 		"id":                 m.ID,
@@ -1403,6 +1553,9 @@ func chatWire(m store.ChatMessage) map[string]any {
 		"deletedForEveryone": m.DeletedForEveryone,
 		"reactions":          react,
 		"createdAt":          m.CreatedAt,
+		"timestamp":          ts,
+		"simTime":            m.SimTime,
+		"read":               m.Read,
 	}
 	if m.EditedAt != nil {
 		out["editedAt"] = *m.EditedAt

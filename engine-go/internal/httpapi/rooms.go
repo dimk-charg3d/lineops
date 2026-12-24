@@ -206,7 +206,7 @@ func (d *deps) workersList(w http.ResponseWriter, r *http.Request) {
 			"id": wk.ID, "name": wk.Name, "categoryCode": wk.CategoryCode, "status": wk.Status,
 		})
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"room": room.Code, "workers": items})
+	writeJSON(w, r, http.StatusOK, items)
 }
 
 func (d *deps) scene(w http.ResponseWriter, r *http.Request) {

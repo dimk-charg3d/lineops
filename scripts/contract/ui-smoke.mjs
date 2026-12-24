@@ -120,8 +120,10 @@ async function main() {
     const login = `ui${Date.now().toString(36)}`;
     const password = 'ui-smoke-pass-123';
 
+    // Один контекст на все вкладки: у них общее хранилище сессии, как у окон браузера.
+    const context = await browser.newContext();
     // 1. Начальник смены регистрируется и создаёт смену через UI.
-    const lead = await browser.newPage();
+    const lead = await context.newPage();
     await lead.goto(`${base}/#/shift-lead`, { waitUntil: 'domcontentloaded' });
     await lead.getByText('Кабинет начальника смены').waitFor({ timeout: 15_000 });
     await lead.getByRole('tab', { name: 'Регистрация' }).click();
@@ -130,10 +132,10 @@ async function main() {
     await newPasswords.nth(0).fill(password);
     await newPasswords.nth(1).fill(password);
     await lead.getByRole('button', { name: 'Далее' }).click();
-    await lead.getByText('Начальник смены', { exact: false }).first().click();
+    await lead.getByRole('button', { name: /^Начальник смены/ }).click();
     const registerResponse = lead.waitForResponse(res =>
       res.url().endsWith('/api/register') && res.request().method() === 'POST', { timeout: 15_000 });
-    await lead.getByRole('button', { name: /Создать новую смену/ }).click();
+    await lead.getByRole('button', { name: /Зарегистрироваться и создать смену/ }).click();
     const registered = await registerResponse;
     const registeredBody = await registered.json().catch(() => null);
     if (registered.status() !== 200 || !registeredBody?.room) {
@@ -148,7 +150,7 @@ async function main() {
     await lead.waitForTimeout(500);
 
     // 2. Пульт видит смену и авторизованную сессию.
-    const desk = await browser.newPage();
+    const desk = await context.newPage();
     await desk.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
     await desk.waitForTimeout(1000);
     const deskSession = await desk.evaluate(() => {
@@ -158,7 +160,7 @@ async function main() {
     if (deskSession.room !== room) fail(`пульт показывает смену ${deskSession.room}, ожидалась ${room}`);
 
     // 3. Инженер входит по коду смены, сотруднику и PIN.
-    const engineer = await browser.newPage();
+    const engineer = await context.newPage();
     await engineer.goto(`${base}/#/engineer`, { waitUntil: 'domcontentloaded' });
     const roomInput = engineer.getByPlaceholder('Код из шапки');
     await roomInput.waitFor({ timeout: 15_000 });
@@ -178,7 +180,10 @@ async function main() {
     await engineer.getByRole('button', { name: 'Войти', exact: true }).click();
     await engineer.waitForTimeout(1000);
     const engineerText = await engineer.locator('body').innerText();
-    if (!engineerText.includes(room)) fail(`приложение инженера не показало смену ${room}`);
+    const engineerSession = await engineer.evaluate(() => {
+      try { return JSON.parse(localStorage.getItem('lineops.session.engineer') || 'null'); } catch { return null; }
+    });
+    if (engineerSession?.room !== room) fail(`сессия инженера в смене ${engineerSession?.room}, ожидалась ${room}`);
     if (!engineerText.includes(worker.name.split('·')[0].trim())) {
       fail(`приложение инженера не показало сотрудника ${worker.name}`);
     }

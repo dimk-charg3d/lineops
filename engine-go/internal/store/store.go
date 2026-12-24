@@ -84,6 +84,10 @@ type ChatMessage struct {
 	DeletedForEveryone bool
 	Reactions          json.RawMessage
 	CreatedAt          int64
+	// Live chat fields (Node chatMessages memory): not persisted in SQL.
+	Timestamp int64   `json:"timestamp,omitempty"`
+	SimTime   float64 `json:"simTime,omitempty"`
+	Read      bool    `json:"read"`
 }
 
 // Decision is one dispatch decision row from the decisions table. Data is a JSON object.

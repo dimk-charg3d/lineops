@@ -81,12 +81,13 @@ grep -q '^<html' "$TMP/index.got.html"
 echo 'static SPA: index.html'
 
 cat >"$TMP/ws.mjs" <<'EOF'
-const [url, token, room] = process.argv.slice(2);
+const [url, token, room, engineerToken] = process.argv.slice(2);
 if (typeof WebSocket !== 'function') {
   console.error('global WebSocket is missing: Node.js >=22.13 required');
   process.exit(1);
 }
 const ws = new WebSocket(url);
+const observer = new WebSocket(url);
 const fail = (m) => { console.error(m); process.exit(1); };
 const timer = setTimeout(() => fail('WS timeout: no ready+tick'), 8000);
 let done = false;
@@ -94,6 +95,28 @@ let ready = false;
 let gotTick = false;
 let gotAck = false;
 let gotChat = false;
+let observerReady = false;
+const checkDone = () => {
+  if (gotTick && gotAck && gotChat) {
+    done = true;
+    clearTimeout(timer);
+    ws.close();
+    observer.close();
+    process.exit(0);
+  }
+};
+observer.addEventListener('open', () => observer.send(JSON.stringify({ t: 'auth', token: engineerToken })));
+observer.addEventListener('message', (event) => {
+  let msg;
+  try { msg = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data)); } catch { return; }
+  if (msg.t === 'ready') observerReady = true;
+  if (msg.t === 'chat_msg' && msg.message?.id === 'smoke-chat-1') {
+    gotChat = true;
+    console.log(`chat_msg: id=${msg.message.id} text=${msg.message.text}`);
+    checkDone();
+  }
+});
+observer.addEventListener('error', () => fail('observer WS error'));
 ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'auth', token })));
 ws.addEventListener('message', (event) => {
   const raw = typeof event.data === 'string' ? event.data : String(event.data);
@@ -110,23 +133,14 @@ ws.addEventListener('message', (event) => {
     console.log(`tick: rev=${msg.rev} sim=${msg.sim} w=${msg.w.length} k=${msg.k.length}`);
     ws.send(JSON.stringify({ t: 'cmd', id: 1, cid: 'smoke-cid-1', cmd: { type: 'SET_PAUSED', paused: true } }));
     ws.send(JSON.stringify({ t: 'gps', workerId: 'w-b1-01', x: 52.1, y: 36.2, accuracyM: 12 }));
-    ws.send(JSON.stringify({ t: 'chat_msg', id: 'smoke-chat-1', text: 'smoke ok', recipientId: 'all' }));
+    ws.send(JSON.stringify({ t: 'chat_msg', message: { id: 'smoke-chat-1', text: 'smoke ok', recipientId: 'all', senderId: 'desk' } }));
   }
   if (msg.t === 'ack' && msg.id === 1) {
     if (!msg.ok) return fail(`cmd ack failed: ${msg.error}`);
     gotAck = true;
     console.log(`ack: cid=${msg.cid} ok=${msg.ok}`);
   }
-  if (msg.t === 'chat_msg' && msg.message?.id === 'smoke-chat-1') {
-    gotChat = true;
-    console.log(`chat_msg: id=${msg.message.id} text=${msg.message.text}`);
-  }
-  if (gotTick && gotAck && gotChat) {
-    done = true;
-    clearTimeout(timer);
-    ws.close();
-    process.exit(0);
-  }
+  checkDone();
 });
 ws.addEventListener('error', () => fail('WS error'));
 ws.addEventListener('close', (event) => {
@@ -137,8 +151,12 @@ EOF
 # отдельный пакет ws и node_modules для проверки сокета не нужны.
 if command -v node >/dev/null 2>&1 \
    && (cd "$ROOT" && node -e "process.exit(typeof WebSocket === 'function' ? 0 : 1)" >/dev/null 2>&1); then
+  PIN="$(jq -r .pin "$TMP/register.json")"
+  curl -fsS -m 5 -X POST "$BASE/api/login" -H 'Content-Type: application/json' \
+    -d "{\"login\":\"w-b1-01\",\"password\":\"$PIN\",\"room\":\"$ROOM\"}" >"$TMP/engineer.json"
+  ENGINEER_TOKEN="$(jq -r .token "$TMP/engineer.json")"
   (cd "$ROOT" && node --input-type=module - \
-    "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" <"$TMP/ws.mjs")
+    "ws://127.0.0.1:${PORT}/ws" "$TOKEN" "$ROOM" "$ENGINEER_TOKEN" <"$TMP/ws.mjs")
   echo 'ws: ready + tick + ack + chat'
 elif [ "${SMOKE_ALLOW_SKIP_WS:-0}" = "1" ]; then
   echo 'ws: skipped (SMOKE_ALLOW_SKIP_WS=1)'
