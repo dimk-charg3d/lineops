@@ -201,14 +201,14 @@ export function buildShiftMelHil(
         placard: task.mcc?.placard ?? true,
         authorizedBy: 'Дежурный инженер MCC',
         authorizedTabNo: '1001',
-        crsRef: `CRS-${airfieldMode === 'VDNKH' ? 'VDNKH' : 'SVO'}-DYN-${task.id.slice(-4)}`,
+        crsRef: `CRS-SVO-DYN-${task.id.slice(-4)}`,
         isRealShiftTask: true
       });
     }
   }
 
-  // 2. Эталонные борта Шереметьево подмешиваем только в режиме SVO (на ВДНХ — только реальные вызовы смены)
-  const baseEntries: MelHilEntry[] = airfieldMode === 'VDNKH' ? [] : BASE_HIL_FIXTURES.map(f => {
+  // 2. Эталонные борта Шереметьево подмешиваем к реальным вызовам смены
+  const baseEntries: MelHilEntry[] = BASE_HIL_FIXTURES.map(f => {
     const hours = f.category === 'A' ? 18 : f.category === 'B' ? 56 : f.category === 'C' ? 192 : 2700;
     const dueDate = new Date(now.getTime() + hours * 3600 * 1000);
     return {
@@ -238,7 +238,7 @@ export function buildShiftMelHil(
   };
 
   return {
-    station: airfieldMode === 'VDNKH' ? 'Учебный полигон' : 'Шереметьево (SVO / UUEE)',
+    station: 'Шереметьево (SVO / UUEE)',
     shiftNo: isNightShift ? 2 : 1,
     shiftDate: dateFormatted,
     shiftType: isNightShift ? 'Ночная смена (20:00 - 08:00)' : 'Дневная смена (08:00 - 20:00)',

@@ -21,7 +21,7 @@ const applyTick = (prev: Courier[], m: { c: [string, number, number, number | nu
 
 function play(onFrame: (cs: Courier[]) => void) {
   let clock = 1_760_000_000_000;
-  // SVO: на ВДНХ (режим по умолчанию) концепция ЗИП отключена, шаттлы не выезжают
+  // Смена Шереметьево: сценарий ЗИП двигает шаттлы по складам
   const e = new ShiftEngine({ airfieldMode: 'SVO', now: () => clock, simSpeed: SPEED });
   e.dispatch({ type: 'RUN_SCENARIO', scenarioId: 'shuttles' });
   // Режим по умолчанию — SEMI: вызовы ждут одобрения диспетчера и шаттлы не выезжают.

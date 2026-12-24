@@ -15,9 +15,6 @@ const (
 )
 
 func (e *Engine) gpsScale() (float64, float64) {
-	if e.snapshot.State.AirfieldMode == "VDNKH" {
-		return 22.0, 15.4
-	}
 	return 40.0, 28.0
 }
 
@@ -39,7 +36,7 @@ func (e *Engine) applyGPSFix(workerID string, x, y, accuracyM float64, relative 
 	nowMs := e.now().UnixMilli()
 	fixAt := nowMs
 	if atMs != nil && *atMs > 0 {
-		if !allowStale && s.AirfieldMode != "VDNKH" && nowMs-*atMs > gpsFixMaxAgeMs {
+		if !allowStale && nowMs-*atMs > gpsFixMaxAgeMs {
 			return fmt.Errorf("stale_fix")
 		}
 		fixAt = *atMs
@@ -176,12 +173,8 @@ func (e *Engine) vehicleGPSFix(vehicleID string, x, y float64) {
 			return
 		}
 	}
-	storeID := "AK_4"
-	if s.AirfieldMode == "VDNKH" {
-		storeID = "STORE_1"
-	}
 	s.Couriers = append(s.Couriers, Courier{
-		ID: vehicleID, Label: vehicleID, StoreID: storeID, X: x, Y: y, Status: "IDLE",
+		ID: vehicleID, Label: vehicleID, StoreID: "AK_4", X: x, Y: y, Status: "IDLE",
 	})
 	e.touch()
 }

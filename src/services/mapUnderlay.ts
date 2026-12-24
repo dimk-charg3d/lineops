@@ -14,7 +14,6 @@
  */
 import type { AirfieldMode } from '../types';
 import { FIELD_H, FIELD_W, type Rect } from './mapScene';
-import vdnkhUnderlayUrl from '../assets/underlay/vdnkh.webp';
 
 export interface UnderlayFit {
   /** Сдвиг центра, доли ширины вписанной картинки */
@@ -42,18 +41,8 @@ export interface MapUnderlay {
 
 export const NO_FIT: UnderlayFit = { dx: 0, dy: 0, scale: 1, rotation: 0 };
 
-export const VDNKH_UNDERLAY_SPAN = 2.4;
-
-export const DEFAULT_VDNKH_UNDERLAY: MapUnderlay = {
-  src: vdnkhUnderlayUrl,
-  w: 2400,
-  h: 1680,
-  name: 'ВДНХ (ортофотоплан)',
-  visible: true,
-  opacity: 0.70,
-  fit: NO_FIT,
-  fullField: true
-};
+/** Подложка на всё логическое поле: запас за границы 1000 × 700 */
+export const UNDERLAY_FULL_FIELD_SPAN = 2.4;
 
 /** Длинная сторона после уменьшения, пиксели: чётко на большом экране и легко для карты */
 export const UNDERLAY_MAX_SIDE = 3200;
@@ -100,23 +89,9 @@ export function loadUnderlay(mode: AirfieldMode): MapUnderlay | null {
         return u;
       }
     }
-    if (mode === 'VDNKH') {
-      if (raw) {
-        try {
-          const meta = JSON.parse(raw);
-          return {
-            ...DEFAULT_VDNKH_UNDERLAY,
-            visible: meta.visible !== false,
-            opacity: typeof meta.opacity === 'number' ? meta.opacity : DEFAULT_VDNKH_UNDERLAY.opacity,
-            fit: meta.fit ? { ...NO_FIT, ...meta.fit } : NO_FIT
-          };
-        } catch {}
-      }
-      return DEFAULT_VDNKH_UNDERLAY;
-    }
     return null;
   } catch {
-    return mode === 'VDNKH' ? DEFAULT_VDNKH_UNDERLAY : null;
+    return null;
   }
 }
 
@@ -151,7 +126,7 @@ export function fittedRect(imgW: number, imgH: number, bounds: Rect): Rect {
 /** Где рисовать: центр, размер и поворот в логических координатах карты */
 export function underlayPlacement(u: Pick<MapUnderlay, 'w' | 'h' | 'fit'> & { fullField?: boolean }, bounds: Rect): { cx: number; cy: number; w: number; h: number; rad: number } {
   if (u.fullField) {
-    const span = VDNKH_UNDERLAY_SPAN;
+    const span = UNDERLAY_FULL_FIELD_SPAN;
     return {
       cx: FIELD_W / 2 + u.fit.dx * FIELD_W,
       cy: FIELD_H / 2 + u.fit.dy * FIELD_H,

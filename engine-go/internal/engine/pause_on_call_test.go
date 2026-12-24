@@ -16,7 +16,7 @@ func TestCreateCallUnpausesSimulation(t *testing.T) {
 	if !eng.State().IsPaused {
 		t.Fatalf("SET_PAUSED did not pause")
 	}
-	dispatchJSON(t, eng, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-UNPAUSE","standId":"MS-01","standLabel":"Стоянка МС-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`)
+	dispatchJSON(t, eng, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-UNPAUSE","standId":"STAND_1A","standLabel":"Стоянка 1A","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`)
 	if eng.State().IsPaused {
 		t.Fatalf("new call must unpause the simulation")
 	}
@@ -28,9 +28,9 @@ func TestRejectedCreateCallKeepsPause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	dispatchJSON(t, eng, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["MS-01"],"label":"Стоянка МС-01","reason":"Закрыта"}`)
+	dispatchJSON(t, eng, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["STAND_1A"],"label":"Стоянка 1A","reason":"Закрыта"}`)
 	dispatchJSON(t, eng, `{"type":"SET_PAUSED","paused":true}`)
-	err = eng.Dispatch(mustDecode(t, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-CLOSED-REJECT","standId":"MS-01","standLabel":"Стоянка МС-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`))
+	err = eng.Dispatch(mustDecode(t, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-CLOSED-REJECT","standId":"STAND_1A","standLabel":"Стоянка 1A","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`))
 	if err == nil || err.Error() != "stand_closed" {
 		t.Fatalf("create on closed stand = %v, want stand_closed", err)
 	}

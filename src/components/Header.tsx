@@ -297,9 +297,6 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="ui-seg shrink-0" role="tablist" aria-label="Аэродром">
-        <button data-active={airfieldMode === 'VDNKH'} onClick={() => onSetAirfieldMode('VDNKH')} title="Учебный полигон: 10 стоянок МС-01..МС-10, 6 объектов, дорожный граф">
-          Полигон
-        </button>
         <button data-active={airfieldMode === 'SVO'} onClick={() => onSetAirfieldMode('SVO')} title={`Перрон Шереметьево по официальной схеме АО «МАШ» № 4-02: ${SVO_STANDS.length} стоянок, служебные дороги и тоннель`}>
           SVO
         </button>
@@ -346,39 +343,25 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
         {isScenarioOpen && (
           <div className="ui-panel absolute top-full left-0 mt-2 w-[380px] p-1.5 z-50 max-h-[80vh] overflow-y-auto">
-            {SCENARIOS.map((sc, i) => {
-              const isDisabled = airfieldMode === 'VDNKH' && !!sc.requiresParts;
-              return (
-                <button
-                  key={sc.id}
-                  disabled={isDisabled}
-                  onClick={() => {
-                    if (isDisabled) return;
-                    onRunScenario(sc.id);
-                    setIsScenarioOpen(false);
-                  }}
-                  className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
-                    isDisabled ? 'opacity-40 cursor-not-allowed select-none' : 'cursor-pointer hover:bg-[var(--surface-2)]'
-                  }`}
-                  title={isDisabled ? 'Недоступно на учебном полигоне (концепция ЗИП отключена)' : undefined}
-                >
-                  <span className="mt-0.5" style={{ color: 'var(--text-3)' }}>{sc.icon}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] font-semibold flex items-center justify-between gap-1.5">
-                      <span><span className="num" style={{ color: 'var(--text-3)' }}>{i + 1}. </span><span style={{ color: isDisabled ? 'var(--text-3)' : undefined }}>{sc.label}</span></span>
-                      {isDisabled && (
-                        <span className="text-[10px] font-normal px-1.5 py-0.5 rounded" style={{ background: 'var(--surface-3)', color: 'var(--text-3)' }}>
-                          без ЗИП
-                        </span>
-                      )}
-                    </span>
-                    <span className="block text-[12px] leading-snug" style={{ color: isDisabled ? 'var(--text-3)' : 'var(--text-2)' }}>{sc.title}</span>
-                    {sc.watch && !isDisabled && <span className="block text-[11.5px] leading-snug mt-0.5" style={{ color: 'var(--text-3)' }}>Смотреть: {sc.watch}</span>}
-                    {isDisabled && <span className="block text-[11px] leading-snug mt-0.5 italic" style={{ color: 'var(--text-3)' }}>Недоступно на учебном полигоне</span>}
+            {SCENARIOS.map((sc, i) => (
+              <button
+                key={sc.id}
+                onClick={() => {
+                  onRunScenario(sc.id);
+                  setIsScenarioOpen(false);
+                }}
+                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer hover:bg-[var(--surface-2)]"
+              >
+                <span className="mt-0.5" style={{ color: 'var(--text-3)' }}>{sc.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-semibold flex items-center justify-between gap-1.5">
+                    <span><span className="num" style={{ color: 'var(--text-3)' }}>{i + 1}. </span>{sc.label}</span>
                   </span>
-                </button>
-              );
-            })}
+                  <span className="block text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>{sc.title}</span>
+                  {sc.watch && <span className="block text-[11.5px] leading-snug mt-0.5" style={{ color: 'var(--text-3)' }}>Смотреть: {sc.watch}</span>}
+                </span>
+              </button>
+            ))}
           </div>
         )}
       </div>

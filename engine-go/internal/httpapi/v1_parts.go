@@ -84,7 +84,7 @@ func v1PartIncomingQty(stock *engine.PartsStock, storeID, partName string) float
 // catalog names, exactly like the TS engine.
 func v1PartStockNames(st engine.State) []string {
 	names := map[string]bool{}
-	custom := st.AirfieldMode == "CUSTOM" || st.AirfieldMode == "VDNKH"
+	custom := st.AirfieldMode == "CUSTOM"
 	if !custom {
 		for _, f := range v1FaultCatalog(st) {
 			if f.Part != nil && f.Part.Name != "" {

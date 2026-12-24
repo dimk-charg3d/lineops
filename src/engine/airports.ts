@@ -23,7 +23,6 @@ function fnv(s: string): string {
 }
 
 export function airportKeyOf(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]): string {
-  if (mode === 'VDNKH') return 'VDNKH';
   if (mode === 'SVO') return 'SVO';
   const shape = JSON.stringify([
     elements.map(e => [e.id, e.kind, Math.round(e.x * 100), Math.round(e.y * 100)]),

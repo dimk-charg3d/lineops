@@ -41,7 +41,7 @@ const SLA_MIN = 15;
 
 function isLayout(data: unknown): data is AirfieldLayout {
   const d = data as AirfieldLayout;
-  // Дорога задаётся либо концами from/to, либо ломаной points (так хранятся схемы из OSM и ВДНХ)
+  // Дорога задаётся либо концами from/to, либо ломаной points (так хранятся схемы из OSM)
   const isConnection = (c: AirportConnection) => !!c && typeof c.id === 'string' && (
     (typeof c.from === 'string' && typeof c.to === 'string') ||
     (Array.isArray(c.points) && c.points.length >= 2 && c.points.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)))

@@ -141,8 +141,8 @@ func TestRestoreTypedFields(t *testing.T) {
 	if state.WeatherSpeeds.PedestrianKmH != 5 || state.WeatherSpeeds.TunnelVehicleKmH != 40 {
 		t.Errorf("weatherSpeeds = %+v, want 5/40", state.WeatherSpeeds)
 	}
-	if len(state.VehiclePool) != 1 || state.VehiclePool[0].ID != "PARK_APRON" {
-		t.Errorf("vehiclePool = %+v, want one PARK_APRON parking", state.VehiclePool)
+	if len(state.VehiclePool) != 2 || state.VehiclePool[0].ID != "PARKING_1" || state.VehiclePool[1].ID != "PARKING_2" {
+		t.Errorf("vehiclePool = %+v, want two SVO parkings", state.VehiclePool)
 	}
 	if state.FaultCatalog.Overrides == nil || len(state.FaultCatalog.Custom) != 0 {
 		t.Errorf("faultCatalog = %+v, want empty overrides and custom", state.FaultCatalog)

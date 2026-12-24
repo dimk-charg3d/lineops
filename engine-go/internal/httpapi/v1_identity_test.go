@@ -670,11 +670,9 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	anomSnap.State.Regulation.AnomalyQueueMin = 10
 	anomSnap.State.Regulation.SlaMinutes = 15
 	standID, standLabel := "", "Стоянка 1"
-	for _, el := range anomSnap.State.CustomElements {
-		if el.Kind == "STAND" {
-			standID, standLabel = el.ID, el.Label
-			break
-		}
+	for _, st := range engine.BuiltinStands(anomSnap.State.AirfieldMode) {
+		standID, standLabel = st.ID, "Стоянка "+st.Label
+		break
 	}
 	if standID == "" {
 		t.Fatal("default snapshot has no stand")
@@ -749,7 +747,7 @@ func TestV1IdentityRequiresAuthAndReturnsShapes(t *testing.T) {
 	for i := range keys {
 		if keys[i].ID == keyID {
 			keys[i].Room = room3
-			keys[i].Airport = "VDNKH"
+			keys[i].Airport = "SVO"
 			keys[i].Owner = "lead3"
 		}
 	}

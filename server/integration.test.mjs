@@ -27,7 +27,7 @@ describe('интеграционный API /api/v1', () => {
     sent = [];
     app = createApp({
       store: openStore(), engineerPin: '4321', secret: 's', openStand: true,
-      // Оракул B2B API описан на Шереметьево: без явного SVO ядро стартует в VDNKH,
+      // Оракул B2B API описан на Шереметьево: ядро стартует на SVO,
       // и тесты сравнивают стоянки/ЗИП/перекрытия не с тем аэродромом.
       createEngine: () => {
         const e = new ShiftEngine({ airfieldMode: 'SVO' });

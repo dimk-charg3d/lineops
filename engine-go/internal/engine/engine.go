@@ -91,7 +91,7 @@ func (e *Engine) ensureDefaults() {
 		s.DayPart = "DAY"
 	}
 	if s.AirfieldMode == "" {
-		s.AirfieldMode = "VDNKH"
+		s.AirfieldMode = "SVO"
 	}
 	if s.Workers == nil {
 		s.Workers = []Worker{}

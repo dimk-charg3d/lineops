@@ -40,10 +40,6 @@ func (e *Engine) runScenario(scenarioID string) {
 		})
 		return
 	case "walkStoreCall", "vehicleStoreCall":
-		// В режиме полигона ВДНХ сценарии со складами ЗИП временно отключены (как в TS).
-		if s.AirfieldMode == "VDNKH" {
-			return
-		}
 		s.ActiveScenarioName = scenarioID
 	case "aogDefect", "aog":
 		s.ActiveScenarioName = "AOG-дефект"

@@ -47,7 +47,7 @@ describe('дефолтный снимок Go ↔ живое TS-ядро', () => 
 
   it('источник снимка — живой ShiftEngine (обновление фикстуры)', () => {
     if (!UPDATE) return;
-    const engine = new ShiftEngine({ airfieldMode: 'VDNKH', now: () => 0, rand: () => 0.5 });
+    const engine = new ShiftEngine({ airfieldMode: 'SVO', now: () => 0, rand: () => 0.5 });
     fs.writeFileSync(SNAPSHOT, JSON.stringify(engine.snapshot(), null, 2) + '\n');
   });
 

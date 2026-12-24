@@ -15,7 +15,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { buildCustomScene, buildSvoScene, buildVdnkhScene } from './services/mapScene';
+import { buildCustomScene, buildSvoScene } from './services/mapScene';
 import { svoAsLayout } from './services/svoLayout';
 import { callCounts, computeStandHeat, heatWeights } from './services/standHeat';
 import { schemeArchive, layoutHash, type SchemeMeta } from './services/schemeArchive';
@@ -35,7 +35,7 @@ import { setSvoClosedEdgesByMode } from './services/dijkstra';
 import { MapContextMenu, MapMenuState, ClosureRequest } from './components/MapContextMenu';
 import { classifySvoPoint, customPlace } from './services/offStand';
 import { checkAccount, fetchShiftAccess, loadAirportRooms, saveAirportRoom, switchAirportRoom, switchSessionRole } from './services/serverLink';
-import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_STANDS } from './constants';
+import { SVO_STANDS, SVO_RUNWAY_MID_Y, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from './constants';
 import { useSimulationEngine } from './hooks';
 import { useEngineerBridge } from './hooks/useEngineerBridge';
 import { useServerAuth } from './hooks/useServerAuth';
@@ -122,7 +122,7 @@ import { downloadShiftEventsCsv } from './services/serverLink';
 const plainText = (msg: string) => msg.replace(/[\p{Extended_Pictographic}]/gu, '').replace(/\s{2,}/g, ' ').trim();
 
 export function App() {
-  const [selectedStandId, setSelectedStandId] = useState<string | null>(VDNKH_STANDS[0].id);
+  const [selectedStandId, setSelectedStandId] = useState<string | null>(SVO_STANDS[0].id);
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [showAircraft, setShowAircraft] = useState<boolean>(() => {
     try { return localStorage.getItem('lineops.aircraft') !== 'off'; } catch { return true; }
@@ -202,16 +202,14 @@ export function App() {
   const savedAirfield = useMemo(() => {
     const s = loadSavedAirfield();
     if (!s) return null;
-    // Если в хранилище старая схема ВДНХ со старыми координатами — сбрасываем её
-    const isOldVdnkh = s.elements.some(e => e.id === 'DUTY_MAIN' && Math.abs(e.x - 56.0524) > 1.0);
-    return isOldVdnkh ? null : s;
+    return s;
   }, []);
-  const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('VDNKH');
+  const [airfieldMode, setAirfieldMode] = useState<AirfieldMode>('SVO');
   // Подложка под живой картой: своя у Шереметьево и у своего полигона, хранится в браузере
-  const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('VDNKH'));
+  const [underlay, setUnderlayState] = useState<MapUnderlay | null>(() => loadUnderlay('SVO'));
   useEffect(() => { setUnderlayState(loadUnderlay(airfieldMode)); }, [airfieldMode]);
-  const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || VDNKH_ELEMENTS);
-  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || VDNKH_CONNECTIONS);
+  const [customElements, setCustomElements] = useState<AirportElement[]>(savedAirfield?.elements || DEFAULT_CUSTOM_ELEMENTS);
+  const [customConnections, setCustomConnections] = useState<AirportConnection[]>(savedAirfield?.connections || DEFAULT_CUSTOM_CONNECTIONS);
   // Оформление аэродрома из OSM (перроны, рулёжки, разметка стоянок): с ним полигон рисуется как Шереметьево
   const [customDecor, setCustomDecor] = useState<AirfieldDecor | undefined>(savedAirfield?.decor);
   // Конструктор открывается на карте, которая работает сейчас
@@ -224,7 +222,6 @@ export function App() {
   }, [customElements, customConnections, customDecor]);
 
   // Архив схем: прежнее автосохранение переносится в архив, а схема, открытая последней, открывается при запуске
-  const defaultSchemeLoaded = useRef(false);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -232,7 +229,6 @@ export function App() {
       await archive.importLegacy(savedAirfield);
       const last = await archive.loadDefault();
       if (!alive || !last) return;
-      defaultSchemeLoaded.current = true;
       setCustomElements(last.layout.elements);
       setCustomConnections(last.layout.connections);
       setCustomDecor(last.layout.decor);
@@ -323,8 +319,6 @@ export function App() {
       }
       const room = r.session.room ?? '';
       saveAirportRoom(s.login, want, room);
-      // Аэропорт выбран явно: схема по умолчанию не должна его перекрыть
-      defaultedRoom.current = room;
       // Новая смена начинается с Шереметьево: схему своего аэропорта она получит командой сразу после подключения
       if (r.how === 'created' && mode === 'CUSTOM') pendingAirfield.current = { room, mode, elements, connections };
       serverAuth.adoptSession(r.session);
@@ -737,8 +731,6 @@ export function App() {
 
   // Смена на сервере: аэродром и схема своего полигона — как у сервера
   // Новая пустая смена на сервере получает схему по умолчанию (прошлую из архива), а не Шереметьево:
-  // к идущей смене с вызовами это не относится — её схема общая, её меняют только командой
-  const defaultedRoom = useRef<string | null>(null);
   useEffect(() => {
     if (!remote) return;
     // Идёт переход на смену другого аэропорта: прежняя смена не должна вернуть свою схему на экран
@@ -757,16 +749,8 @@ export function App() {
       remote.send({ type: 'RUN_SCENARIO', scenarioId: pendingSc });
       setPanelTab('CALLS');
     }
-    const isDesk = serverAuth.session?.role === 'DISPATCHER' || serverAuth.session?.role === 'SHIFT_LEAD';
-    if (isDesk && defaultSchemeLoaded.current && defaultedRoom.current !== room) {
-      defaultedRoom.current = room;
-      if (s.airfieldMode === 'SVO' && s.tasks.length === 0 && s.archivedTasks.length === 0 && s.simClockSec < 600) {
-        remote.send({ type: 'SET_AIRFIELD', mode: 'VDNKH', customElements, customConnections });
-        return;
-      }
-    }
     if (s.airfieldMode !== airfieldMode) setAirfieldMode(s.airfieldMode);
-    if (s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH') {
+    if (s.airfieldMode === 'CUSTOM') {
       if (JSON.stringify(s.customElements) !== JSON.stringify(customElements)) setCustomElements(s.customElements);
       if (JSON.stringify(s.customConnections) !== JSON.stringify(customConnections)) setCustomConnections(s.customConnections);
     }
@@ -880,7 +864,7 @@ export function App() {
 
   const handleExportComprehensiveOds = useCallback(() => {
     exportComprehensiveShiftToOds({
-      airportName: airfieldMode === 'VDNKH' ? 'Учебный полигон' : (customDecor?.name || 'Шереметьево (SVO)'),
+      airportName: airfieldMode === 'SVO' ? 'Шереметьево (SVO)' : (customDecor?.name || 'Свой полигон'),
       tasks: techLogTasks,
       workers,
       notifications: crewNotifications,
@@ -1011,7 +995,7 @@ export function App() {
 
   // Карта под маршрутом на экране телефона строится, только пока телефон открыт
   const phoneScene = useMemo(
-    () => (isPhoneOpen ? (airfieldMode === 'VDNKH' ? buildVdnkhScene() : airfieldMode === 'CUSTOM' ? buildCustomScene(customElements, customConnections) : buildSvoScene()) : null),
+    () => (isPhoneOpen ? (airfieldMode === 'CUSTOM' ? buildCustomScene(customElements, customConnections) : buildSvoScene()) : null),
     [isPhoneOpen, airfieldMode, customElements, customConnections]
   );
 
@@ -1222,11 +1206,7 @@ export function App() {
     if (mode === airfieldMode) return;
     setAirfieldMode(mode);
     setPanelTab('CALLS');
-    if (mode === 'VDNKH') {
-      setCustomElements(VDNKH_ELEMENTS);
-      setCustomConnections(VDNKH_CONNECTIONS);
-      setCustomDecor(VDNKH_DECOR);
-    } else if (mode === 'SVO') {
+    if (mode === 'SVO') {
       schemeArchive().setLast({ mode: 'SVO' });
     } else {
       archiveScheme({ elements: customElements, connections: customConnections, decor: customDecor }, customDecor ? 'OSM' : 'CUSTOM');

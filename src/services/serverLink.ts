@@ -497,7 +497,7 @@ export async function fetchWorkers(base?: string, room?: string): Promise<Worker
   }
 }
 
-/** Полигон смены: для CUSTOM / VDNKH — элементы и связи, из которых строится карта навигатора */
+/** Полигон смены: для CUSTOM — элементы и связи, из которых строится карта навигатора */
 export interface RoomScene {
   mode: AirfieldMode;
   rev: number;

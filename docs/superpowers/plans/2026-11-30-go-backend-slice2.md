@@ -154,7 +154,7 @@ SQL по существующим таблицам, `sealJSON`/`openJSON` с у�
 
 - [ ] **Step 2: Реализация**
 
-Перенести `step()` с шагом `dt = min(0.1, remaining)`; движение по waypoints, boarding 30 с (3 с для GSE), `mapSpanM` 4000/1800, VDNKH 22.0×15.4 и геопроекция из `src/constants/vdnkh.ts`, SVO `uuee.json`, CUSTOM + `SET_AIRFIELD`; 11 `VehicleKind`, `SET_VEHICLE_PARK`, couriers/stock, closures/emergency. Соблюсти константы `walkKmH=5.0`, `vehicleBoardingMin=10/60`, `queueAwareSla`, `overdueWeight`, `minDistanceWithinSla`, `preferExactCategory`, `ratings` + FAP-285 `authorizations`.
+Перенести `step()` с шагом `dt = min(0.1, remaining)`; движение по waypoints, boarding 30 с (3 с для GSE), `mapSpanM` 4000/1800, геопроекция SVO `uuee.json`, CUSTOM + `SET_AIRFIELD`; 11 `VehicleKind`, `SET_VEHICLE_PARK`, couriers/stock, closures/emergency. Соблюсти константы `walkKmH=5.0`, `vehicleBoardingMin=10/60`, `queueAwareSla`, `overdueWeight`, `minDistanceWithinSla`, `preferExactCategory`, `ratings` + FAP-285 `authorizations`.
 
 - [ ] **Step 3: Прогон**
 
@@ -201,7 +201,7 @@ SQL по существующим таблицам, `sealJSON`/`openJSON` с у�
 
 - [ ] **Step 1: Падающие тесты**
 
-GPS: `accuracyM=251` → ошибка `outlier_accuracy`; устаревший `atMs` (>30 с) не двигает; скачок >60 м/с при >10 м отвергается; потеря сигнала удерживает инженера на месте. MCC: `MCC_DECISION` с `DEFER` создаёт `DeferredDefect` MEL B/C/D; `RECTIFY|AOG|NO_FAULT` меняют статус задачи. `PLACE_PHANTOM` проверяет ВПП/РД и эскорт. `RUN_SCENARIO`: `aogDefect`, `closure`, `airRaid` и VDNKH-исключение для `walkStoreCall|vehicleStoreCall`.
+GPS: `accuracyM=251` → ошибка `outlier_accuracy`; устаревший `atMs` (>30 с) не двигает; скачок >60 м/с при >10 м отвергается; потеря сигнала удерживает инженера на месте. MCC: `MCC_DECISION` с `DEFER` создаёт `DeferredDefect` MEL B/C/D; `RECTIFY|AOG|NO_FAULT` меняют статус задачи. `PLACE_PHANTOM` проверяет ВПП/РД и эскорт. `RUN_SCENARIO`: `aogDefect`, `closure`, `airRaid` и сценарии складов `walkStoreCall|vehicleStoreCall`.
 
 - [ ] **Step 2: Реализация**
 
@@ -278,7 +278,7 @@ GPS: `accuracyM=251` → ошибка `outlier_accuracy`; устаревший `
 
 - [ ] **Step 1: Падающий parity-тест**
 
-В TS: сделать движок с фиксированными `now`/`rand`, выполнить сценарии `VDNKH+PLACE_PHANTOM`, `SEMI+APPROVE_CREW+AWAITING_CLOSE+APPROVE_COMPLETION`, `MCC_DECISION/DEFER`, `GPS_FIX` с потерей сигнала, записать `{commands, advances, state}`. При `LINEOPS_UPDATE_GO=1` записать JSON; Go-тест проигрывает те же команды и сравнивает `State` поле-в-поле. RED: расхождения/отсутствие файла.
+В TS: сделать движок с фиксированными `now`/`rand`, выполнить сценарии `SVO+PLACE_PHANTOM`, `SEMI+APPROVE_CREW+AWAITING_CLOSE+APPROVE_COMPLETION`, `MCC_DECISION/DEFER`, `GPS_FIX` с потерей сигнала, записать `{commands, advances, state}`. При `LINEOPS_UPDATE_GO=1` записать JSON; Go-тест проигрывает те же команды и сравнивает `State` поле-в-поле. RED: расхождения/отсутствие файла.
 
 - [ ] **Step 2: Расширить smoke**
 

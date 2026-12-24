@@ -402,7 +402,7 @@ export function createIntegration({ store, rooms, now, log, metrics, HttpError, 
     let room = w.key ? shiftForKey(w.key) : (w.room ? rooms.get(w.room) : null);
     if (!room) {
       // Демо-режим: fallback на активную комнату полигона или первую доступную
-      room = rooms.list().find(r => r.host?.engine?.airfieldMode === 'VDNKH') || rooms.list()[0] || null;
+      room = rooms.list()[0] || null;
     }
     if (!room) throw new HttpError(410, 'room_closed');
     if (w.key) w.room = room.code;

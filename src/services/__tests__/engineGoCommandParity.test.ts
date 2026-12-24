@@ -58,7 +58,7 @@ function buildFixtures() {
   return {
     source: 'ShiftEngine (src/engine/ShiftEngine.ts)',
     cases: [
-      runScenario('vdnkh_phantom_and_semi_pause', [
+      runScenario('svo_phantom_and_semi_pause', [
         { cmd: { type: 'PLACE_PHANTOM', id: 'PH-1', x: 52, y: 38, aircraftType: 'Superjet 100' } },
         { cmd: { type: 'CREATE_CALL', task: {
           id: 'T-PAR-1', standId: 'PH-1', standLabel: 'PH-1', aircraftType: 'Superjet 100',

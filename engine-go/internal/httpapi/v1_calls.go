@@ -2258,16 +2258,10 @@ func vehicleTypeOfLabel(label string) string {
 }
 
 func v1MapScaleX(st engine.State) float64 {
-	if st.AirfieldMode == "VDNKH" {
-		return 22.0
-	}
 	return 40.0
 }
 
 func v1MapScaleY(st engine.State) float64 {
-	if st.AirfieldMode == "VDNKH" {
-		return 15.4
-	}
 	return 28.0
 }
 

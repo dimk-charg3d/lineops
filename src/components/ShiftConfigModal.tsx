@@ -114,14 +114,12 @@ export const ShiftConfigModal: React.FC<ShiftConfigModalProps> = ({
           <div className="border-t pt-3.5" style={{ borderColor: 'var(--border)' }}>
             <Stepper label="Спецавтомобили" hint="Стоят на автопарках, инженер берёт машину по вызову" value={vehicles} max={50} onChange={setVehicles} />
           </div>
-          {airfieldMode !== 'VDNKH' && (
-            <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
-          )}
+          <Stepper label="Шаттлы ЗИП" hint="Везут детали со складов к бортам, пока бригада идёт напрямую" value={couriers} max={10} onChange={setCouriers} />
         </div>
 
         <div className="flex items-center justify-between text-[13px]">
           <span style={{ color: 'var(--text-3)' }}>Всего в смене</span>
-          <span className="num font-semibold">{total} чел. · {vehicles} машин{airfieldMode !== 'VDNKH' ? ` · ${couriers} шаттл. ЗИП` : ''}</span>
+          <span className="num font-semibold">{total} чел. · {vehicles} машин · {couriers} шаттл. ЗИП</span>
         </div>
 
         <div className="flex gap-2">

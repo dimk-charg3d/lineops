@@ -32,7 +32,7 @@ import {
   DeferredDefect, MccFinding, MccReview, TaskClosure, VehicleType
 } from '../types/index';
 import { MCC_FINDING_SEC, MCC_DECISION_LABEL, defaultMelRef, mccDecisionError, melDueAtMs, partRemainingMin, proposeMccDecision, type MccDecisionInput } from '../services/mcc';
-import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR, VDNKH_GEO, VDNKH_STANDS, VDNKH_FACILITIES, VDNKH_SERVICE_ZONES, VDNKH_PARTS_STORES } from '../constants/index';
+import { SVO_STANDS, REAL_SVO_FACILITIES, SVO_RUNWAY_MID_Y, SVO_SCHEME, DEFAULT_CUSTOM_ELEMENTS, DEFAULT_CUSTOM_CONNECTIONS } from '../constants/index';
 import { checkTaskTransition } from '../core/taskFsm';
 import {
   getSvoPatrolWaypoints,
@@ -95,7 +95,6 @@ import { followPath, sameLayout, startFromHere, vehicleKinematicFactor } from '.
 import { ScenarioDirector, ScenarioHost } from './scenarios';
 import { PartsDesk, PartsHost } from './partsDesk';
 import { SlaRisk, slaRisks } from '../services/slaRisk';
-import { snapToVdnkhRoads } from '../services/gpsTracker';
 import { latLonToMap, mapToLatLon } from '../constants/svo/geo';
 import { customGeoOf } from '../services/customGeo';
 import { buildCallTask } from '../services/callFactory';
@@ -157,16 +156,16 @@ const FAULT_IDS = new Set(FAULT_CATALOG.map(f => f.id));
 
 export class ShiftEngine {
   // --- конфигурация полигона
-  private airfieldMode: AirfieldMode = 'VDNKH';
-  private customElements: AirportElement[] = VDNKH_ELEMENTS;
-  private customConnections: AirportConnection[] = VDNKH_CONNECTIONS;
+  private airfieldMode: AirfieldMode = 'SVO';
+  private customElements: AirportElement[] = [];
+  private customConnections: AirportConnection[] = [];
   private requests: DefectRequest[] = [];
   /** Каталог смены: правки базовых позиций и добавленные типы (constants/faultCatalog) */
   private faultCatalog: FaultCatalogState = { overrides: {}, custom: [] };
   /** Последние точки с телефонов: в снимок не идут, после перезапуска свежих точек всё равно нет */
   private gpsFixes = new Map<string, { x: number; y: number; accuracyM: number; relative?: boolean; at: number; atMs?: number }>();
-  private activeStands: Stand[] = VDNKH_STANDS;
-  private activeFacilities: Facility[] = VDNKH_FACILITIES;
+  private activeStands: Stand[] = SVO_STANDS;
+  private activeFacilities: Facility[] = REAL_SVO_FACILITIES;
   private standById = new Map<string, Stand>();
 
   // --- состояние смены
@@ -209,8 +208,8 @@ export class ShiftEngine {
   private slaBreachedTasks = new Set<string>();
   /** Смены покинутых аэропортов (engine/airports.ts): вернулись — смена та же */
   private airports: Record<string, AirfieldSnapshot> = {};
-  /** Какой аэропорт сейчас: 'VDNKH', 'SVO' или отпечаток схемы своего полигона */
-  private airportKey = 'VDNKH';
+  /** Какой аэропорт сейчас: 'SVO' или отпечаток схемы своего полигона */
+  private airportKey = 'SVO';
   /** Фантомные стоянки: борты, вставшие вне стоянки (services/offStand.ts) */
   private phantoms: Stand[] = [];
   /** Накопленное реальное время для сверки уведомлений раз в 100 мс */
@@ -268,28 +267,13 @@ export class ShiftEngine {
       resetWeatherOverrides();
     }
     activeEngine = this;
-    this.airfieldMode = opts.airfieldMode ?? 'VDNKH';
-    if (this.airfieldMode === 'VDNKH') {
-      this.customElements = opts.customElements && opts.customElements.length > 0 ? opts.customElements : VDNKH_ELEMENTS;
-      this.customConnections = opts.customConnections && opts.customConnections.length > 0 ? opts.customConnections : VDNKH_CONNECTIONS;
-      this.regulation = {
-        ...this.regulation,
-        walkKmH: 5.0,
-        vehicleKmH: 20.0,
-        vehicleBoardingMin: 10 / 60,
-        partPickupMin: 30 / 60,
-        slaMinutes: 15
-      };
-    } else {
-      this.customElements = opts.customElements ?? [];
-      this.customConnections = opts.customConnections ?? [];
-    }
+    this.airfieldMode = opts.airfieldMode ?? 'SVO';
+    this.customElements = opts.customElements ?? [];
+    this.customConnections = opts.customConnections ?? [];
     activateRegulation(this.regulation);
     this.airportKey = airportKeyOf(this.airfieldMode, this.customElements, this.customConnections);
-    // Дефолтная смена: для учебного полигона ровно 7 человек (B1: 4, B2: 1, Cat A: 2, 3 машины), для SVO — 44 (24, 8, 12)
-    const defaultShiftCounts: ShiftCounts = this.airfieldMode === 'VDNKH'
-      ? { b1: 4, b2: 1, catA: 2, vehicles: 3 }
-      : { b1: 24, b2: 8, catA: 12, vehicles: 20 };
+    // Дефолтная смена Шереметьево: 44 человека (24, 8, 12)
+    const defaultShiftCounts: ShiftCounts = { b1: 24, b2: 8, catA: 12, vehicles: 20 };
     this.shiftCounts = opts.shiftCounts ?? defaultShiftCounts;
     this.simSpeed = opts.simSpeed ?? 5;
     this.baseShiftStartHour = this.shiftStartHour = opts.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR;
@@ -531,7 +515,7 @@ export class ShiftEngine {
       const stand = this.standById.get(out.standId);
       const byId = new Map(this.workers.map(w => [w.id, w]));
       const [choice] = stand
-        ? planPartLogistics([{ task: { ...out, part: draft.part, tool: draft.tool }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, this.airfieldMode === 'VDNKH' ? VDNKH_PARTS_STORES : SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
+        ? planPartLogistics([{ task: { ...out, part: draft.part, tool: draft.tool }, stand, crewWorkers: out.crew.map(m => byId.get(m.workerId)).filter((w): w is Worker => !!w) }], this.couriers, this.simClockSec, SVO_PARTS_STORES, 'global', (store, part) => stockQty(this.partsStock, store, part))
         : [];
       const crew = choice?.carrierMember ? out.crew.map(m => (m.workerId === choice.carrierMember!.workerId ? choice.carrierMember! : m)) : out.crew;
       return { ...base, crew, partPlan: choice?.plan };
@@ -571,13 +555,8 @@ export class ShiftEngine {
     return this.touch();
   }
 
-  /** Широта и долгота в единицах карты; на ВДНХ и своем полигоне с привязкой и наложением на граф дорог */
+  /** Широта и долгота в единицах карты; на своем полигоне с привязкой и наложением на граф дорог */
   geoToMap(lat: number, lon: number): { x: number; y: number } | null {
-    if (this.airfieldMode === 'VDNKH') {
-      const p = VDNKH_GEO.latLonToMap(lat, lon);
-      if (p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100) return null;
-      return p;
-    }
     const p = this.isCustomMode ? customGeoOf(this.customElements)?.toMap(lat, lon) ?? null : latLonToMap(lat, lon);
     if (p && (p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100)) return null;
     return p;
@@ -585,11 +564,10 @@ export class ShiftEngine {
 
   /** Единицы карты → широта и долгота */
   mapToGeo(x: number, y: number): { lat: number; lon: number } | null {
-    if (this.airfieldMode === 'VDNKH') return VDNKH_GEO.mapToLatLon(x, y);
     return this.isCustomMode ? customGeoOf(this.customElements)?.toLatLon(x, y) ?? null : mapToLatLon(x, y);
   }
 
-  /** Проверка попадания точки в зону стоянки (по полигону ВДНХ или радиусу 10 м) */
+  /** Проверка попадания точки в зону стоянки (радиус 10 м) */
   isInStandZone(standId: string, pt: { x: number; y: number } | { lat: number; lon: number }): boolean {
     let mapPt: { x: number; y: number } | null = null;
     if ('lat' in pt && 'lon' in pt) {
@@ -599,25 +577,9 @@ export class ShiftEngine {
     }
     if (!mapPt) return false;
 
-    if (this.airfieldMode === 'VDNKH') {
-      const zone = VDNKH_SERVICE_ZONES.find(z => z.code === standId || z.label === standId || standId.includes(z.code));
-      if (zone) {
-        let inside = false;
-        const poly = zone.mapPolygon;
-        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-          const xi = poly[i].x, yi = poly[i].y;
-          const xj = poly[j].x, yj = poly[j].y;
-          const intersect = ((yi > mapPt.y) !== (yj > mapPt.y)) && (mapPt.x < ((xj - xi) * (mapPt.y - yi)) / (yj - yi) + xi);
-          if (intersect) inside = !inside;
-        }
-        if (inside) return true;
-      }
-    }
     const stand = this.standById.get(standId) || this.getStands().find(s => s.id === standId);
     if (!stand) return false;
-    const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
-    const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
-    const distM = Math.hypot((mapPt.x - stand.x) * scaleX, (mapPt.y - stand.y) * scaleY);
+    const distM = Math.hypot((mapPt.x - stand.x) * 40.0, (mapPt.y - stand.y) * 28.0);
     return distM <= 10;
   }
 
@@ -946,13 +908,6 @@ export class ShiftEngine {
     e.shiftStartHour = legacyNight ? shiftStartFor(23, s.simClockSec) : (s.shiftStartHour ?? DEFAULT_SHIFT_START_HOUR);
     e.dayPart = dayPartAt(e.shiftStartHour, s.simClockSec);
     e.workers = s.workers;
-    if (s.airfieldMode === 'VDNKH') {
-      const isStaleVdnkh = s.workers?.some(w => Math.hypot(w.x - 56.1, w.y - 40.2) < 2 || Math.hypot(w.x - 66.5, w.y - 66.5) < 2);
-      if (isStaleVdnkh) {
-        e.workers = e.spawnShift();
-        e.tasks = [];
-      }
-    }
     e.requests = s.requests ?? [];
     // Новое поле каталога; старый снимок хранил только добавленные типы
     e.faultCatalog = s.faultCatalog
@@ -1022,15 +977,12 @@ export class ShiftEngine {
     this.emit({ type: 'toast', message, durationMs });
   }
 
-  private get isCustomMode() { return this.airfieldMode === 'CUSTOM' || this.airfieldMode === 'VDNKH'; }
+  private get isCustomMode() { return this.airfieldMode === 'CUSTOM'; }
 
   private recomputeAirfield() {
-    if (this.airfieldMode === 'VDNKH') {
-      this.activeStands = VDNKH_STANDS;
-      this.activeFacilities = VDNKH_FACILITIES;
-    } else if (this.isCustomMode && this.customElements.length > 0) {
+    if (this.isCustomMode && this.customElements.length > 0) {
       const cStands = extractCustomStands(this.customElements);
-      this.activeStands = cStands.length > 0 ? cStands : VDNKH_STANDS;
+      this.activeStands = cStands.length > 0 ? cStands : SVO_STANDS;
       this.activeFacilities = extractCustomFacilities(this.customElements);
     } else {
       this.activeStands = SVO_STANDS;
@@ -1113,7 +1065,7 @@ export class ShiftEngine {
 
   private calculateEta = (w: Worker, s: Stand, elements?: AirportElement[], connections?: AirportConnection[], reqVeh?: VehicleKind, forceWalk = false): TaskCrewMember => {
     const worker = forceWalk ? { ...w, vehicle: 'WALK' as const } : (this.regulation.forceVehicle ? { ...w, vehicle: 'APRON_VEHICLE' as const } : w);
-    const effectiveReqVeh = this.airfieldMode === 'VDNKH' ? undefined : reqVeh;
+    const effectiveReqVeh = reqVeh;
     return this.isCustomMode
       ? calculateModularWorkerEta(worker, s, this.customElements, this.customConnections, effectiveReqVeh, forceWalk)
       : calculateWorkerToStandEta(worker, s, undefined, undefined, effectiveReqVeh, forceWalk);
@@ -1224,10 +1176,6 @@ export class ShiftEngine {
    * смена, маршруты новых вызовов строятся в объезд.
    */
   private setAirfield(mode: AirfieldMode, elements: AirportElement[], connections: AirportConnection[]) {
-    if (mode === 'VDNKH') {
-      if (!elements || elements.length === 0) elements = VDNKH_ELEMENTS;
-      if (!connections || connections.length === 0) connections = VDNKH_CONNECTIONS;
-    }
     const modeChanged = mode !== this.airfieldMode;
     const layoutChanged = !sameLayout(elements, this.customElements) || !sameLayout(connections, this.customConnections);
     if (!modeChanged && !layoutChanged) return;
@@ -1270,7 +1218,7 @@ export class ShiftEngine {
 
     // 2. Смена этого аэропорта: знакомого — прежняя, нового — новая со своими людьми
     const saved = this.airports[key];
-    const where = mode === 'VDNKH' ? 'ВДНХ (Аэропорт)' : mode === 'CUSTOM' ? 'Свой аэропорт' : 'Шереметьево';
+    const where = mode === 'CUSTOM' ? 'Свой аэропорт' : 'Шереметьево';
     if (saved) {
       this.workers = saved.workers;
       this.tasks = saved.tasks;
@@ -1285,9 +1233,6 @@ export class ShiftEngine {
       this.toast(`${where}: смена этого аэропорта на месте — ${this.workers.length} чел., вызовов в работе ${this.tasks.length}.`);
     } else {
       this.roster = { added: [], removed: [] };
-      if (mode === 'VDNKH') {
-        this.shiftCounts = { b1: 4, b2: 1, catA: 2, vehicles: 3 };
-      }
       this.workers = this.spawnShift();
       this.tasks = [];
       this.archivedTasks = [];
@@ -1563,7 +1508,7 @@ export class ShiftEngine {
 
   /** Окружение аэродрома в общих модулях: чьи склады и чьи дороги действуют сейчас */
   private activateAirfieldModules(mode: AirfieldMode = this.airfieldMode) {
-    const isCustom = mode === 'CUSTOM' || mode === 'VDNKH';
+    const isCustom = mode === 'CUSTOM';
     setCustomRouting(isCustom);
     if (isCustom) {
       configureCustomAirport(this.customElements, this.customConnections);
@@ -1625,7 +1570,7 @@ export class ShiftEngine {
   /** Закрытия действуют на граф: у Шереметьево таблицы путей, у своей схемы перекрытые соединения */
   private syncClosures(mode: AirfieldMode = this.airfieldMode) {
     this.applySvoClosures(mode);
-    if (mode !== 'CUSTOM' && mode !== 'VDNKH') return;
+    if (mode !== 'CUSTOM') return;
     // На своей схеме дороги общие для пеших и машин: перекрывается только ограничение «для всех»
     const wanted = new Set(this.closures.filter(c => c.kind === 'ROAD' && (c.for ?? 'ALL') === 'ALL').flatMap(c => c.targets));
     const held = this.closureConnectionIds;
@@ -2221,7 +2166,7 @@ export class ShiftEngine {
     if (idx >= 0) {
       this.couriers = this.couriers.map(c => c.id === cmd.vehicleId ? { ...c, x: cmd.x, y: cmd.y } : c);
     } else {
-      const storeId = this.airfieldMode === 'VDNKH' ? 'STORE_1' : 'AK_4';
+      const storeId = 'AK_4';
       this.couriers = [
         ...this.couriers,
         { id: cmd.vehicleId, label: cmd.vehicleId, storeId, x: cmd.x, y: cmd.y, status: 'IDLE' }
@@ -2289,9 +2234,7 @@ export class ShiftEngine {
       const tPrev = typeof prev.atMs === 'number' && Number.isFinite(prev.atMs) ? prev.atMs : prev.at;
       if (tPrev) {
         const dtSec = Math.max(0.1, (tCur - tPrev) / 1000);
-        const scaleX = this.airfieldMode === 'VDNKH' ? 22.0 : 40.0;
-        const scaleY = this.airfieldMode === 'VDNKH' ? 15.4 : 28.0;
-        const distM = Math.hypot((cmd.x - prev.x) * scaleX, (cmd.y - prev.y) * scaleY);
+        const distM = Math.hypot((cmd.x - prev.x) * 40.0, (cmd.y - prev.y) * 28.0);
         const speed = distM / dtSec;
         // Скачок со сверхчеловеческой скоростью (> 60 м/с при дистанции > 10м; учитывает ускорение x5 во внешнем трекере)
         if (speed > 60.0 && distM > 10.0) {
@@ -2352,10 +2295,7 @@ export class ShiftEngine {
     const path = worker.pathWaypoints ?? [];
     if (path.length < 2) return { worker: placed, settled: false };
     const end = path[path.length - 1];
-    const isVdnkh = this.airfieldMode === 'VDNKH';
-    const scaleX = isVdnkh ? 22.0 : 40.0;
-    const scaleY = isVdnkh ? 15.4 : 28.0;
-    const distM = Math.hypot((end.x - fix.x) * scaleX, (end.y - fix.y) * scaleY);
+    const distM = Math.hypot((end.x - fix.x) * 40.0, (end.y - fix.y) * 28.0);
     const currentTask = worker.currentTaskId ? this.tasks.find(t => t.id === worker.currentTaskId) : undefined;
     const inZone = distM <= GPS_ARRIVED_M || (currentTask ? this.isInStandZone(currentTask.standId, fix) : false);
     if (inZone) {
@@ -2366,7 +2306,7 @@ export class ShiftEngine {
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1], b = path[i], dx = b.x - a.x, dy = b.y - a.y;
       const t = Math.max(0, Math.min(1, ((fix.x - a.x) * dx + (fix.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-      const dMeters = Math.hypot((a.x + t * dx - fix.x) * scaleX, (a.y + t * dy - fix.y) * scaleY);
+      const dMeters = Math.hypot((a.x + t * dx - fix.x) * 40.0, (a.y + t * dy - fix.y) * 28.0);
       if (dMeters < best) { best = dMeters; nearest = i; }
     }
 
@@ -3738,7 +3678,6 @@ export class ShiftEngine {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const e = this;
     return {
-      get isVdnkhMode() { return e.airfieldMode === 'VDNKH'; },
       get tasks() { return e.tasks; },
       set tasks(v) { e.tasks = v; },
       get workers() { return e.workers; },
@@ -3829,9 +3768,6 @@ export class ShiftEngine {
 
   /** Смена на базах, вызовы и аналитика очищены */
   private resetShiftToOptimal(showToast: boolean) {
-    if (this.airfieldMode === 'VDNKH') {
-      this.shiftCounts = { b1: 4, b2: 1, catA: 2, vehicles: 3 };
-    }
     const { b1, b2, catA } = this.shiftCounts;
     // Новая смена на базах: перекличка прежних людей больше ни о ком
     this.emergency = null;

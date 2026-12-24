@@ -49,8 +49,8 @@ const ENGINEER_TOKEN_TTL_SEC = 8 * 3600;
  */
 const REFRESH_TTL_SEC = 30 * 24 * 3600;
 const ENGINEER_REFRESH_TTL_SEC = 12 * 3600;
-/** Ключ аэропорта: VDNKH, SVO или отпечаток схемы своего полигона (engine/airports.ts) */
-const AIRPORT_KEY_RE = /^(VDNKH|SVO|CUSTOM:[a-z0-9]{1,13})$/;
+/** Ключ аэропорта: SVO или отпечаток схемы своего полигона (engine/airports.ts) */
+const AIRPORT_KEY_RE = /^(SVO|CUSTOM:[a-z0-9]{1,13})$/;
 /** Отозванные токены (выход из смены) хранятся до своего срока: список короткий */
 const REVOKED_META = 'revoked_tokens';
 const AUTH_TIMEOUT_MS = 5000;
@@ -889,7 +889,7 @@ export function createApp({
         if (k && k.room) { ctx.actor = { login: `api:${k.name}`, role: 'SHIFT_LEAD', room: k.room }; return ctx.actor; }
       } catch {}
       const roomParam = ctx.url.searchParams.get('room') || ctx.req.headers['x-room'];
-      let targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list().find(r => r.host?.engine?.airfieldMode === 'VDNKH') || rooms.list()[0] || null);
+      let targetRoom = roomParam ? rooms.get(roomParam) : (rooms.list()[0] || null);
       if (!targetRoom) {
         targetRoom = rooms.create();
       }
@@ -1233,7 +1233,7 @@ export function createApp({
         const hint = String(body.hint ?? '').toUpperCase().slice(0, 8);
         const owner = ownerOf(w);
         const mine = r => (r.owner ?? null) === owner;
-        const keyOfState = (st, els, conns) => airportKeyOf(st?.airfieldMode ?? 'VDNKH', els ?? st?.customElements ?? [], conns ?? st?.customConnections ?? []);
+        const keyOfState = (st, els, conns) => airportKeyOf(st?.airfieldMode ?? 'SVO', els ?? st?.customElements ?? [], conns ?? st?.customConnections ?? []);
         const keyOfLive = r => keyOfState(r.host.engine.getState());
         const current = rooms.get(w.room);
         let target = null;

@@ -15,7 +15,7 @@ export interface ScenarioItem {
   /** На что смотреть */
   watch: string;
   icon: React.ReactNode;
-  /** Требует концепции ЗИП / склада запчастей (на ВДНХ отключается) */
+  /** Требует концепции ЗИП / склада запчастей */
   requiresParts?: boolean;
 }
 

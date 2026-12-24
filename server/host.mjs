@@ -743,8 +743,8 @@ export class ShiftHost {
     if (p.at !== undefined) {
       const at = Date.parse(p.at);
       if (!Number.isFinite(at)) return 'bad_position';
-      // В соревновательном режиме (VDNKH) или при флаге allowStale не отбрасывать предзаписанные точки
-      if (!p.allowStale && this.engine.airfieldMode !== 'VDNKH' && this.now() - at > 5 * 60_000) return 'stale_fix';
+      // При флаге allowStale не отбрасывать предзаписанные точки
+      if (!p.allowStale && this.now() - at > 5 * 60_000) return 'stale_fix';
     }
     const accuracyM = Number.isFinite(p.accuracyM) && p.accuracyM >= 0 ? p.accuracyM : 10;
     // Фильтрация выбросов GPS (outlier rejection): accuracy > 50 м отсекается
@@ -768,10 +768,7 @@ export class ShiftHost {
       if (atMs < prev.at) return 'stale_fix';
       const dtSec = Math.max(0.1, (atMs - prev.at) / 1000);
       if (dtSec < 300) {
-        const isVdnkh = this.engine.airfieldMode === 'VDNKH';
-        const scaleX = isVdnkh ? 22.0 : 40.0;
-        const scaleY = isVdnkh ? 15.4 : 28.0;
-        const distM = Math.hypot((point.x - prev.x) * scaleX, (point.y - prev.y) * scaleY);
+        const distM = Math.hypot((point.x - prev.x) * 40.0, (point.y - prev.y) * 28.0);
         const speedMps = distM / dtSec;
         if (speedMps > 60.0) {
           return 'outlier_speed';
@@ -989,9 +986,7 @@ export class ShiftHost {
       const prevFix = client.lastGpsFix;
       if (prevFix) {
         const dtSec = Math.max(0.1, (now - prevFix.t) / 1000);
-        const scaleX = this.engine?.airfieldMode === 'VDNKH' ? 22 : 40;
-        const scaleY = this.engine?.airfieldMode === 'VDNKH' ? 15.4 : 28;
-        const distM = Math.hypot((x - prevFix.x) * scaleX, (y - prevFix.y) * scaleY);
+        const distM = Math.hypot((x - prevFix.x) * 40, (y - prevFix.y) * 28);
         const speed = distM / dtSec;
         if (speed > 23.5 && distM > 10.0) {
           this.store.addEvent(now, client.login, 'track_error', { obj: client.workerId, reason: 'outlier_speed', speedMps: Number(speed.toFixed(1)) }, this.roomCode);
@@ -1586,7 +1581,7 @@ export class ShiftHost {
         return state.workers.some(w => w.id === cmd.workerId) ? null : 'bad_command';
       }
       case 'SET_AIRFIELD':
-        if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM' && cmd.mode !== 'VDNKH') return 'bad_command';
+        if (cmd.mode !== 'SVO' && cmd.mode !== 'CUSTOM') return 'bad_command';
         if (!Array.isArray(cmd.customElements) || !Array.isArray(cmd.customConnections)) return 'bad_command';
         return cmd.customElements.length > AIRFIELD_MAX_ELEMENTS || cmd.customConnections.length > AIRFIELD_MAX_ELEMENTS ? 'bad_command' : null;
       case 'ADD_WORKER': {
@@ -1774,7 +1769,7 @@ export class ShiftHost {
   /** Полигон смены для навигатора инженера: Шереметьево строится в приложении, свой — присылается целиком по запросу */
   airfieldScene() {
     const s = this.engine.getState();
-    const custom = s.airfieldMode === 'CUSTOM' || s.airfieldMode === 'VDNKH';
+    const custom = s.airfieldMode === 'CUSTOM';
     return { mode: s.airfieldMode, rev: this.airfieldRev, elements: custom ? s.customElements : [], connections: custom ? s.customConnections : [] };
   }
 

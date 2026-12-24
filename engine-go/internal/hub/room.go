@@ -533,7 +533,7 @@ func (h *ShiftHost) State() engine.State { return h.engine.State() }
 
 func (h *ShiftHost) AirfieldScene() map[string]any {
 	st := h.engine.State()
-	custom := st.AirfieldMode == "CUSTOM" || st.AirfieldMode == "VDNKH"
+	custom := st.AirfieldMode == "CUSTOM"
 	els := any([]any{})
 	conns := any([]any{})
 	if custom {

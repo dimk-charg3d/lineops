@@ -21,7 +21,6 @@ import { pathMeters, metersBetween } from '../services/emergency';
 import { playNotificationChime } from '../services/alarmSound';
 import { formatSimClock } from '../utils/time';
 import { ChevronDown } from 'lucide-react';
-import { isPointInVdnkhZone } from '../constants/vdnkh';
 
 /** Координаты складов ЗИП и баз ПТО для проверки физического присутствия инженера */
 const STORE_COORDINATES = [
@@ -31,7 +30,6 @@ const STORE_COORDINATES = [
   { x: 21.53, y: 17.29, name: 'Ангарный комплекс СЗ' },
   { x: 65.87, y: 19.10, name: 'Ангар СВ' },
   { x: 10.98, y: 71.01, name: 'Ангар № 5' },
-  // ВДНХ (полигон)
   { x: 55.93, y: 40.59, name: 'ПТО дежурной смены' },
   { x: 66.16, y: 59.00, name: 'Ангарный комплекс' },
   { x: 55.34, y: 44.81, name: 'Склад ЗИП №1' },
@@ -211,10 +209,8 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
   const distToStandM = targetStandPt
     ? metersBetween({ x: worker.x, y: worker.y }, targetStandPt)
     : Infinity;
-  const targetStandId = current?.standLabel || current?.taskId || '';
-  const isInsideStandPoly = targetStandId ? isPointInVdnkhZone(targetStandId, { x: worker.x, y: worker.y }, 8.0) : false;
-  // Попадание в полигон стоянки (с адаптивным буфером GPS 8 м) или радиус 10 м
-  const isNearStand = isInsideStandPoly || distToStandM <= 10 || isOnSite;
+  // Попадание в радиус стоянки (с запасом GPS на адаптивное сглаживание)
+  const isNearStand = distToStandM <= 10 || isOnSite;
 
   // Автофиксация прибытия к ВС через геозоны (Zero-Click Arrival):
   // Фиксация прибытия только при подтверждении минимум 2 точек подряд внутри геозоны
@@ -224,7 +220,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
       consecutiveInsideRef.current = 0;
       return;
     }
-    if (isInsideStandPoly || distToStandM <= 10) {
+    if (distToStandM <= 10) {
       consecutiveInsideRef.current += 1;
       if (consecutiveInsideRef.current >= 2) {
         onArriveOnSite(current.taskId);
@@ -232,7 +228,7 @@ export const EngineerFeed: React.FC<EngineerFeedProps> = ({ worker, current, his
     } else {
       consecutiveInsideRef.current = 0;
     }
-  }, [distToStandM, isInsideStandPoly, onArriveOnSite, current?.taskId, current?.status, isOnSite]);
+  }, [distToStandM, onArriveOnSite, current?.taskId, current?.status, isOnSite]);
   // Отказаться / доложить о невозможности продолжить можно и в пути, и у борта
   const canWithdraw = !!onWithdraw && current?.status === 'ACCEPTED' && (worker.status === 'IN_TRANSIT' || worker.status === 'BOARDING_VEHICLE' || isOnSite);
   const isVehicle = current ? /авто|машин|автопарк/i.test(current.vehicleLabel) : false;

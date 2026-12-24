@@ -16,7 +16,6 @@
 import type { AirportConnection, AirportElement } from '../types';
 import type { AirfieldDecor } from './airportBuilder';
 import { SVO_APRONS, SVO_BUILDINGS, SVO_CONTEXT_BUILDINGS, SVO_EDGES, SVO_FACILITIES, SVO_NODES, SVO_STAND_GEOMS, SVO_TAXIWAYS } from '../constants';
-import { VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR } from '../constants/vdnkh';
 
 export const FIELD_W = 1000;
 export const FIELD_H = 700;
@@ -257,10 +256,6 @@ export function buildSvoScene(): MapScene {
     context: SVO_CONTEXT_BUILDINGS.map(b => b.map(toLogical)),
     marked: true
   };
-}
-
-export function buildVdnkhScene(): MapScene {
-  return buildCustomScene(VDNKH_ELEMENTS, VDNKH_CONNECTIONS, VDNKH_DECOR);
 }
 
 // ---------------------------------------------------------------------------

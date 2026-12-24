@@ -170,8 +170,8 @@ export interface Stand {
   offStand?: { zone: 'RUNWAY' | 'TAXIWAY' | 'APRON' | 'FIELD'; ref?: string; label: string; heading: number; clearance: boolean };
 }
 
-/** Режим аэродрома: VDNKH (полигон ВДНХ), SVO (Шереметьево) или CUSTOM (пользовательский полигон) */
-export type AirfieldMode = 'VDNKH' | 'SVO' | 'CUSTOM';
+/** Режим аэродрома: SVO (Шереметьево) или CUSTOM (пользовательский полигон) */
+export type AirfieldMode = 'SVO' | 'CUSTOM';
 
 /** Тип неисправности, добавленный диспетчерской: каталог закрытым не бывает */
 export interface CustomFaultType { id: string; name: string; ata: string; category: CategoryCode }

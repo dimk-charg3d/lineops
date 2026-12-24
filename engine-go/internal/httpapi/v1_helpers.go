@@ -515,8 +515,6 @@ func v1Airport(st engine.State) string {
 
 func v1AirportKeyOf(mode string, elements []engine.AirportElement, connections []engine.AirportConnection) string {
 	switch mode {
-	case "VDNKH":
-		return "VDNKH"
 	case "SVO":
 		return "SVO"
 	}
@@ -556,9 +554,6 @@ func v1FNV(s string) string {
 // v1MapToGeo mirrors ShiftEngine.mapToGeo for the two built-in airfields.
 func v1MapToGeo(st engine.State, x, y float64) map[string]any {
 	switch st.AirfieldMode {
-	case "VDNKH":
-		lat, lon := engine.VDNKHMapToLatLon(x, y)
-		return map[string]any{"lat": lat, "lon": lon}
 	case "SVO":
 		lat, lon := v1SVOToLatLon(x, y)
 		return map[string]any{"lat": lat, "lon": lon}
@@ -633,25 +628,16 @@ func v1Reference(st engine.State) map[string]any {
 		})
 	}
 	if len(bases) == 0 {
-		if st.AirfieldMode == "VDNKH" {
-			// VDNKH_FACILITIES from src/constants/vdnkh.ts:14893-14897.
-			bases = append(bases,
-				map[string]any{"id": "DUTY_MAIN", "code": "ПТО", "name": "Пункт дежурной смены ОТО", "type": "DUTY_STATION"},
-				map[string]any{"id": "PARK_APRON", "code": "АВТОПАРК", "name": "Стоянка спецтехники", "type": "PARKING"},
-				map[string]any{"id": "HANGAR_MAIN", "code": "АК", "name": "Ангар", "type": "HANGAR_BASE"},
-			)
-		} else {
-			// REAL_SVO_FACILITIES from src/constants/index.ts:36-44.
-			bases = append(bases,
-				map[string]any{"id": "PTO_1", "code": "ПТО-1", "name": "ПТО-1 северный комплекс (B/C)", "type": "DUTY_STATION"},
-				map[string]any{"id": "PARKING_1", "code": "Автопарк-1", "name": "Автопарк спецтехники северного комплекса", "type": "DUTY_STATION"},
-				map[string]any{"id": "PTO_2", "code": "ПТО-2", "name": "ПТО-2 южный комплекс (D/E/F)", "type": "DUTY_STATION"},
-				map[string]any{"id": "PARKING_2", "code": "Автопарк-2", "name": "Автопарк спецтехники южного комплекса", "type": "DUTY_STATION"},
-				map[string]any{"id": "AK_4", "code": "АК-СЗ", "name": "Ангарный комплекс (северо-запад)", "type": "HANGAR_BASE"},
-				map[string]any{"id": "AK_1", "code": "АК-СВ", "name": "Ангар (северо-восток)", "type": "HANGAR_BASE"},
-				map[string]any{"id": "AK_5", "code": "Ангар № 5", "name": "Ангар № 5 (юго-запад, у терминала D)", "type": "HANGAR_BASE"},
-			)
-		}
+		// REAL_SVO_FACILITIES from src/constants/index.ts:36-44.
+		bases = append(bases,
+			map[string]any{"id": "PTO_1", "code": "ПТО-1", "name": "ПТО-1 северный комплекс (B/C)", "type": "DUTY_STATION"},
+			map[string]any{"id": "PARKING_1", "code": "Автопарк-1", "name": "Автопарк спецтехники северного комплекса", "type": "DUTY_STATION"},
+			map[string]any{"id": "PTO_2", "code": "ПТО-2", "name": "ПТО-2 южный комплекс (D/E/F)", "type": "DUTY_STATION"},
+			map[string]any{"id": "PARKING_2", "code": "Автопарк-2", "name": "Автопарк спецтехники южного комплекса", "type": "DUTY_STATION"},
+			map[string]any{"id": "AK_4", "code": "АК-СЗ", "name": "Ангарный комплекс (северо-запад)", "type": "HANGAR_BASE"},
+			map[string]any{"id": "AK_1", "code": "АК-СВ", "name": "Ангар (северо-восток)", "type": "HANGAR_BASE"},
+			map[string]any{"id": "AK_5", "code": "Ангар № 5", "name": "Ангар № 5 (юго-запад, у терминала D)", "type": "HANGAR_BASE"},
+		)
 	}
 	out := map[string]any{
 		"faultSystems":   v1FaultSystems(),

@@ -8,41 +8,6 @@ import (
 	"github.com/dimk-charg3d/lineops/engine-go/pkg/core"
 )
 
-// VDNKHGeo constants from src/constants/vdnkh.ts.
-const (
-	vdnkhLat0     = 55.833005
-	vdnkhLon0     = 37.628713
-	vdnkhKx       = 62518.0743
-	vdnkhKy       = 110540.0
-	vdnkhTheta    = -0.829409
-	vdnkhCenterRx = -86.4757
-	vdnkhCenterRy = 24.1841
-	vdnkhMPerPctX = 40.0
-	vdnkhMPerPctY = 28.0
-)
-
-// LatLonToVDNKHMap projects WGS-84 coordinates onto the VDNKH 0..100 map.
-func LatLonToVDNKHMap(lat, lon float64) Point {
-	gx := (lon - vdnkhLon0) * vdnkhKx
-	gy := (vdnkhLat0 - lat) * vdnkhKy
-	cosT := math.Cos(vdnkhTheta)
-	sinT := math.Sin(vdnkhTheta)
-	rx := gx*cosT - gy*sinT - vdnkhCenterRx
-	ry := gx*sinT + gy*cosT - vdnkhCenterRy
-	return Point{X: 50 + rx/vdnkhMPerPctX, Y: 50 + ry/vdnkhMPerPctY}
-}
-
-// VDNKHMapToLatLon projects VDNKH 0..100 coordinates back to WGS-84.
-func VDNKHMapToLatLon(x, y float64) (lat, lon float64) {
-	rx := (x-50)*vdnkhMPerPctX + vdnkhCenterRx
-	ry := (y-50)*vdnkhMPerPctY + vdnkhCenterRy
-	cosT := math.Cos(-vdnkhTheta)
-	sinT := math.Sin(-vdnkhTheta)
-	gx := rx*cosT - ry*sinT
-	gy := rx*sinT + ry*cosT
-	return vdnkhLat0 - gy/vdnkhKy, vdnkhLon0 + gx/vdnkhKx
-}
-
 func (e *Engine) mapSpanM() float64 {
 	if e.snapshot.State.AirfieldMode == "SVO" {
 		return 4000.0

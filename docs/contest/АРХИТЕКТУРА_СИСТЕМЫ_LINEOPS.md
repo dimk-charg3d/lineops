@@ -34,7 +34,7 @@ flowchart TD
     end
 
     subgraph GEOPHYSICS["3. Геофизика аэродрома и дорожный граф (Geospatial & Logistics)"]
-        GEO_VDNKH["Полигон ВДНХ / SVO<br/>6 ключевых объектов, 10 стоянок MS-01..10<br/>[Крит. 4]"]
+        GEO_SVO["Перрон Шереметьево (SVO)<br/>142 стоянки, терминалы A-F, ВПП и служебные дороги<br/>[Крит. 4]"]
         GEO_DIJKSTRA["Взвешенная Дейкстра (BinaryHeap)<br/>Скорости 5-300 км/ч, штрафы ВПП<br/>[Крит. 5]"]
         GEO_PROJ["Векторная ортогональная проекция<br/>Привязка агента вне графа к ребру<br/>[Крит. 7]"]
         GEO_TRACK["Динамический пересчет ETA в пути<br/>Срез полилинии, учет пробок и погоды<br/>[Крит. 8]"]
@@ -60,7 +60,7 @@ flowchart TD
 
     subgraph ENGINEER_EDGE["6. Мобильный контур инженера (Engineer Edge PWA)"]
         ENG_PWA["Интерфейс инженера PWA / Android<br/>Электронный наряд, смена статуса, снаряжение<br/>[Крит. 10]"]
-        ENG_GEO["Полевой геофенсинг (VDNKH GeoFence)<br/>Автофиксация прибытия на стоянку (< 50м)<br/>[Крит. 11, 12]"]
+        ENG_GEO["Полевой геофенсинг (SVO GeoFence)<br/>Автофиксация прибытия на стоянку (< 50м)<br/>[Крит. 11, 12]"]
         ENG_NAV["Turn-by-Turn голосовая навигация<br/>SpeechSynthesis API, маневры на перроне<br/>[Крит. 6.2.1]"]
         ENG_CACHE["Автономный оффлайн-кэш<br/>Синхронизация очереди при возврате сети<br/>[Крит. 6.2.2]"]
     end
@@ -94,7 +94,7 @@ flowchart TD
     COP_ATA -->|"Глава ATA, требуемые роли B1/B2/A, техника"| DISP_BINS
 
     %% Geophysics & Logistics into Dispatch Core
-    GEO_VDNKH -->|"Топология стоянок MS-01..10 и объектов"| GEO_DIJKSTRA
+    GEO_SVO -->|"Топология стоянок и объектов SVO"| GEO_DIJKSTRA
     GEO_PROJ -->|"Точка входа на дорожный граф"| GEO_DIJKSTRA
     GEO_DIJKSTRA -->|"Базовые пути и скорости (5-300 км/ч)"| GEO_MODULAR
     GEO_VEH -->|"Резервирование машин из пула"| GEO_MODULAR
@@ -159,7 +159,7 @@ flowchart TD
 
     class IN_REST,IN_VOICE,IN_TG,IN_UI ingestClass;
     class COP_NORM,COP_ATA,COP_ANOMALY,COP_OFFLINE aiClass;
-    class GEO_VDNKH,GEO_DIJKSTRA,GEO_PROJ,GEO_TRACK,GEO_MODULAR,GEO_VEH geoClass;
+    class GEO_SVO,GEO_DIJKSTRA,GEO_PROJ,GEO_TRACK,GEO_MODULAR,GEO_VEH geoClass;
     class DISP_FILTER,DISP_BINS,DISP_HUNGARIAN,DISP_SLA,DISP_EARLY,DISP_XAI,DISP_PREEMPT dispatchClass;
     class FSM_CHAIN,FSM_STATES,FSM_PROTECT fsmClass;
     class ENG_PWA,ENG_GEO,ENG_NAV,ENG_CACHE edgeClass;
@@ -195,14 +195,14 @@ flowchart TD
   - **п. 6.2.2 (+5 б)**: Local-First сохранение транзакций в IndexedDB при потере связи, явный маркер устаревшей геопозиции (`STALE`) и фоновый replay после реконнекта.
 
 #### 3. Геофизика аэродрома и дорожный граф (Geospatial & Logistics Layer)
-- **Назначение**: Пространственно-временное моделирование перрона SVO и полигона ВДНХ с физическими скоростными ограничениями.
+- **Назначение**: Пространственно-временное моделирование перрона Шереметьево (SVO) с физическими скоростными ограничениями.
 - **Компоненты и модули**:
-  - `src/constants/vdnkh.ts`: 6 ключевых объектов (`TERM_MAIN`, `HANGAR_MAIN`, `RUNWAY_MAIN`, `PARK_APRON`, `STORE_1`, `STORE_2`), 10 стоянок ВС (`MS-01` .. `MS-10`).
-  - `src/services/airfieldGraph.ts`, `src/services/dijkstra.ts`: Взвешенный граф (325 ребер), приоритетная очередь `BinaryHeap`, учет скоростей от 5 до 300 км/ч.
+  - `src/constants/svo/uuee.ts`, `src/constants/svo/geo.ts`: терминалы A-F, стоянки и геометрия перрона Шереметьево по официальной схеме АО «МАШ».
+  - `src/services/airfieldGraph.ts`, `src/services/dijkstra.ts`: Взвешенный граф дорог и рулёжек, приоритетная очередь `BinaryHeap`, учет скоростей от 5 до 300 км/ч.
   - `src/services/vehiclePool.ts`: Учет автопарка спецтехники и автовышек (LIFT).
   - `src/services/partsLogistics.ts`: Логистический граф складов ЗИП и доставки комплектующих.
 - **Соответствие критериям ТЗ**:
-  - **Критерий 4 (5 б)**: Полная адаптация полигона ВДНХ (6 объектов, 10 зон обслуживания, геометрия перрона).
+  - **Критерий 4 (5 б)**: Полная адаптация перрона Шереметьево (SVO): 142 стоянки, терминалы, рулёжки, служебные дороги и тоннель.
   - **Критерий 5 (5 б)**: Маршрутизация по графу со строгими скоростями (пешком 4.5–5 км/ч, авто 20 км/ч, тоннель 40 км/ч, ВПП 300 км/ч со спецдопуском `allowRunway: false`).
   - **Критерий 6 (4 б)**: Кусочные маршруты через автопарк и склад ЗИП с фиксированным временем пересадки (+1 мин) и выдачи детали (+2 мин).
   - **Критерий 7 (1 б)**: Ортогональная проекция точки вне дорог (`findNearestNodeOrEdge`, `projectPointToSegment`) с пешеходным соединительным ребром.
@@ -239,7 +239,7 @@ flowchart TD
 - **Компоненты и модули**:
   - `src/engineer/EngineerApp.tsx`, `LineTime`: Адаптивное мобильное PWA-приложение, Android APK (13 МБ) и сменный мессенджер LineTime (таблица `chat_messages`).
   - `server/`, `engine-go/`: Сервер смены (11 таблиц БД, 47 маршрутов API, 3 зависимости, протокол LineProxy) и параллельное Go-ядро (`engine-go/`).
-  - `src/constants/vdnkh.ts` (`findVdnkhZoneContaining`): Высокоточный полигональный геофенсинг стоянок.
+  - `src/services/gpsTracker.ts`, `src/engine/ShiftEngine.ts`: GPS-трекинг инженера и геозона прибытия к стоянке.
   - `src/components/RouteNavigator.tsx`: Визуальный и речевой навигатор (SpeechSynthesis).
 - **Соответствие критериям ТЗ**:
   - **Критерий 10 (5 б)**: Полнофункциональный мобильный UI (прием/отказ наряда, маршрут на карте, чеклист инструмента, статус SLA).
@@ -262,7 +262,7 @@ flowchart TD
 - **Компоненты и модули**:
   - `src/domain/auditLog.ts`, `server/timeline.mjs`: Неизменяемый журнал событий с метками времени `process.hrtime.bigint()` / `toISOString()` с 3 знаками миллисекунд и длительностью расчета назначения (`duration_ms`).
   - `src/services/odsExport.ts`: Генерация структурированных отчетов по ГОСТ Р ИСО/МЭК 26300 (ODS) и CSV с UTF-8 BOM и точкой с запятой по п. 3.2 ТЗ.
-  - `src/components/scenarioList.tsx`: Встроенный раннер 14 контрольных тестов ядра на полигоне SVO/ВДНХ (`npm run report`).
+  - `src/components/scenarioList.tsx`: Встроенный раннер 14 контрольных тестов ядра на перроне SVO (`npm run report`).
 - **Соответствие критериям ТЗ**:
   - **Критерий 1 (3 б)**: Сквозная архитектура с полным описанием стека и связей.
   - **Критерий 2 (3 б)**: 100% подтверждение заявленного функционала 14 контрольными тестами без сбоев.
@@ -275,17 +275,17 @@ flowchart TD
 
 | № Критерия ТЗ | Баллы | Формулировка ТЗ | Модули в репозитории LineOps | Узел диаграммы Mermaid |
 |---|---|---|---|---|
-| **Критерий 1** | 3 | Схема архитектуры разработанного решения | `docs/contest/АРХИТЕКТУРА_СИСТЕМЫ_LINEOPS.md`, `pitch_vdnkh/build.py` | Вся схема (8 слоев) |
+| **Критерий 1** | 3 | Схема архитектуры разработанного решения | `docs/contest/АРХИТЕКТУРА_СИСТЕМЫ_LINEOPS.md`, `docs/contest/architecture.html` | Вся схема (8 слоев) |
 | **Критерий 2** | 3 | Соответствие фактически разработанного функционала заявленному | `src/components/scenarioList.tsx`, `docs/contest/Результаты_контрольных_тестов.md` | `AUD_QA` |
 | **Критерий 3** | 3 | Процесс разработки, CI/CD, QA и авторство кода | `.github/workflows/desktop.yml`, `docs/contest/AI_LOG.md`, `package.json` | `AUD_QA` |
-| **Критерий 4** | 5 | Адаптация решения под полигон ВДНХ (6 объектов, 10 зон) | `src/constants/vdnkh.ts`, `src/services/__tests__/vdnkhRouting.test.ts` | `GEO_VDNKH` |
+| **Критерий 4** | 5 | Адаптация решения под перрон Шереметьево (142 стоянки) | `src/constants/svo/uuee.ts`, `src/services/__tests__/svoGraph.test.ts` | `GEO_SVO` |
 | **Критерий 5** | 5 | Маршрутизация по графу дорог со скоростными режимами | `src/services/airfieldGraph.ts`, `src/services/dijkstra.ts` | `GEO_DIJKSTRA` |
 | **Критерий 6** | 4 | Маршруты через промежуточные точки (склад ЗИП, автопарк) | `src/services/airfieldGraph.ts`, `src/services/partsLogistics.ts` | `GEO_MODULAR` |
 | **Критерий 7** | 1 | Адаптация маршрута для точек за пределами графа | `src/services/airfieldGraph.ts` (`findNearestNodeOrEdge`) | `GEO_PROJ` |
 | **Критерий 8** | 3 | Динамическое обновление маршрута и остаточного ETA | `src/engine/ShiftEngine.ts`, `src/services/navigation.ts` | `GEO_TRACK` |
 | **Критерий 9** | 5 | Применение спецтранспорта и выбор пешком/машина | `src/services/vehiclePool.ts`, `src/services/airfieldGraph.ts` | `GEO_VEH` |
 | **Критерий 10** | 5 | Мобильный интерфейс инженера | `src/engineer/EngineerApp.tsx`, `src/components/EngineerPhone.tsx` | `ENG_PWA` |
-| **Критерий 11** | 5 | Полевые испытания интерфейса и автофиксация прибытия | `src/constants/vdnkh.ts` (`findVdnkhZoneContaining`), `server/host.mjs` | `ENG_GEO` |
+| **Критерий 11** | 5 | Полевые испытания интерфейса и автофиксация прибытия | `src/services/gpsTracker.ts`, `server/host.mjs` | `ENG_GEO` |
 | **Критерий 12** | 5 | Прием данных геопозиции (интерфейс + REST API) | `server/integration/api.mjs`, `server/app.mjs` | `IN_REST`, `ENG_GEO` |
 | **Критерий 13** | 5 | Штатная цепочка передачи заявки (ЦПУ → Диспетчер → Инженер) | `src/core/taskFsm.ts`, `src/components/panel/NewCallTab.tsx` | `FSM_CHAIN` |
 | **Критерий 14** | 5 | Права и полномочия ролей (MEL, AOG, CRS, согласование) | `src/services/melHilService.ts`, `src/core/taskFsm.ts`, `src/core/qualification.ts` | `COMP_FAP128`, `COMP_FAP285`, `FSM_PROTECT` |

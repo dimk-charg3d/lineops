@@ -55,7 +55,7 @@ const RENDER_INTERVAL_MS = 100;
 export function useSimulationEngine(
   customElements: AirportElement[] = [],
   customConnections: AirportConnection[] = [],
-  airfieldMode: AirfieldMode = 'VDNKH',
+  airfieldMode: AirfieldMode = 'SVO',
   remote: RemoteShift | null = null,
   /**
    * С сервером: другой аэропорт — это другая смена (свой код). Вернуть true — переход взят на себя

@@ -323,7 +323,7 @@ var builtinSVOStands = []Stand{
 }
 
 // BuiltinStands returns the airport model stands that are not stored in
-// shift state. VDNKH stands come from CustomElements; SVO uses this table.
+// shift state; SVO uses this table.
 func BuiltinStands(mode string) []Stand {
 	if mode == "SVO" {
 		return builtinSVOStands

@@ -457,14 +457,12 @@ op('POST /api/v1/parts/stock/movements', 'stock movement', [200], async side =>
 op('GET /api/v1/parts/items', 'parts items', [200], async side =>
   rawRequest(side, 'GET', '/api/v1/parts/items', undefined, { auth: 'key' }));
 
-// VDNKH работает в custom-режиме: каталог ЗИП пуст, SET_PARTS_STOCK
-// принимается, но позиция в partsOverview не появляется. Оба сервера обязаны
-// ответить одинаковым unknown_part; успешный путь склада проверяют Go-тесты
-// на SVO. Это единственное ограничение сценария, отмеченное в отчёте.
-op('GET /api/v1/parts/items/{part}', 'part by name (VDNKH has no parts catalog)', [404], async side =>
+// Смена стартует на Шереметьево: каталог ЗИП не пуст, оба сервера отдают
+// позицию склада и привязывают каталожный номер одинаково.
+op('GET /api/v1/parts/items/{part}', 'part by name', [200], async side =>
   rawRequest(side, 'GET', `/api/v1/parts/items/${encodeURIComponent(PARITY_PART)}`, undefined, { auth: 'key' }));
 
-op('PATCH /api/v1/parts/items/{part}', 'bind part number (VDNKH has no parts catalog)', [404], async side =>
+op('PATCH /api/v1/parts/items/{part}', 'bind part number', [200], async side =>
   rawRequest(side, 'PATCH', `/api/v1/parts/items/${encodeURIComponent(PARITY_PART)}`, { partNumber: 'PN-PAR-1' }, { auth: 'key' }));
 
 op('GET /api/v1/parts/deliveries', 'part deliveries', [200], async side =>

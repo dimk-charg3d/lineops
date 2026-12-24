@@ -56,7 +56,7 @@ func TestJournalRoutePayloadsMatchNode(t *testing.T) {
 
 	worker := v1Req(t, h, http.MethodPost, "/api/v1/workers", token, nil, map[string]any{
 		"lastName": "Журналов", "firstName": "Пётр", "middleName": "Сергеевич",
-		"category": "B1", "baseId": "HANGAR_MAIN", "transport": "WALK",
+		"category": "B1", "baseId": "AK_4", "transport": "WALK",
 		"position": "Инженер по ТО ВС",
 	})
 	if worker.Code != http.StatusCreated {

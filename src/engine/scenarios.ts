@@ -469,11 +469,6 @@ export class ScenarioDirector {
     // Чистый лист — только «Сброс»
     if (scenarioId === 'reset') this.host.clearClosures();
 
-    if (this.host.airfieldMode === 'VDNKH' && (scenarioId === 'walkStoreCall' || scenarioId === 'vehicleStoreCall')) {
-      this.host.toast('Сценарии с ЗИП временно отключены для учебного полигона.', 4000);
-      return;
-    }
-
     switch (scenarioId) {
       case 'phoneDemo':
         // Без потока вызовов: один инженер с телефоном проходит путь вызова по шагам, следующий шаг — когда он закончил прошлый

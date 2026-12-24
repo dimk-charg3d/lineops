@@ -763,7 +763,7 @@ export function getCustomPatrolWaypoints(
   const patrolConnections = patrolRoads(connections);
   if (stands.length === 0 || patrolConnections.length === 0) return [];
 
-  // Local base sector: up to 60% distance for wide custom airfields like VDNKH
+  // Local base sector: up to 60% distance for wide custom airfields
   const isCustomAirfield = elements.length > 50 || connections.length > 100 || elements.some(e => e.id === 'TERM_MAIN');
   const maxBaseDist = isCustomAirfield ? 60 : 22;
   const localSectorStands = stands

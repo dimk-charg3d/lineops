@@ -28,7 +28,6 @@ import { CategoryCode, CrewNotification, MccFinding, TaskPriority, Worker, OtoTa
 import { useEngineerScene } from '../hooks/useEngineerScene';
 import { formatSimClock } from '../utils/time';
 import { GpsMapper, GpsProblem, watchGps } from '../services/gpsTracker';
-import { VDNKH_GEO } from '../constants/vdnkh';
 import { CommandQueue, QueuedCommand, withPendingAnswers } from '../services/commandQueue';
 import { LogoMark } from '../components/Logo';
 import { NetSettings } from '../components/NetSettings';
@@ -502,7 +501,6 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
   const meRef = useRef<{ x: number; y: number } | null>(null);
   const gpsWorker = snapshot?.workers.find(w => w.id === session?.workerId);
   meRef.current = gpsWorker ? { x: gpsWorker.x, y: gpsWorker.y } : null;
-  const isVdnkh = (snapshot?.airfield?.mode ?? 'VDNKH') === 'VDNKH';
   const offlineCountRef = useRef(offlineCount);
   offlineCountRef.current = offlineCount;
   const mapperRef = useRef<GpsMapper | null>(null);
@@ -569,9 +567,7 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
       : NaN;
     const sens = Number.isFinite(userSens) && userSens > 0 ? userSens : 1.0;
     if (!mapperRef.current) {
-      mapperRef.current = isVdnkh
-        ? new GpsMapper(VDNKH_GEO.latLonToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100, false, sens, true)
-        : new GpsMapper(undefined, undefined, false, sens, false);
+      mapperRef.current = new GpsMapper(undefined, undefined, sens);
     }
     const mapper = mapperRef.current;
     return watchGps(
@@ -631,16 +627,15 @@ const ServerEngineer: React.FC<{ initial: Session | null }> = ({ initial }) => {
             setOfflineCount(c);
           }).catch(() => {});
         }
-        const polyName = isVdnkh ? 'полигон' : 'перрон';
         const offlineTag = offlineCountRef.current > 0 ? ` · Офлайн-буфер: ${offlineCountRef.current} тчк` : '';
         const sensTag = sens > 1.0 ? ` (×${sens})` : '';
         setGpsState(fix.relative
           ? `GPS${sensTag} · [${fix.x.toFixed(1)}%, ${fix.y.toFixed(1)}%] · ±${Math.round(fix.accuracyM)}м${offlineTag}`
-          : `GPS на полигоне (${polyName}) · ±${Math.round(fix.accuracyM)}м${offlineTag}`);
+          : `GPS на перроне · ±${Math.round(fix.accuracyM)}м${offlineTag}`);
       },
       p => setGpsState(GPS_PROBLEM_TEXT[p])
     );
-  }, [gpsOn, status, isVdnkh, session?.workerId, session?.token, session?.room]);
+  }, [gpsOn, status, session?.workerId, session?.token, session?.room]);
 
   // Синтетическое автодвижение: если инженер выбирает синтетику («ФЕЙК МЕТРИКИ»),
   // он автоматически начинает двигаться по карте к назначенному борту.

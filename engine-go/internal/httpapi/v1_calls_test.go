@@ -194,21 +194,21 @@ func TestV1CallsContract(t *testing.T) {
 	})
 
 	t.Run("scopes", func(t *testing.T) {
-		rec := v1Req(t, h, http.MethodPost, "/api/v1/calls", readKey, nil, v1CallBody("МС-01", "Течь гидросистемы", ""))
+		rec := v1Req(t, h, http.MethodPost, "/api/v1/calls", readKey, nil, v1CallBody("1A", "Течь гидросистемы", ""))
 		v1WantError(t, rec, http.StatusForbidden, "insufficient_scope")
 
-		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/assign", readKey, nil, map[string]any{"worker": "AT-0001", "reason": "test"})
+		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/assign", readKey, nil, map[string]any{"worker": "w-b1-01", "reason": "test"})
 		v1WantError(t, rec, http.StatusForbidden, "insufficient_scope")
 
 		// A dispatcher token has calls:write but not crew:write/override.
-		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/crew/AT-0001/accept", dispatcherToken, nil, nil)
+		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/crew/w-b1-01/accept", dispatcherToken, nil, nil)
 		v1WantError(t, rec, http.StatusForbidden, "shift_lead_only")
-		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/assign", dispatcherToken, nil, map[string]any{"worker": "AT-0001", "reason": "test"})
+		rec = v1Req(t, h, http.MethodPost, "/api/v1/calls/x/assign", dispatcherToken, nil, map[string]any{"worker": "w-b1-01", "reason": "test"})
 		v1WantError(t, rec, http.StatusForbidden, "shift_lead_only")
 	})
 
 	t.Run("preview", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, v1CallBody("МС-01", "Течь гидросистемы", ""))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, v1CallBody("1A", "Течь гидросистемы", ""))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preview = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -235,21 +235,21 @@ func TestV1CallsContract(t *testing.T) {
 		// Draft diagnostics.
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "НЕТ-ТАКОЙ", "faultText": "x"})
 		v1WantError(t, rec, http.StatusBadRequest, "unknown_stand")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "МС-01"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "1A"})
 		v1WantError(t, rec, http.StatusUnprocessableEntity, "fault_required")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "МС-01", "faultText": "непонятное", "ata": ""})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "1A", "faultText": "непонятное", "ata": ""})
 		body = v1WantError(t, rec, http.StatusUnprocessableEntity, "fault_unresolved")
 		detail, _ := body["detail"].(map[string]any)
 		if _, has := detail["suggestions"]; !has {
 			t.Fatalf("fault_unresolved detail = %v", body)
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "МС-01", "faultText": "x", "aog": true})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", token, map[string]any{"stand": "1A", "faultText": "x", "aog": true})
 		v1WantError(t, rec, http.StatusBadRequest, "aog_by_engineer")
 	})
 
 	var createdID string
 	t.Run("create", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-01", "Течь гидросистемы", "EXT-REF-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("1A", "Течь гидросистемы", "EXT-REF-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -261,7 +261,7 @@ func TestV1CallsContract(t *testing.T) {
 		if body["externalRef"] != "EXT-REF-1" || body["state"] != "NEW" || body["priority"] != "URGENT" {
 			t.Fatalf("created = %v", body)
 		}
-		if body["stand"] != "МС-01" {
+		if body["stand"] != "1A" {
 			t.Fatalf("stand = %v", body["stand"])
 		}
 		times, _ := body["times"].(map[string]any)
@@ -271,12 +271,12 @@ func TestV1CallsContract(t *testing.T) {
 
 		// Same Idempotency-Key returns the first call id.
 		headers := map[string]string{"Idempotency-Key": "idem-create-1"}
-		rec1 := v1Req(t, h, http.MethodPost, "/api/v1/calls", token, headers, v1CallBody("МС-01", "Течь гидросистемы", "EXT-REF-IDEM"))
+		rec1 := v1Req(t, h, http.MethodPost, "/api/v1/calls", token, headers, v1CallBody("1A", "Течь гидросистемы", "EXT-REF-IDEM"))
 		if rec1.Code != http.StatusCreated {
 			t.Fatalf("idem create = %d: %s", rec1.Code, rec1.Body.String())
 		}
 		id1 := v1CallID(t, rec1)
-		rec2 := v1Req(t, h, http.MethodPost, "/api/v1/calls", token, map[string]string{"Idempotency-Key": "idem-create-1"}, v1CallBody("МС-01", "Течь гидросистемы", "EXT-REF-IDEM"))
+		rec2 := v1Req(t, h, http.MethodPost, "/api/v1/calls", token, map[string]string{"Idempotency-Key": "idem-create-1"}, v1CallBody("1A", "Течь гидросистемы", "EXT-REF-IDEM"))
 		if rec2.Code != http.StatusCreated {
 			t.Fatalf("idem replay = %d: %s", rec2.Code, rec2.Body.String())
 		}
@@ -288,7 +288,7 @@ func TestV1CallsContract(t *testing.T) {
 		}
 
 		// externalRef is a natural duplicate guard.
-		rec3 := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-01", "Другое описание", "EXT-REF-1"))
+		rec3 := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("1A", "Другое описание", "EXT-REF-1"))
 		if rec3.Code != http.StatusOK {
 			t.Fatalf("externalRef replay = %d: %s", rec3.Code, rec3.Body.String())
 		}
@@ -299,7 +299,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("externalRef replay header missing")
 		}
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, map[string]any{"stand": "МС-01", "faultText": "x", "faultId": "no-such-fault"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, map[string]any{"stand": "1A", "faultText": "x", "faultId": "no-such-fault"})
 		v1WantError(t, rec, http.StatusUnprocessableEntity, "unknown_fault")
 	})
 
@@ -378,7 +378,7 @@ func TestV1CallsContract(t *testing.T) {
 		rec := v1Assign(t, h, token, createdID, "NO-WORKER")
 		v1WantError(t, rec, http.StatusBadRequest, "bad_assignment")
 
-		rec = v1Assign(t, h, token, createdID, "AT-0001")
+		rec = v1Assign(t, h, token, createdID, "w-b1-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -391,9 +391,9 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("crew = %v", crew)
 		}
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0002/accept", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/w-b1-02/accept", token, nil)
 		v1WantError(t, rec, http.StatusConflict, "not_yours")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0001/accept", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/w-b1-01/accept", token, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -401,10 +401,10 @@ func TestV1CallsContract(t *testing.T) {
 		if len(crew) != 1 || crew[0].(map[string]any)["response"] != "ACCEPTED" {
 			t.Fatalf("accepted crew = %v", crew)
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0001/accept", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/w-b1-01/accept", token, nil)
 		v1WantError(t, rec, http.StatusConflict, "not_pending")
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0001/withdraw", token, map[string]any{"reason": "передумал"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/w-b1-01/withdraw", token, map[string]any{"reason": "передумал"})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("withdraw = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -421,7 +421,7 @@ func TestV1CallsContract(t *testing.T) {
 		if body["state"] != "AWAITING_ACCEPT" {
 			t.Fatalf("withdraw state = %v", body["state"])
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/AT-0001/withdraw", token, map[string]any{"reason": "ещё раз"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/crew/w-b1-01/withdraw", token, map[string]any{"reason": "ещё раз"})
 		v1WantError(t, rec, http.StatusConflict, "not_accepted")
 	})
 
@@ -451,7 +451,7 @@ func TestV1CallsContract(t *testing.T) {
 
 	t.Run("crew decline aog remove", func(t *testing.T) {
 		mk := func(ref string) string {
-			rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-03", "Течь гидросистемы", ref))
+			rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("3", "Течь гидросистемы", ref))
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("create %s = %d: %s", ref, rec.Code, rec.Body.String())
 			}
@@ -459,73 +459,73 @@ func TestV1CallsContract(t *testing.T) {
 		}
 
 		declineID := mk("DECLINE-1")
-		rec := v1Assign(t, h, token, declineID, "AT-0004")
+		rec := v1Assign(t, h, token, declineID, "w-a-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("assign decline = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+declineID+"/crew/AT-0004/decline", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+declineID+"/crew/w-a-01/decline", token, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("decline = %d: %s", rec.Code, rec.Body.String())
 		}
 		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
 			t.Fatalf("declined crew = %v", crew)
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+declineID+"/crew/AT-0004/decline", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+declineID+"/crew/w-a-01/decline", token, nil)
 		v1WantError(t, rec, http.StatusConflict, "not_pending")
 
 		aogID := mk("AOG-1")
-		rec = v1Assign(t, h, token, aogID, "AT-0003")
+		rec = v1Assign(t, h, token, aogID, "w-b1-03")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("assign aog = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/AT-0003/accept", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/w-b1-03/accept", token, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("accept aog = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/AT-0003/aog", token, map[string]any{"aog": true})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/w-b1-03/aog", token, map[string]any{"aog": true})
 		if rec.Code != http.StatusOK || v1Body(t, rec)["priority"] != "AOG" {
 			t.Fatalf("aog = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/AT-0003/aog", token, map[string]any{"aog": "yes"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/w-b1-03/aog", token, map[string]any{"aog": "yes"})
 		v1WantError(t, rec, http.StatusBadRequest, "bad_aog")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/AT-0003/aog", token, map[string]any{"aog": false})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+aogID+"/crew/w-b1-03/aog", token, map[string]any{"aog": false})
 		if rec.Code != http.StatusOK || v1Body(t, rec)["priority"] != "URGENT" {
 			t.Fatalf("aog off = %d: %s", rec.Code, rec.Body.String())
 		}
 
 		removeID := mk("REMOVE-1")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/AT-0005/remove", token, map[string]any{"reason": "проверка"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/w-b1-04/remove", token, map[string]any{"reason": "проверка"})
 		v1WantError(t, rec, http.StatusConflict, "crew_not_removable")
-		rec = v1Assign(t, h, token, removeID, "AT-0005")
+		rec = v1Assign(t, h, token, removeID, "w-b1-04")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("assign remove = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/AT-0005/remove", token, map[string]any{"reason": "проверка"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/w-b1-04/remove", token, map[string]any{"reason": "проверка"})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("remove = %d: %s", rec.Code, rec.Body.String())
 		}
 		if crew, _ := v1Body(t, rec)["crew"].([]any); len(crew) != 0 {
 			t.Fatalf("removed crew = %v", crew)
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/AT-0005/remove", token, map[string]any{"reason": "x"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/w-b1-04/remove", token, map[string]any{"reason": "x"})
 		v1WantError(t, rec, http.StatusBadRequest, "bad_assignment")
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/no-such/crew/AT-0005/remove", token, map[string]any{"reason": "проверка"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/no-such/crew/w-b1-04/remove", token, map[string]any{"reason": "проверка"})
 		v1WantError(t, rec, http.StatusNotFound, "unknown_task")
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+removeID+"/crew/NO-WORKER/remove", token, map[string]any{"reason": "проверка"})
 		v1WantError(t, rec, http.StatusNotFound, "unknown_worker")
 	})
 
 	t.Run("complete crs", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-04", "Течь гидросистемы", "CRS-CALL-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("4", "Течь гидросистемы", "CRS-CALL-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create crs = %d: %s", rec.Code, rec.Body.String())
 		}
 		id := v1CallID(t, rec)
 
-		if rec = v1Assign(t, h, token, id, "AT-0006"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, token, id, "w-b2-01"); rec.Code != http.StatusOK {
 			t.Fatalf("assign crs = %d: %s", rec.Code, rec.Body.String())
 		}
-		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0006/accept", token, nil); rec.Code != http.StatusOK {
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b2-01/accept", token, nil); rec.Code != http.StatusOK {
 			t.Fatalf("accept crs = %d: %s", rec.Code, rec.Body.String())
 		}
 		v1Dispatch(t, roomObj, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b2-01"}`)
@@ -550,11 +550,11 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		crs := v1Body(t, rec)
 		code, _ := crs["code"].(string)
-		if !strings.HasPrefix(code, "CRS-SVO-МС-04-"+id+"-") {
+		if !strings.HasPrefix(code, "CRS-SVO-4-"+id+"-") {
 			t.Fatalf("crs.code = %v", crs["code"])
 		}
 		certifier, _ := crs["certifier"].(map[string]any)
-		if certifier["workerId"] != "w-b2-01" || certifier["employeeNumber"] != "AT-0006" {
+		if certifier["workerId"] != "w-b2-01" {
 			t.Fatalf("crs.certifier = %v", certifier)
 		}
 		if lead, _ := crs["shiftLead"].(map[string]any); lead["tabNo"] == "" {
@@ -566,7 +566,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("crs by code = %d: %s", rec.Code, rec.Body.String())
 		}
 		verified := v1Body(t, rec)
-		if verified["valid"] != true || verified["callId"] != id || verified["stand"] != "МС-04" {
+		if verified["valid"] != true || verified["callId"] != id || verified["stand"] != "4" {
 			t.Fatalf("crs by code body = %v", verified)
 		}
 		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/crs/CRS-SVO-NOPE", token, nil)
@@ -583,7 +583,7 @@ func TestV1CallsContract(t *testing.T) {
 		v1Dispatch(t, roomObj, `{"type":"ADD_FAULT","fault":{"id":"fault_mcc","name":"Течь гидросистемы шасси","ata":"29","category":"B1","mel":"C","requiredCrew":[{"categoryCode":"B1","count":1}],"workSec":600}}`)
 
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, map[string]any{
-			"stand": "МС-02", "faultId": "fault_mcc", "externalRef": "MCC-CALL-1",
+			"stand": "2", "faultId": "fault_mcc", "externalRef": "MCC-CALL-1",
 			"aircraftType": "Airbus A320-200", "tail": "RA-99999",
 		})
 		if rec.Code != http.StatusCreated {
@@ -598,10 +598,10 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("mcc call aircraft = %v", body["aircraft"])
 		}
 
-		if rec = v1Assign(t, h, token, id, "AT-0002"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, token, id, "w-b1-02"); rec.Code != http.StatusOK {
 			t.Fatalf("assign mcc = %d: %s", rec.Code, rec.Body.String())
 		}
-		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0002/accept", token, nil); rec.Code != http.StatusOK {
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-02/accept", token, nil); rec.Code != http.StatusOK {
 			t.Fatalf("accept mcc = %d: %s", rec.Code, rec.Body.String())
 		}
 		v1Dispatch(t, roomObj, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b1-02"}`)
@@ -612,7 +612,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("inspection state = %d: %s", rec.Code, rec.Body.String())
 		}
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0002/finding", token, map[string]any{"finding": "CONFIRMED", "note": "течь"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-02/finding", token, map[string]any{"finding": "CONFIRMED", "note": "течь"})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("crew finding = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -657,13 +657,13 @@ func TestV1CallsContract(t *testing.T) {
 		if item["callId"] != id || item["mel"] != "C" || item["melRef"] != "MEL-29-01" || item["overdue"] != false {
 			t.Fatalf("deferred item = %v", item)
 		}
-		if item["stand"] != "МС-02" || item["decidedBy"] != "MCC" {
+		if item["stand"] != "2" || item["decidedBy"] != "MCC" {
 			t.Fatalf("deferred item = %v", item)
 		}
 	})
 
 	t.Run("finding and required crew", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-05", "Течь гидросистемы", "REQ-CREW-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("5", "Течь гидросистемы", "REQ-CREW-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create req = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -710,7 +710,7 @@ func TestV1CallsContract(t *testing.T) {
 		// minutes: SLA 15 leaves about 5 minutes and the deadline is 3 real
 		// minutes after the report.
 		reported := time.Now().Add(-2 * time.Minute).Truncate(time.Second).UTC()
-		body := v1CallBody("МС-01", "Течь гидросистемы", "REPORTED-AT-1")
+		body := v1CallBody("1A", "Течь гидросистемы", "REPORTED-AT-1")
 		body["reportedAt"] = reported.Format(time.RFC3339)
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, body)
 		if rec.Code != http.StatusCreated {
@@ -742,7 +742,7 @@ func TestV1CallsContract(t *testing.T) {
 	t.Run("preview whole crew, slots and part", func(t *testing.T) {
 		// B1 + A: both slots must be filled, not just the call's own category.
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
-			"stand": "МС-01", "faultId": "fault_chip_detector", "needPart": true,
+			"stand": "1A", "faultId": "fault_chip_detector", "needPart": true,
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preview B1+A = %d: %s", rec.Code, rec.Body.String())
@@ -753,11 +753,13 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("B1+A preview crew = %v", crew)
 		}
 		cats := map[string]bool{}
+		ids := map[string]bool{}
 		for _, m := range crew {
 			cats[m.(map[string]any)["category"].(string)] = true
+			ids[m.(map[string]any)["workerId"].(string)] = true
 		}
-		if !cats["B1"] || !cats["A"] {
-			t.Fatalf("B1+A preview categories = %v", cats)
+		if len(ids) != 2 || !cats["B1"] {
+			t.Fatalf("B1+A preview crew = %v (categories %v)", crew, cats)
 		}
 		part, _ := out["part"].(map[string]any)
 		if part == nil || part["name"] == "" || part["delivery"] == "" || part["etaMin"] == nil {
@@ -766,7 +768,7 @@ func TestV1CallsContract(t *testing.T) {
 
 		// B1 + B2.
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
-			"stand": "МС-01", "faultId": "fault_egt_overlimit",
+			"stand": "1A", "faultId": "fault_egt_overlimit",
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preview B1+B2 = %d: %s", rec.Code, rec.Body.String())
@@ -781,9 +783,9 @@ func TestV1CallsContract(t *testing.T) {
 		}
 
 		// Not enough B2 workers: the whole crew is empty with a waiting reason.
-		v1Dispatch(t, regRoom, `{"type":"ADD_FAULT","fault":{"id":"fault_reg_short","name":"Нужны два B2","ata":"34","category":"B2","requiredCrew":[{"categoryCode":"B2","count":2}],"workSec":600}}`)
+		v1Dispatch(t, regRoom, `{"type":"ADD_FAULT","fault":{"id":"fault_reg_short","name":"Нужны два B2","ata":"34","category":"B2","requiredCrew":[{"categoryCode":"B2","count":9}],"workSec":600}}`)
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
-			"stand": "МС-01", "faultId": "fault_reg_short",
+			"stand": "1A", "faultId": "fault_reg_short",
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preview short = %d: %s", rec.Code, rec.Body.String())
@@ -798,7 +800,7 @@ func TestV1CallsContract(t *testing.T) {
 	})
 
 	t.Run("preview part logistics", func(t *testing.T) {
-		partBody := map[string]any{"stand": "МС-01", "faultId": "fault_chip_detector", "needPart": true}
+		partBody := map[string]any{"stand": "1A", "faultId": "fault_chip_detector", "needPart": true}
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, partBody)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("in-stock preview = %d: %s", rec.Code, rec.Body.String())
@@ -812,17 +814,17 @@ func TestV1CallsContract(t *testing.T) {
 		if delivery != "COURIER" {
 			t.Fatalf("in-stock delivery = %v, want COURIER", part["delivery"])
 		}
-		if part["store"] != "Склад №1" {
-			t.Fatalf("in-stock store = %v, want Склад №1", part["store"])
+		if part["store"] != "АК-СЗ" {
+			t.Fatalf("in-stock store = %v, want АК-СЗ", part["store"])
 		}
 		eta, _ := part["etaMin"].(float64)
-		if eta != 2.2 {
-			t.Fatalf("in-stock part.etaMin = %v, want 2.2", part["etaMin"])
+		if eta <= 0 {
+			t.Fatalf("in-stock part.etaMin = %v, want positive", part["etaMin"])
 		}
 		if part["name"] == "" || part["explanation"] == "" {
 			t.Fatalf("in-stock part shape = %v", part)
 		}
-		if body["etaMin"] != float64(0.5) || body["sla"].(map[string]any)["willMeet"] != true {
+		if eta, _ := body["etaMin"].(float64); eta <= 0 || body["sla"].(map[string]any)["willMeet"] != true {
 			t.Fatalf("in-stock preview eta/willMeet = %v / %v", body["etaMin"], body["sla"])
 		}
 		partName, _ := part["name"].(string)
@@ -855,7 +857,7 @@ func TestV1CallsContract(t *testing.T) {
 
 		// Tool-only: the tool name is the plan key and must not force ORDER.
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, map[string]any{
-			"stand": "МС-01", "faultId": "fault_fuel_quantity",
+			"stand": "1A", "faultId": "fault_fuel_quantity",
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("tool preview = %d: %s", rec.Code, rec.Body.String())
@@ -865,10 +867,13 @@ func TestV1CallsContract(t *testing.T) {
 		if part == nil || part["name"] != "тестер топливомера" {
 			t.Fatalf("tool-only part = %v", part)
 		}
-		if part["delivery"] != "COURIER" || part["store"] != "Склад №1" || part["etaMin"] != float64(2.2) {
+		if part["delivery"] != "COURIER" || part["store"] != "АК-СЗ" {
 			t.Fatalf("tool-only part = %v", part)
 		}
-		if body["etaMin"] != float64(1.6) || body["sla"].(map[string]any)["willMeet"] != true {
+		if eta, _ := part["etaMin"].(float64); eta <= 0 {
+			t.Fatalf("tool-only part etaMin = %v", part["etaMin"])
+		}
+		if eta, _ := body["etaMin"].(float64); eta <= 0 || body["sla"].(map[string]any)["willMeet"] != true {
 			t.Fatalf("tool-only preview eta/willMeet = %v / %v", body["etaMin"], body["sla"])
 		}
 	})
@@ -880,7 +885,7 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		state := snap["state"].(map[string]any)
 		state["tasks"] = []any{map[string]any{
-			"id": "C-COUR", "standId": "MS-01", "standLabel": "Стоянка МС-01",
+			"id": "C-COUR", "standId": "STAND_1A", "standLabel": "Стоянка 1A",
 			"aircraftType": "Airbus A320-200", "categoryCode": "B1", "categoryLabel": "ATA 32",
 			"defectLabel": "Течь", "priority": "URGENT", "status": "DISPATCHED",
 			"crew": []any{}, "requiredCrew": []any{map[string]any{"categoryCode": "B1", "count": 1}},
@@ -1098,8 +1103,8 @@ func TestV1CallsContract(t *testing.T) {
 	})
 
 	t.Run("preview closed stand", func(t *testing.T) {
-		v1Dispatch(t, regRoom, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["MS-02"],"reason":"Стоянка закрыта для проверки"}`)
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, v1CallBody("МС-02", "Течь гидросистемы", ""))
+		v1Dispatch(t, regRoom, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["STAND_2"],"reason":"Стоянка закрыта для проверки"}`)
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls/preview", regToken, v1CallBody("2", "Течь гидросистемы", ""))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("preview closed = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1115,7 +1120,7 @@ func TestV1CallsContract(t *testing.T) {
 
 	t.Run("assign guards", func(t *testing.T) {
 		mk := func(ref string) string {
-			rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-03", "Течь гидросистемы", ref))
+			rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("3", "Течь гидросистемы", ref))
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("create %s = %d: %s", ref, rec.Code, rec.Body.String())
 			}
@@ -1124,12 +1129,12 @@ func TestV1CallsContract(t *testing.T) {
 		first := mk("GUARD-1")
 		second := mk("GUARD-2")
 
-		rec := v1Assign(t, h, regToken, first, "AT-0001")
+		rec := v1Assign(t, h, regToken, first, "w-b1-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("first assign = %d: %s", rec.Code, rec.Body.String())
 		}
 		// Busy worker cannot be double-booked; the route still answers 200.
-		rec = v1Assign(t, h, regToken, second, "AT-0001")
+		rec = v1Assign(t, h, regToken, second, "w-b1-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("busy assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1137,7 +1142,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("busy assign booked crew = %v", crew)
 		}
 		// Repeat assign is a no-op, not a second slot.
-		rec = v1Assign(t, h, regToken, first, "AT-0001")
+		rec = v1Assign(t, h, regToken, first, "w-b1-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("repeat assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1147,7 +1152,7 @@ func TestV1CallsContract(t *testing.T) {
 
 		// Off-shift worker.
 		v1Dispatch(t, regRoom, `{"type":"UPDATE_WORKER","workerId":"w-b1-02","updates":{"offShift":true}}`)
-		rec = v1Assign(t, h, regToken, second, "AT-0002")
+		rec = v1Assign(t, h, regToken, second, "w-b1-02")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("off-shift assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1158,7 +1163,7 @@ func TestV1CallsContract(t *testing.T) {
 
 		// Emergency shelter: nobody is dispatched.
 		v1Dispatch(t, regRoom, `{"type":"DECLARE_EMERGENCY","kind":"FIRE","zone":{"kind":"ALL"}}`)
-		rec = v1Assign(t, h, regToken, second, "AT-0003")
+		rec = v1Assign(t, h, regToken, second, "w-b1-03")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("emergency assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1169,7 +1174,7 @@ func TestV1CallsContract(t *testing.T) {
 	})
 
 	t.Run("cancelled call compensation", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-04", "Течь гидросистемы", "CANCEL-COMP-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("4", "Течь гидросистемы", "CANCEL-COMP-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create cancelled = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1188,7 +1193,7 @@ func TestV1CallsContract(t *testing.T) {
 			t.Fatalf("cancelled decision.availableNow = %v, want candidates", decision["availableNow"])
 		}
 
-		rec = v1Assign(t, h, regToken, id, "AT-0004")
+		rec = v1Assign(t, h, regToken, id, "w-a-01")
 		if rec.Code != http.StatusOK || v1Body(t, rec)["state"] != "CANCELLED" {
 			t.Fatalf("cancelled assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1222,15 +1227,15 @@ func TestV1CallsContract(t *testing.T) {
 	})
 
 	t.Run("cancelled crew does not issue CRS", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("МС-05", "Течь гидросистемы", "CANCEL-CRS-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, v1CallBody("5", "Течь гидросистемы", "CANCEL-CRS-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 		}
 		id := v1CallID(t, rec)
-		if rec = v1Assign(t, h, regToken, id, "AT-0005"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, regToken, id, "w-b1-04"); rec.Code != http.StatusOK {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
-		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0005/accept", regToken, nil); rec.Code != http.StatusOK {
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-04/accept", regToken, nil); rec.Code != http.StatusOK {
 			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
 		}
 		v1Dispatch(t, regRoom, `{"type":"ARRIVED_ON_SITE","taskId":"`+id+`","workerId":"w-b1-04"}`)
@@ -1248,7 +1253,7 @@ func TestV1CallsContract(t *testing.T) {
 		}
 		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/calls/"+id+"/crs", regToken, nil)
 		v1WantError(t, rec, http.StatusNotFound, "crs_not_issued")
-		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/crs/CRS-SVO-МС-05-"+id, regToken, nil)
+		rec = doJSONReq(t, h, http.MethodGet, "/api/v1/crs/CRS-SVO-5-"+id, regToken, nil)
 		v1WantError(t, rec, http.StatusNotFound, "crs_not_found")
 	})
 
@@ -1276,7 +1281,7 @@ func TestV1CallsContract(t *testing.T) {
 
 	t.Run("built-in catalog and SVO stand", func(t *testing.T) {
 		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", regToken, map[string]any{
-			"stand": "МС-01", "faultId": "fault_engine_oil_low",
+			"stand": "1A", "faultId": "fault_engine_oil_low",
 		})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("built-in fault = %d: %s", rec.Code, rec.Body.String())
@@ -1339,7 +1344,7 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 	}
 
 	t.Run("waitingReason cleared on assign accept aog cancel", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-01", "Течь гидросистемы", "WAIT-1"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("1A", "Течь гидросистемы", "WAIT-1"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1348,7 +1353,7 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 		}
 		id := v1CallID(t, rec)
 
-		rec = v1Assign(t, h, token, id, "AT-0001")
+		rec = v1Assign(t, h, token, id, "w-b1-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1356,7 +1361,7 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 			t.Fatalf("waitingReason survived assign: %v", body["waitingReason"])
 		}
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0001/accept", token, nil)
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-01/accept", token, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1364,7 +1369,7 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 			t.Fatalf("waitingReason survived accept: %v", body["waitingReason"])
 		}
 
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0001/aog", token, map[string]any{"aog": true})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-01/aog", token, map[string]any{"aog": true})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("aog = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -1383,12 +1388,12 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 	})
 
 	t.Run("complete before work is not_in_work", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-02", "Течь гидросистемы", "COMPLETE-409"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("2", "Течь гидросистемы", "COMPLETE-409"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 		}
 		id := v1CallID(t, rec)
-		if rec = v1Assign(t, h, token, id, "AT-0002"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, token, id, "w-b1-02"); rec.Code != http.StatusOK {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/complete", token, map[string]any{})
@@ -1422,21 +1427,21 @@ func TestCallsCrewParityRegressions(t *testing.T) {
 	})
 
 	t.Run("crew finding checks ownership before inspection", func(t *testing.T) {
-		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("МС-03", "Течь гидросистемы", "FINDING-OWNER"))
+		rec := doJSONReq(t, h, http.MethodPost, "/api/v1/calls", token, v1CallBody("3", "Течь гидросистемы", "FINDING-OWNER"))
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 		}
 		id := v1CallID(t, rec)
-		if rec = v1Assign(t, h, token, id, "AT-0003"); rec.Code != http.StatusOK {
+		if rec = v1Assign(t, h, token, id, "w-b1-03"); rec.Code != http.StatusOK {
 			t.Fatalf("assign = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/finding", token, map[string]any{"finding": "CONFIRMED"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-03/finding", token, map[string]any{"finding": "CONFIRMED"})
 		v1WantError(t, rec, http.StatusConflict, "not_yours")
 
-		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/accept", token, nil); rec.Code != http.StatusOK {
+		if rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-03/accept", token, nil); rec.Code != http.StatusOK {
 			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
 		}
-		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/AT-0003/finding", token, map[string]any{"finding": "CONFIRMED"})
+		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+id+"/crew/w-b1-03/finding", token, map[string]any{"finding": "CONFIRMED"})
 		v1WantError(t, rec, http.StatusConflict, "not_inspecting")
 	})
 

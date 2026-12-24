@@ -35,12 +35,12 @@ func TestClosureQueuesClosedStandReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	dispatchJSON(t, eng, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-CLOSED-STAND","standId":"MS-01","standLabel":"Стоянка МС-01","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`)
+	dispatchJSON(t, eng, `{"type":"CREATE_CALL","auto":true,"task":{"id":"T-CLOSED-STAND","standId":"STAND_1A","standLabel":"Стоянка 1A","aircraftType":"Airbus A320","categoryCode":"B1","priority":"URGENT"}}`)
 	if task := taskByID(t, eng.State(), "T-CLOSED-STAND"); task.Status != "QUEUED" || task.WaitingReason != "" {
 		t.Fatalf("initial task = %+v", task)
 	}
 
-	dispatchJSON(t, eng, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["MS-01"],"label":"Стоянка МС-01","reason":"Паритетная проверка"}`)
+	dispatchJSON(t, eng, `{"type":"ADD_CLOSURE","kind":"STAND","targets":["STAND_1A"],"label":"Стоянка 1A","reason":"Паритетная проверка"}`)
 	want := "Стоянка закрыта: Паритетная проверка. Бригада будет назначена после открытия."
 	task := taskByID(t, eng.State(), "T-CLOSED-STAND")
 	if task.WaitingReason != want {
@@ -62,7 +62,7 @@ func TestClosureReconcileClearsNoRoute(t *testing.T) {
 	// A queued call flagged noRoute with a block reason: Node's drainQueue
 	// clears the flag and that reason on the next closure change, even when
 	// the change belongs to another stand.
-	eng, err := engine.Restore([]byte(`{"v":1,"state":{"simClockSec":1000,"simSpeed":1,"closures":[],
+	eng, err := engine.Restore([]byte(`{"v":1,"state":{"airfieldMode":"CUSTOM","simClockSec":1000,"simSpeed":1,"closures":[],
 		"workers":[],
 		"customElements":[{"id":"MS-01","kind":"STAND","label":"МС-01","x":40,"y":40},{"id":"MS-02","kind":"STAND","label":"МС-02","x":45,"y":45}],
 		"tasks":[{"id":"T-NO-ROUTE","standId":"MS-02","standLabel":"Стоянка МС-02","status":"QUEUED","priority":"URGENT","crew":[],
@@ -86,7 +86,7 @@ func TestClosureReconcileClearsNoRoute(t *testing.T) {
 }
 
 func TestClosureExpiryReconcilesQueue(t *testing.T) {
-	eng, err := engine.Restore([]byte(`{"v":1,"state":{"simClockSec":1000,"simSpeed":1,"closures":[],
+	eng, err := engine.Restore([]byte(`{"v":1,"state":{"airfieldMode":"CUSTOM","simClockSec":1000,"simSpeed":1,"closures":[],
 		"workers":[],
 		"customElements":[{"id":"MS-01","kind":"STAND","label":"МС-01","x":40,"y":40},{"id":"MS-02","kind":"STAND","label":"МС-02","x":45,"y":45}],
 		"tasks":[

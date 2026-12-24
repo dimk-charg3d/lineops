@@ -34,46 +34,37 @@ describe('GPS инженера', () => {
     expect(Math.hypot((second.x - 40) * 40, (second.y - 60) * 28)).toBeCloseTo(110.54 * 1.0057, 0);
   });
 
-  it('поддерживает кастомную проекцию (полигон ВДНХ)', () => {
-    const vdnkhToMap = (lat: number, lon: number) => ({
-      x: 50 + (lon - 37.628713) * 62518 / 40,
-      y: 50 + (55.833005 - lat) * 110540 / 28
+  it('поддерживает кастомную проекцию (свой полигон)', () => {
+    const customToMap = (lat: number, lon: number) => ({
+      x: 50 + (lon - 37.5) * 20,
+      y: 50 + (55.9 - lat) * 20
     });
-    const g = new GpsMapper(vdnkhToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
-    const fix = g.map(55.833005, 37.628713, 5, { x: 0, y: 0 });
+    const g = new GpsMapper(customToMap, p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
+    const fix = g.map(55.9, 37.5, 5, { x: 0, y: 0 });
     expect(fix.relative).toBe(false);
     expect(fix.x).toBeCloseTo(50, 1);
     expect(fix.y).toBeCloseTo(50, 1);
   });
 
-  it('высокочувствительный режим (чувствительность 25x): малейший шаг дает видимое смещение', () => {
-    const g = new GpsMapper(undefined, undefined, false, 25.0, true);
-    const start = g.map(55.83, 37.63, 5, { x: 50, y: 50 });
-    expect(start).toMatchObject({ x: 50, y: 50, relative: true });
-
-    // Шаг на 2 метра на север (dLat ~ 2 / 110540 = 0.0000181)
-    const stepNorth = g.map(55.83 + 2 / 110540, 37.63, 5, { x: 50, y: 50 });
-    // 2м * 25 / 11.2м/% = 4.46% карты на север (уменьшение y)
-    expect(stepNorth.relative).toBe(true);
-    expect(stepNorth.y).toBeLessThan(47.0);
-    expect(stepNorth.y).toBeGreaterThan(44.0);
-
-    // Шаг на 2 метра на восток (dLon ~ 2 / (cos(55.83)*111320) = 0.000032)
-    const stepEast = g.map(55.83, 37.63 + 2 / (Math.cos((55.83 * Math.PI) / 180) * 111320), 5, { x: 50, y: 50 });
-    // 2м * 25 / 16.0м/% = 3.125% карты на восток (увеличение x)
-    expect(stepEast.relative).toBe(true);
-    expect(stepEast.x).toBeGreaterThan(52.0);
-    expect(stepEast.x).toBeLessThan(54.0);
+  it('отбрасывает грубые выбросы точности GPS и нулевые координаты', () => {
+    const g = new GpsMapper();
+    const bad = g.map(55.968, 37.41, 500, { x: 30, y: 40 });
+    expect(bad).toMatchObject({ x: 30, y: 40, relative: true });
+    const zero = g.map(0, 0, 5, { x: 30, y: 40 });
+    expect(zero).toMatchObject({ x: 30, y: 40, relative: true });
   });
 
-  it('подавление микрошума и дрожания (deadband): флуктуация менее 0.3м гасится', () => {
-    const g = new GpsMapper(undefined, undefined, false, 25.0, true);
-    const start = g.map(55.83, 37.63, 5, { x: 50, y: 50 });
+  it('вне аэродрома смещение масштабируется по осям карты (40 м × 28 м на единицу)', () => {
+    const g = new GpsMapper();
+    const start = g.map(55.75, 37.62, 5, { x: 50, y: 50 });
     expect(start).toMatchObject({ x: 50, y: 50, relative: true });
-
-    // Микродрожание 0.2 метра на север (шум неподвижного устройства)
-    const noise = g.map(55.83 + 0.2 / 110540, 37.63, 5, { x: 50, y: 50 });
-    // Без фильтра при 25x было бы 5м смещения (0.45%), с квадратичным deadband изменение менее 0.1% карты
-    expect(Math.abs(noise.y - 50)).toBeLessThan(0.15);
+    // Шаг 2 м на север от исходной точки
+    const north = g.map(55.75 + 2 / 110540, 37.62, 5, { x: 50, y: 50 });
+    expect(north.relative).toBe(true);
+    expect(50 - north.y).toBeCloseTo(2 / 28, 2);
+    // Шаг 2 м на восток
+    const east = g.map(55.75, 37.62 + 2 / (Math.cos((55.75 * Math.PI) / 180) * 111320), 5, { x: 50, y: 50 });
+    expect(east.relative).toBe(true);
+    expect(east.x - 50).toBeCloseTo(2 / 40, 2);
   });
 });

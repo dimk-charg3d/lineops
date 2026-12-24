@@ -917,7 +917,7 @@ func (d *deps) v1WorkerPositionFix(room *hub.Room, workerID string, p map[string
 	if badAt {
 		return "bad_position"
 	}
-	if hasAt && !allowStale && st.AirfieldMode != "VDNKH" && d.Now().UnixMilli()-atMs > 5*60*1000 {
+	if hasAt && !allowStale && d.Now().UnixMilli()-atMs > 5*60*1000 {
 		return "stale_fix"
 	}
 	fixAt := d.Now().UnixMilli()
@@ -934,11 +934,7 @@ func (d *deps) v1WorkerPositionFix(room *hub.Room, workerID string, p map[string
 		}
 		dtSec := math.Max(0.1, float64(fixAt-prev.AtMs)/1000.0)
 		if dtSec < 300 {
-			sx, sy := 40.0, 28.0
-			if st.AirfieldMode == "VDNKH" {
-				sx, sy = 22.0, 15.4
-			}
-			distM := math.Hypot((x-prev.X)*sx, (y-prev.Y)*sy)
+			distM := math.Hypot((x-prev.X)*40.0, (y-prev.Y)*28.0)
 			// Node's host positionFix has no 10 m floor (the engine floor is for
 			// phone/WebSocket fixes only).
 			if distM/dtSec > 60.0 {
@@ -2204,9 +2200,6 @@ func v1MapPoint(st engine.State, p map[string]any) (float64, float64, bool) {
 func v1WorkersGeoToMap(st engine.State, lat, lon float64) (float64, float64, bool) {
 	var x, y float64
 	switch st.AirfieldMode {
-	case "VDNKH":
-		p := engine.LatLonToVDNKHMap(lat, lon)
-		x, y = p.X, p.Y
 	case "SVO":
 		x, y = v1SVOGeoToMap(lat, lon)
 	default:
