@@ -355,15 +355,15 @@ D.slide('tint', 'преимущества решения', 'алгоритм', I
     'Заявки и свободные сотрудники образуют матрицу; алгоритм Куна — Манкреса назначает сразу всю очередь. Стоимость лексикографическая: усталость не перевешивает время. Цифры матрицы — схема для пояснения.'))
 
 # 09 сложные случаи
-CLEAR = [3.3, 2.2, 4.5, 2.5, 4.7, 6.9]; SNOW = [4.5, 2.9, 6.5, 3.2, 6.9, 10.4]; ST6 = ['130', '146', '18', '40', '102A', '95']
+CLEAR = [2.5, 2.1, 3.7, 1.7, 3.9, 6.0]; SNOW = [3.7, 2.9, 5.7, 2.3, 6.1, 9.6]; ST6 = ['130', '146', '18', '40', '102A', '95']
 def crew():
-    rows = [('Кузнецов В. П.', 'B1', 3.7), ('Попов Е. В.', 'B1', 3.7), ('Александров Б.', 'A', 3.7)]
+    rows = [('Кузнецов В. П.', 'B1', 2.9), ('Попов Е. В.', 'B1', 2.9), ('Александров Б.', 'A', 2.9)]
     x0, sc, o = 1050, 52, ''
     for i, (n, q, t) in enumerate(rows):
         y = 724 + i * 60
         o += T(700, y + 4, n, 26) + P(q, 'pa' if q == 'B1' else 'pw', 22, 960, y + 5)
         o += f'<div class="a" style="left:{x0}px;top:{y}px;width:{t*sc:.0f}px;height:42px;background:{ACC if q=="B1" else "#ECECF2"};color:#0A0A10;font-size:24px;line-height:42px;text-align:center">{ru(t)}</div>'
-    xe = x0 + 3.7 * sc
+    xe = x0 + 2.9 * sc
     o += f'<div class="a" style="left:{xe:.0f}px;top:714px;width:3px;height:178px;background:#ECECF2"></div>'
     return o
 def snow():
@@ -391,7 +391,7 @@ D.slide('deep', 'результат проекта', 'сложные случа�
 {P('ясно', 'pw', 28, 1300, 330)}{P('снег', 'pa', 28, 1300, 385)}{T(1400, 387, '×1,3–1,5', 36)}
 {T(1300, 445, 'все 6 вызовов ≤ 15 мин', 28, cls='mut')}
 {snow()}
-{GB('Сценарии 6, 4 и 7: AOG получает дефицитного специалиста; бригада ATA 72 с ETA 3,7 мин по последнему прибывшему (интуитивно 7,3); снегопад замедляет пешего до 3,5 км/ч и машину до 12.')}
+{GB('Сценарии 6, 4 и 7: AOG получает дефицитного специалиста; бригада ATA 72 с ETA 2,9 мин по последнему прибывшему (интуитивно 7,3); снегопад замедляет пешего до 3,5 км/ч и машину до 12.')}
 """)
 
 # 10 продукт
@@ -401,7 +401,7 @@ D.slide('night', 'результат проекта', 'система в дей�
 {T(1080, 150, 'Предупреждает, если никто<br>не успевает ' + A('за 15 минут'), 40, extra='line-height:1.25;text-align:right;width:700px')}
 {P('Граф дорог SVO', 'pw', 52, 140, 520)}{P('Допуски по типу ВС', 'pw', 52, 140, 620)}{P('Деталь со склада ЗИП', 'pw', 52, 140, 720)}{P('Закрытия на смене', 'pw', 52, 140, 820)}
 {P('Приложение инженера', 'pa', 52, 1010, 540)}{P('Бот в Telegram', 'pa', 52, 1300, 640)}{P('LineOps Copilot', 'pa', 52, 1080, 740)}{P('Тревога AOG', 'pa', 52, 1400, 840)}
-{SRC('Приложение, уникальный алгоритм, бот. Плюс конструктор своего аэропорта и API для внешних систем', 985)}
+{SRC('142 стоянки SVO (713 вершин, 803 ребра) · 149 позиций каталога (76 с MEL) · 179 фраз LineOps Copilot · конструктор аэропорта и API', 985)}
 """)
 
 # 11 проверка
@@ -434,9 +434,9 @@ D.slide('paper', 'польза и ценность', 'контрольные т�
 """ + journal() + f"""
 {T(1230, 120, 'число автотестов с 10.09', 24)}
 """ + growth_chart() + f"""
-{T(1230, 540, str(TESTS_N), 96, cls='w')}{T(1230, 650, 'авто' + TESTS_W, 24)}
-{T(1500, 540, f'{len(SCEN)}/{len(SCEN)}', 96, cls='w')}{T(1500, 650, 'сценариев', 24)}
-{P(f'≤ {math.ceil(MAXMS / 10) * 10:.0f} мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
+{T(1230, 555, '143+207', 64, cls='w')}{T(1230, 650, 'Vitest + Go', 22)}
+{T(1585, 555, f'{len(SCEN)}/{len(SCEN)}', 72, cls='w')}{T(1585, 650, 'сценариев', 22)}
+{P(f'{ru(MAXMS)} мс', 'pa', 64, 1230, 730)}{T(1230, 815, 'расчёт, очередь 200 заявок<br>регламент &lt; 10 с', 22, extra='line-height:1.3')}
 {GB('npm run report: сценарии на реальном ядре computeDispatchPlan, seed 20260930. Рост числа тестов — по коммитам: vitest на каждой версии.')}
 """)
 
@@ -566,11 +566,11 @@ D.slide('tint', 'приложение', 'стек и архитектура', f"
 {BOX(140, 170, 470, 210, 'диспетчерская', ['React 19 · TypeScript', 'Vite · Tailwind CSS', 'карта: Canvas 2D'])}
 {BOX(140, 410, 470, 170, 'приложение инженера', ['PWA, работает офлайн', 'вызов · маршрут · «Принял»'])}
 {BOX(140, 610, 470, 170, 'бот в Telegram', ['вызов с маршрутом', 'тревога AOG, пульт'])}
-{BOX(730, 170, 470, 610, 'сервер смены', ['Node 22 · зависимости: ws, pg, resvg', 'ShiftEngine: часы, граф, назначение, уведомления', '<b>SQLite / PostgreSQL</b> — журнал, а не таблицы сущностей:', 'commands · decisions · snapshots · events', 'снимок смены каждые 10 с', 'права проверяет сервер'], 'pa')}
-{BOX(1320, 170, 460, 610, 'ядро · чистый TS', ['computeDispatchPlan', 'венгерский алгоритм', 'Дейкстра по графу SVO', 'допуски: категория, тип ВС, срок', 'эскалация · готовность перрона', 'без React и побочных эффектов: тот же код в браузере и на сервере'], 'pk')}
+{BOX(730, 170, 470, 610, 'сервер смены', ['Node 22 (3 завис.: ws, pg, resvg)', 'engine-go/ (Go-ядро и сервер)', 'ShiftEngine: часы, граф, назначение', '<b>SQLite / PostgreSQL (11 таблиц)</b>:', 'commands · decisions · snapshots · events', 'снимок смены каждые 10 с · права на сервере'], 'pa')}
+{BOX(1320, 170, 460, 610, 'ядро · TS + Go', ['computeDispatchPlan · венгерский алгоритм', 'Дейкстра: SVO 142 ст. (713/803)', 'допуски: категория, тип ВС, срок', '149 позиций каталога (76 с MEL)', '179 фраз LineOps Copilot', 'единый алгоритм в браузере и на сервере'], 'pk')}
 {ARROWS(['M610 270 H730', 'M610 495 H730', 'M610 695 H730', 'M1200 475 H1320'], INK)}
 {T(618, 236, 'WS', 22, cls='mut')}{T(618, 460, 'WS', 22, cls='mut')}{T(618, 660, 'WS', 22, cls='mut')}
-{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P(f'{TESTS_N} {TESTS_W} · Vitest', 'pa', 26, 640, 830)}{P(f'≈{ru(round(TS_LOC / 1000, 1))} тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
+{P('Docker', 'pk', 26, 140, 830)}{P('CI → GHCR', 'pk', 26, 300, 830)}{P('nginx', 'pk', 26, 500, 830)}{P('143 Vitest + 207 Go', 'pa', 26, 640, 830)}{P(f'≈{ru(round(TS_LOC / 1000, 1))} тыс. строк TS', 'pa', 26, 990, 830)}{P(f'{COMMITS} коммитов с {FIRST[8:]}.{FIRST[5:7]}', 'po', 26, 1310, 830)}
 {GB('Одно ядро в двух местах: без сервера смена идёт во вкладке (демо), с сервером он единственный источник истины. Граница: восстановление — с последнего снимка, до 10 с движения теряется.')}
 """, no='A1')
 
@@ -702,28 +702,29 @@ open(_p, 'w', encoding='utf8').write('<section class="s '.join(_parts).replace('
 shutil.copytree(os.path.join(HERE, 'assets'), os.path.join(OUT, 'assets'), dirs_exist_ok=True)
 
 # ---------- те же 15 слайдов в приложении: режим «Презентация» (src/pitch) ----------
-_h = open(_p, encoding='utf8').read()
-_css = re.search(r'<style>(.*?)</style>', _h, re.S).group(1)
-_secs = ['<section class="s ' + x for x in _h.split('</head>', 1)[1].split('<section class="s ')[1:]][:15]
-_secs[-1] = _secs[-1].split('</section>')[0] + '</section>'
-_tests = next(i for i, x in enumerate(_secs) if 'контрольные тесты' in x)
-# Пустой терминал поверх журнала: его заполняет живой прогон в приложении
-_secs[_tests] = _secs[_tests].replace('</section>', '<div class="term" id="live-term" style="display:none;left:120px;top:110px;width:1680px;z-index:5;font-size:27px"></div></section>')
-_body = '\n'.join(_secs)
-_pub = os.path.join(REPO, 'public/pitch')
-shutil.rmtree(os.path.join(_pub, 'assets'), ignore_errors=True); os.makedirs(os.path.join(_pub, 'assets'))
-for _f in sorted(set(re.findall(r'src="assets/([^"]+)"', _body))): shutil.copy(os.path.join(HERE, 'assets', _f), os.path.join(_pub, 'assets', _f))
-for _f in ('cyrillic.woff2', 'latin.woff2'): shutil.copy(os.path.join(OUT, 'fonts/martian', _f), os.path.join(_pub, 'fonts/martian', _f))
-_css = _css.replace('url(fonts/martian/', 'url(@@BASE@@pitch/fonts/martian/').replace('html,body{background:#000}', 'html,body{background:#000;overflow:hidden}')
-assert 'overflow:hidden' in _css
-_css += '.term{position:absolute;background:#0A0A10;color:#ECECF2;line-height:1.5;padding:26px 34px;white-space:pre;border:2px solid #8B9CFF;box-sizing:border-box}.term .ok{color:#8B9CFF}.term .dim{color:rgba(236,236,242,.5)}'
-_body = _body.replace('src="assets/', 'src="@@BASE@@pitch/assets/')
-open(os.path.join(REPO, 'src/pitch/slides.generated.ts'), 'w', encoding='utf8').write(
-    '// Сгенерировано docs/presentation_xi/build/build.py — не править руками.\n'
-    '// Те же 15 слайдов, что в LineOps_XI_15_v2.pdf, для режима «Презентация» в приложении.\n'
-    f'export const PITCH_CSS = {json.dumps(_css, ensure_ascii=False)};\n'
-    f'export const PITCH_BODY = {json.dumps(_body, ensure_ascii=False)};\n'
-    f'export const PITCH_COUNT = {len(_secs)};\n'
-    '/** Номер слайда с контрольными тестами (с 0): на нём доступен живой прогон */\n'
-    f'export const PITCH_TESTS_SLIDE = {_tests};\n')
-print('для приложения:', len(_secs), 'слайдов, тесты на', _tests + 1)
+if os.environ.get('SYNC_APP_PITCH') == '1':
+    _h = open(_p, encoding='utf8').read()
+    _css = re.search(r'<style>(.*?)</style>', _h, re.S).group(1)
+    _secs = ['<section class="s ' + x for x in _h.split('</head>', 1)[1].split('<section class="s ')[1:]][:15]
+    _secs[-1] = _secs[-1].split('</section>')[0] + '</section>'
+    _tests = next(i for i, x in enumerate(_secs) if 'контрольные тесты' in x)
+    # Пустой терминал поверх журнала: его заполняет живой прогон в приложении
+    _secs[_tests] = _secs[_tests].replace('</section>', '<div class="term" id="live-term" style="display:none;left:120px;top:110px;width:1680px;z-index:5;font-size:27px"></div></section>')
+    _body = '\n'.join(_secs)
+    _pub = os.path.join(REPO, 'public/pitch')
+    shutil.rmtree(os.path.join(_pub, 'assets'), ignore_errors=True); os.makedirs(os.path.join(_pub, 'assets'))
+    for _f in sorted(set(re.findall(r'src="assets/([^"]+)"', _body))): shutil.copy(os.path.join(HERE, 'assets', _f), os.path.join(_pub, 'assets', _f))
+    for _f in ('cyrillic.woff2', 'latin.woff2'): shutil.copy(os.path.join(OUT, 'fonts/martian', _f), os.path.join(_pub, 'fonts/martian', _f))
+    _css = _css.replace('url(fonts/martian/', 'url(@@BASE@@pitch/fonts/martian/').replace('html,body{background:#000}', 'html,body{background:#000;overflow:hidden}')
+    assert 'overflow:hidden' in _css
+    _css += '.term{position:absolute;background:#0A0A10;color:#ECECF2;line-height:1.5;padding:26px 34px;white-space:pre;border:2px solid #8B9CFF;box-sizing:border-box}.term .ok{color:#8B9CFF}.term .dim{color:rgba(236,236,242,.5)}'
+    _body = _body.replace('src="assets/', 'src="@@BASE@@pitch/assets/')
+    open(os.path.join(REPO, 'src/pitch/slides.generated.ts'), 'w', encoding='utf8').write(
+        '// Сгенерировано docs/presentation_xi/build/build.py — не править руками.\n'
+        '// Те же 15 слайдов, что в LineOps_XI_15_v2.pdf, для режима «Презентация» в приложении.\n'
+        f'export const PITCH_CSS = {json.dumps(_css, ensure_ascii=False)};\n'
+        f'export const PITCH_BODY = {json.dumps(_body, ensure_ascii=False)};\n'
+        f'export const PITCH_COUNT = {len(_secs)};\n'
+        '/** Номер слайда с контрольными тестами (с 0): на нём доступен живой прогон */\n'
+        f'export const PITCH_TESTS_SLIDE = {_tests};\n')
+    print('для приложения:', len(_secs), 'слайдов, тесты на', _tests + 1)

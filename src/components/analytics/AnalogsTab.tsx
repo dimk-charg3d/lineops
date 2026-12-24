@@ -1,4 +1,4 @@
-/** Аналоги: сравнение по функциям задания */
+/** Сравнение подходов к диспетчеризации по функциям задания */
 import React from 'react';
 import { ANALOGS } from './analogs';
 import type { AnalyticsModel } from './model';
@@ -7,12 +7,12 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
   const { selectedAnalogId, setSelectedAnalogId, selectedAnalog } = m;
   return (
       /* ================================================================= */
-      /* TAB 4: MARKET ANALOGS MATRIX                                      */
+      /* TAB 4: DISPATCH APPROACHES MATRIX                                */
       /* ================================================================= */
       <>
         <div className="space-y-2">
           <label className="text-xs font-bold uppercase tracking-wider text-gray-400">
-            Выберите класс решения для сравнения:
+            Выберите класс подхода или системы для сравнения:
           </label>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
             {ANALOGS.map(analog => {
@@ -77,7 +77,7 @@ export function AnalogsTab({ m }: { m: AnalyticsModel }) {
 
         <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <div className="flex justify-between items-center text-xs font-bold uppercase text-gray-400">
-            <span>Матрица возможностей аналогов</span>
+            <span>Матрица возможностей по классам решений</span>
             <span className="text-[color:var(--text-2)]">Без неподтверждённых KPI</span>
           </div>
 

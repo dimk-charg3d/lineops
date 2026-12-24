@@ -101,7 +101,7 @@ export const IntegrationModal: React.FC<{ isOpen: boolean; room?: string; onClos
         </div>
 
         <div className="text-[12.5px]" style={{ color: 'var(--text-2)' }}>
-          LineOps предоставляет открытый REST API v1, Server-Sent Events и вебхуки для связи с внешними системами (Купол, AMOS, АС КПДиОД). Поддерживается авторизация по API-ключам и режим открытого доступа (Sandbox).
+          LineOps предоставляет открытый REST API v1, Server-Sent Events и вебхуки для связи с внешними системами (Купол, MRO-платформы, АС КПДиОД). Поддерживается авторизация по API-ключам и режим открытого доступа (Sandbox).
         </div>
 
         <div className="p-3 rounded border border-[var(--border-subtle)] bg-[var(--surface-2)] flex flex-wrap items-center justify-between gap-2.5">

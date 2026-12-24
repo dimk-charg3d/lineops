@@ -1,4 +1,4 @@
-/** Аналоги на рынке и в практике: что умеют, источники, сильные и слабые стороны */
+/** Классы подходов и систем диспетчеризации: возможности, источники, сильные и слабые стороны */
 import React from 'react';
 import { DispatchStat } from '../../types';
 import { Cpu, Compass, Layers, GitMerge, Clock3 } from 'lucide-react';
@@ -30,8 +30,8 @@ export interface AnalogInfo {
 export const ANALOGS: AnalogInfo[] = [
   {
     id: 'MANUAL_DISPATCH',
-    title: 'Ручная диспетчеризация (рация / журнал)',
-    shortTitle: 'Ручной процесс',
+    title: 'Ручная диспетчеризация по рации (журнал / звонки)',
+    shortTitle: 'Ручная по рации',
     icon: <Cpu className="w-5 h-5 text-emerald-400" />,
     tagline: 'Звонок или сообщение диспетчеру и ручное назначение сотрудника',
     route: 'Обычно не рассчитывается автоматически',
@@ -53,8 +53,8 @@ export const ANALOGS: AnalogInfo[] = [
   },
   {
     id: 'NEAREST_ENGINEER',
-    title: 'Ближайший свободный инженер (Greedy Baseline)',
-    shortTitle: 'Ближайший',
+    title: 'Жадное правило ближайшего (Greedy Baseline)',
+    shortTitle: 'Ближайший (Greedy)',
     icon: <GitMerge className="w-5 h-5 text-sky-400" />,
     tagline: 'Простой автоматический baseline без глобального планирования',
     route: 'Прямая или локальная оценка расстояния',
@@ -63,7 +63,7 @@ export const ANALOGS: AnalogInfo[] = [
     sla: 'Проверяется постфактум',
     source: 'Типовые эвристические модули диспетчеризации',
     features: { workOrders: 'PARTIAL', qualification: 'YES', liveLocation: 'PARTIAL', roadRouting: 'NO', workload: 'PARTIAL', sla: 'PARTIAL' },
-    description: 'Типовой локальный аналог: система выбирает ближайшего подходящего сотрудника для одного вызова, не оптимизируя одновременно очередь и ресурсы.',
+    description: 'Типовая локальная эвристика: система выбирает ближайшего подходящего сотрудника для одного вызова, не оптимизируя одновременно очередь и ресурсы.',
     pros: [
       'Простая реализация',
       'Быстро работает на единичном изолированном вызове'
@@ -75,15 +75,15 @@ export const ANALOGS: AnalogInfo[] = [
   },
   {
     id: 'ERP_EAM',
-    title: 'ERP/EAM-система ТОиР (SAP EAM, IBM Maximo)',
-    shortTitle: 'ERP / EAM',
+    title: 'Тяжёлые универсальные EAM/MRO-системы',
+    shortTitle: 'EAM / MRO',
     icon: <Clock3 className="w-5 h-5 text-purple-400" />,
     tagline: 'Управление заявками, ресурсами, регламентами и историей ТО',
     route: 'Зависит от внешней интеграции с GIS аэропорта',
     qualification: 'Поддерживается через справочники персонала',
     workload: 'Поддерживается через статусы нарядов',
     sla: 'Настраивается правилами предприятия',
-    source: 'SAP Asset Management: sap.com / IBM Maximo',
+    source: 'Типовая функциональность корпоративных ERP/EAM- и MRO-платформ',
     features: { workOrders: 'YES', qualification: 'PARTIAL', liveLocation: 'PARTIAL', roadRouting: 'UNKNOWN', workload: 'YES', sla: 'YES' },
     description: 'Класс корпоративных систем управления техническим обслуживанием. Сильная сторона — единый контур заявок и истории работ, но оперативная маршрутизация по дорожному графу в реальном времени отсутствует.',
     pros: [
@@ -97,17 +97,17 @@ export const ANALOGS: AnalogInfo[] = [
   },
   {
     id: 'AIRPORT_OPERATIONS',
-    title: 'Airport Operations Management (SITA Airport Ops)',
-    shortTitle: 'Airport Ops',
+    title: 'Общеаэропортовые операционные системы (AODB / RMS)',
+    shortTitle: 'AODB / RMS',
     icon: <Compass className="w-5 h-5 text-amber-400" />,
     tagline: 'Оперативное управление ресурсами и событиями аэропорта',
     route: 'Использует GIS/карту перрона',
     qualification: 'Базовый учет специальностей',
     workload: 'Учитывается в общеаэропортовом контуре',
     sla: 'Контролируется через KPI оборота рейсов',
-    source: 'SITA Airport Operations: sita.aero/solutions/',
+    source: 'Типовая функциональность общеаэропортовых операционных контуров',
     features: { workOrders: 'PARTIAL', qualification: 'UNKNOWN', liveLocation: 'PARTIAL', roadRouting: 'PARTIAL', workload: 'YES', sla: 'YES' },
-    description: 'Широкий класс систем управления аэропортом: перрон, гейты, спецтехника и багаж. LineOps сфокусирован на узкой высококритичной задаче ОТО ВС и легко подключается к SITA.',
+    description: 'Широкий класс систем управления аэропортом: перрон, гейты, спецтехника и багаж. LineOps сфокусирован на узкой высококритичной задаче ОТО ВС и легко подключается к внешнему контуру через REST API и вебхуки.',
     pros: [
       'Широкий контекст общеаэропортовой деятельности',
       'Хорошая интеграция с телеметрией ВС'

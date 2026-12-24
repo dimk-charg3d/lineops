@@ -53,7 +53,7 @@
 
 ### 2.2. Офлайн-файл `LineOps.html`
 
-Один HTML-файл (около 3.3 МБ): скрипты, стили, шрифты и картинки встроены. Скачайте https://charg3d.ru/lineops/LineOps.html (правая кнопка → «Сохранить как») или возьмите из облачной папки, затем откройте двойным кликом. Интернет после этого не нужен.
+Один HTML-файл (8,0 МБ): скрипты, стили, шрифты и картинки встроены. Скачайте https://charg3d.ru/lineops/LineOps.html (правая кнопка → «Сохранить как») или возьмите из облачной папки, затем откройте двойным кликом. Интернет после этого не нужен.
 
 Работает всё, что работает в браузере: карта, назначение, 11 сценариев, контрольные тесты, сравнение стратегий, экономика, свой полигон, презентация, телефон инженера и приложение инженера во второй вкладке того же файла. Не работает то, чему нужен сервер: вход по паролю, журнал на сервере, бот в Telegram, телефоны в локальной сети. Загрузка аэропорта по коду ИКАО требует интернета, встроенный пример UUEE работает и без него.
 
@@ -301,7 +301,7 @@ npm run build:offline                             # офлайн-файл dist-o
 
 ![Аналоги](../img/manual/17_analogs.png)
 
-Те же расчёты в командной строке: `npm test` (автотесты: 1264 теста в 143 тестовых файлах Vitest, а также 205 Go-тестов) и `npm run report` (протокол [Результаты_контрольных_тестов.md](../contest/Результаты_контрольных_тестов.md)).
+Те же расчёты в командной строке: `npm test` (автотесты: 1264 теста в 143 тестовых файлах Vitest — 120 в `src` и 23 в `server`, а также 207 Go-тестов в `engine-go/`) и `npm run report` (протокол [Результаты_контрольных_тестов.md](../contest/Результаты_контрольных_тестов.md)).
 
 ## 10. Свой полигон и аэропорт по коду ИКАО
 
@@ -408,10 +408,8 @@ npm run build:offline                             # офлайн-файл dist-o
 
 Аналоги
 
-13. INFORM GroundStar: история внедрения flydubai (данные поставщика). https://www.inform-software.com/en/success-stories/flydubai
-14. Swiss-AS. AMOSmobile/EXEC. https://amosng.swiss-as.com/amosmobileexec
-14а. ComNews, 31.08.2026: Аэрофлот вводит в промышленную эксплуатацию ИС ПЛГ и ТОиР «Купол». https://www.comnews.ru/digital-economy/content/247149/2026-08-31/2026-w36/1012/aeroflot-vvodit-promyshlennuyu-ekspluataciyu-informacionnuyu-sistemu-plg-i-toir-kupol
-14б. CDC: АС КПДиОД для перронного персонала Шереметьево. https://cdc.ru/clients/aeroflot-rossiyskie-avialinii/
+13. ComNews, 31.08.2026: Аэрофлот вводит в промышленную эксплуатацию ИС ПЛГ и ТОиР «Купол». https://www.comnews.ru/digital-economy/content/247149/2026-08-31/2026-w36/1012/aeroflot-vvodit-promyshlennuyu-ekspluataciyu-informacionnuyu-sistemu-plg-i-toir-kupol
+14. CDC: АС КПДиОД для перронного персонала Шереметьево. https://cdc.ru/clients/aeroflot-rossiyskie-avialinii/
 15. Koornneef H., Verhagen W., Curran R. A Web-Based Decision Support System for Aircraft Dispatch and Maintenance // Aerospace. 2021. Vol. 8, № 6. 154. https://openaccess.city.ac.uk/id/eprint/31790/
 
 Данные

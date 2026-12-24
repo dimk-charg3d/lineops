@@ -28,7 +28,7 @@ flowchart TD
 
     subgraph COPILOT_AI["2. Интеллектуальный анализатор и NLP (AI & Preprocessing)"]
         COP_NORM["LineOps Copilot: Нормализатор<br/>Очистка сленга, исправление опечаток<br/>[Крит. 18]"]
-        COP_ATA["Классификатор ATA iSpec 2200<br/>29 глав, 149+ дефектов, роли B1/B2/A<br/>[Крит. 18]"]
+        COP_ATA["Классификатор ATA iSpec 2200<br/>29 глав, 149 дефектов (36 AOG, 90 URGENT, 23 ROUTINE, 76 MEL)<br/>[Крит. 18]"]
         COP_ANOMALY["Детектор аномалий процесса (п. 6.2.1)<br/>Отклонение > 50м, простой > 3 мин<br/>[Крит. 6.2.1]"]
         COP_OFFLINE["Local-First буфер телеметрии<br/>IndexedDB + флаг STALE при потере GPS<br/>[Крит. 6.2.2]"]
     end
@@ -185,7 +185,8 @@ flowchart TD
 #### 2. Интеллектуальный анализатор и NLP (AI & Preprocessing Layer)
 - **Назначение**: Семантический разбор замечаний экипажа, привязка к главам ATA, валидация технологических аномалий и локальное кэширование.
 - **Компоненты и модули**:
-  - `src/core/qualification.ts`, `src/constants/faultCatalog.ts`: База знаний ATA iSpec 2200 (29 глав, 149 типовых отказов).
+  - `src/core/qualification.ts`, `src/constants/faultCatalog.ts`: База знаний ATA iSpec 2200 (29 глав, 149 типовых отказов: 36 AOG, 90 URGENT, 23 ROUTINE, 76 с допуском по MEL).
+  - `src/services/__tests__/voiceCorpus.ts`: Корпус из 179 голосовых фраз LineOps Copilot.
   - `src/services/dispatcherAlerts.ts`: Алгоритм `detectDispatcherAlerts` выявления аномалий процесса (п. 6.2.1).
   - `src/services/gpsOfflineStore.ts`: Хранилище IndexedDB Local-First с отслеживанием устаревания GPS (`STALE`).
 - **Соответствие критериям ТЗ**:
@@ -236,7 +237,8 @@ flowchart TD
 #### 6. Мобильный контур инженера (Engineer Edge PWA)
 - **Назначение**: Предоставление полевому персоналу на перроне автономного рабочего места с навигацией и фиксацией факта работ.
 - **Компоненты и модули**:
-  - `src/engineer/EngineerApp.tsx`: Адаптивное мобильное PWA-приложение.
+  - `src/engineer/EngineerApp.tsx`, `LineTime`: Адаптивное мобильное PWA-приложение, Android APK (13 МБ) и сменный мессенджер LineTime (таблица `chat_messages`).
+  - `server/`, `engine-go/`: Сервер смены (11 таблиц БД, 47 маршрутов API, 3 зависимости, протокол LineProxy) и параллельное Go-ядро (`engine-go/`).
   - `src/constants/vdnkh.ts` (`findVdnkhZoneContaining`): Высокоточный полигональный геофенсинг стоянок.
   - `src/components/RouteNavigator.tsx`: Визуальный и речевой навигатор (SpeechSynthesis).
 - **Соответствие критериям ТЗ**:
@@ -264,7 +266,7 @@ flowchart TD
 - **Соответствие критериям ТЗ**:
   - **Критерий 1 (3 б)**: Сквозная архитектура с полным описанием стека и связей.
   - **Критерий 2 (3 б)**: 100% подтверждение заявленного функционала 14 контрольными тестами без сбоев.
-  - **Критерий 3 (3 б)**: CI/CD пайплайн (GitHub Actions, 1100+ тестов Vitest, Playwright E2E) и прозрачный журнал AI/Human авторства (`AI_LOG.md`).
+  - **Критерий 3 (3 б)**: CI/CD пайплайн (GitHub Actions, 143 файла Vitest — 120 в `src` и 23 в `server`, 207 Go-тестов в `engine-go/`, Playwright E2E) и прозрачный журнал AI/Human авторства (`AI_LOG.md`).
   - **Критерий 22 (5 б)**: Журнал аудита с точностью до мс, фиксация времени расчета каждого назначения (`candidate_selection_computed`), экспорт в CSV/ODS по стандарту.
 
 ---

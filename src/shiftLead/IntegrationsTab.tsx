@@ -1,7 +1,7 @@
 /**
  * Линейный пульт управления / Интеграции:
  * 1. Управление режимом доступа (API-ключи vs Открытый доступ Sandbox).
- * 2. Выпуск и ротация API-ключей внешних систем (ЦУП, ТОиР, AMOS, склады).
+ * 2. Выпуск и ротация API-ключей внешних систем (ЦУП, ТОиР, MRO-платформы, склады).
  * 3. Полный каталог и документация REST API /api/v1 с cURL-примерами и схемами.
  * 4. Вебхуки с HMAC SHA-256 подписью и Server-Sent Events лента событий.
  */
@@ -1718,7 +1718,7 @@ export const IntegrationsTab: React.FC<{ session: Session }> = ({ session }) => 
                 </label>
                 <input
                   className="ui-input w-full text-[12.5px]"
-                  placeholder="Например: ЦУП Аэрофлот, AMOS ТОиР, Склад Север"
+                  placeholder="Например: ЦУП Аэрофлот, MRO ТОиР, Склад Север"
                   value={name}
                   onChange={e => setName(e.target.value)}
                 />

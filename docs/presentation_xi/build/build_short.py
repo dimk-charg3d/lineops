@@ -126,12 +126,12 @@ a1 = ''.join(BOX(140, 190 + i * 150, 380, 124, t, [M_(s)], 'pa' if i < 2 else 'p
 api = ''.join(f'<div style="display:flex;align-items:baseline;gap:12px;margin-top:10px"><span style="width:58px">{P(m, "pa" if m != "GET" else "pw", 16)}</span>'
               f'<span style="font-size:20px;width:190px">{p}</span><span class="mut" style="font-size:17px">{d}</span></div>' for m, p, d in KEY_API)
 a1 += (f'<div class="a" style="left:640px;top:190px;width:470px;height:574px;border:2px solid rgba(236,236,242,.75);background:rgba(7,8,13,.94);padding:16px 20px">'
-       f'{P("сервер смены", "pw", 26)}<div class="mut" style="font-size:18px;margin-top:8px">Node · права проверяет сервер</div>'
+       f'{P("сервер смены", "pw", 26)}<div class="mut" style="font-size:18px;margin-top:8px">Node 22 + engine-go (Go-ядро и сервер) · права проверяет сервер</div>'
        f'<div class="mut" style="font-size:16px;margin-top:22px;letter-spacing:.12em;text-transform:uppercase">главные API · всего {len(ROUTES_API)}</div>{api}<div class="mut" style="position:absolute;left:20px;right:20px;bottom:18px;font-size:17px;line-height:1.5">пульс WebSocket 15 с · лимиты запросов<br>логи JSON со сквозным requestId</div></div>')
-a1 += BOX(1230, 190, 550, 250, 'ядро назначения', ['допуск → маршрут → вся очередь сразу', M_('тот же код в браузере и на сервере')], 'pa', acc=True)
-a1 += T(1250, 350, P('canServe', 'pw', 18) + ' ' + P('Дейкстра', 'pw', 18) + ' ' + P('венгерский', 'pa', 18), 18) + T(1250, 396, M_(f'матрица {len(MT_)} × {len(MW_)} — {ru(MX_["calcMs"])} мс') if 'MT_' in globals() else M_('очередь 200 заявок — до 60 мс'), 18)
-a1 += BOX(1230, 490, 260, 274, 'журнал', [f'{len(TABLES)} таблиц', M_('каждая команда и решение')])
-a1 += BOX(1520, 490, 260, 274, 'данные', ['граф дорог SVO', M_('OpenStreetMap, допуски, погода')])
+a1 += BOX(1230, 190, 550, 250, 'ядро назначения', ['допуск → маршрут → вся очередь сразу', M_('TS + Go (engine-go): единый алгоритм')], 'pa', acc=True)
+a1 += T(1250, 350, P('canServe', 'pw', 18) + ' ' + P('Дейкстра', 'pw', 18) + ' ' + P('венгерский', 'pa', 18), 18) + T(1250, 396, M_(f'матрица {len(MT_)} × {len(MW_)} — {ru(MX_["calcMs"])} мс') if 'MT_' in globals() else M_('очередь 200 заявок — 128,5 мс'), 18)
+a1 += BOX(1230, 490, 260, 274, 'журнал', [f'{len(TABLES)} таблиц БД', M_('каждая команда и решение')])
+a1 += BOX(1520, 490, 260, 274, 'данные', ['SVO: 142 ст. (713/803)', M_('149 дефектов (76 MEL)'), M_('179 фраз Copilot')])
 # связи
 a1 += ARROWS(['M526 252 H632', 'M632 402 H534', 'M526 552 H632', 'M526 702 H632', 'M1116 300 H1222', 'M1360 446 V482', 'M1650 482 V446'], FG_N)
 # путь реального вызова: номера на стрелках
@@ -148,7 +148,7 @@ D.slide('night', 'архитектура', 'как устроен LineOps', BLUE
 <div class="a" style="left:140px;top:800px;width:1100px">{story}</div>
 {T(1300, 806, M_('путь ①–④ — настоящий прогон сервера'), 17)}
 {P(f'{LOC_TOTAL // 1000} тыс.', 'pa', 40, 1300, 846)}{T(1300, 908, M_('строк кода'), 18)}
-{P(str(TEST_N), 'pw', 40, 1500, 846)}{T(1500, 908, M_('автотестов'), 18)}
+{P('143+207', 'pw', 40, 1490, 846)}{T(1490, 908, M_('Vitest файлов + Go-тестов'), 18)}
 {P(str(len(SERVER_DEPS)), 'po', 40, 1690, 846)}{T(1690, 908, M_('зависимости'), 18)}
 """)
 

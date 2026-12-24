@@ -8,7 +8,7 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
   const { dispatchStats, onRunBenchmark, cmp, sessionSlaPct, maxPlanMs } = m;
   return (
       /* ================================================================= */
-      /* TAB 2: BEFORE / AFTER & SUPERIORITY OVER ANALOGS                  */
+      /* TAB 2: BEFORE / AFTER & ARCHITECTURAL DIFFERENCES                */
       /* ================================================================= */
       <div className="space-y-5">
         {/* Action Toolbar to trigger real benchmark */}
@@ -154,32 +154,32 @@ export function BeforeAfterTab({ m }: { m: AnalyticsModel }) {
           </div>
         </div>
 
-        {/* Why LineOps is Architecturally Superior to Analogs */}
+        {/* Architectural Differences by Approach */}
         <div className="py-3 dark:border-[#1e2a3a] space-y-3 border-t border-[color:var(--border)]">
           <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            Почему LineOps превосходит существующие аналоги рынка?
+            За счёт чего LineOps выигрывает у базовых подходов?
           </h3>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
-              <div className="font-bold text-sky-400">1. Против SAP / Maximo</div>
+              <div className="font-bold text-sky-400">1. Против тяжёлых EAM/MRO-систем</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
-                Тяжелые ERP ведут учет нарядов, но <b>не имеют карты перрона в реальном времени</b> и не умеют рассчитывать физический ETA инженера по графу дорог с учетом тоннелей SVO.
+                Универсальные ERP/EAM- и MRO-платформы ведут учёт нарядов, но <b>не имеют карты перрона в реальном времени</b> и не рассчитывают физический ETA инженера по графу дорог с учётом тоннелей SVO.
               </p>
             </div>
 
             <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
-              <div className="font-bold text-purple-400">2. Против SITA Airport Ops</div>
+              <div className="font-bold text-purple-400">2. Против общеаэропортовых систем</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
-                SITA решает общеаэропортовые задачи (стойки, гейты), но <b>не оптимизирует сложные квалификационные составы</b> линейного ТО по ATA Spec 100 и категории B1/B2/A.
+                Общеаэропортовые контуры решают задачи перрона и гейтов в целом, но <b>не оптимизируют сложные квалификационные составы</b> линейного ТО по ATA Spec 100 и категории B1/B2/A.
               </p>
             </div>
 
             <div className="py-3 space-y-1.5 border-t border-[color:var(--border)]">
-              <div className="font-bold text-emerald-400">3. Против Greedy систем</div>
+              <div className="font-bold text-emerald-400">3. Против жадного правила ближайшего</div>
               <p className="text-gray-400 leading-relaxed text-[11px]">
-                Локально-жадные алгоритмы захватывают первого попавшегося сотрудника. LineOps <b>решает глобальную матрицу назначений</b>, предотвращая кадровый коллапс.
+                Локально-жадные алгоритмы захватывают первого попавшегося сотрудника. LineOps <b>решает глобальную матрицу назначений</b>, предотвращая дефицит редких допусков.
               </p>
             </div>
           </div>

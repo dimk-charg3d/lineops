@@ -414,7 +414,7 @@
       <g class="card-group" onclick="inspectNode('copilot_ata')" transform="translate(560, 280)">
         <rect width="460" height="95" class="card-bg"/>
         <text x="20" y="32" class="card-title">Классификатор ATA iSpec 2200</text>
-        <text x="20" y="54" class="card-sub">29 глав ATA, 149+ категорий дефектов, роли B1/B2/A</text>
+        <text x="20" y="54" class="card-sub">29 глав ATA, 149 категорий дефектов (36 AOG, 90 URGENT, 23 ROUTINE)</text>
         <text x="20" y="72" class="card-sub">Автоматическое определение требуемого ЗИП и техники</text>
         <rect x="365" y="15" width="80" height="22" class="crit-badge-bg"/>
         <text x="375" y="30" class="crit-badge-text">КРИТ. 18</text>
@@ -710,7 +710,7 @@
       <g class="card-group" onclick="inspectNode('aud_qa')" transform="translate(1620, 1335)">
         <rect width="460" height="90" class="card-bg"/>
         <text x="16" y="28" class="card-title">Система автоматической верификации (QA)</text>
-        <text x="16" y="50" class="card-sub">14 контрольных тестов ядра, Vitest, E2E проверки</text>
+        <text x="16" y="50" class="card-sub">14 контрольных сценариев, 143 файла Vitest, 207 Go-тестов</text>
         <text x="16" y="70" class="card-sub">100% покрытие FSM переходов, Кун-Манкреса и SLA</text>
         <rect x="370" y="12" width="75" height="20" class="crit-badge-bg"/>
         <text x="376" y="26" class="crit-badge-text">КРИТ. 2, 3</text>
@@ -810,7 +810,7 @@
       badges: ['КРИТ. 18', 'ATA 2200'],
       desc: 'Модуль сопоставления дефектов с 29 главами международного стандарта ATA iSpec 2200 (ATA 21 Кондиционирование, ATA 24 Электросистема, ATA 32 Шасси, ATA 70+ Двигатели). Автоматически определяет категорию квалификации (B1/B2/A), требуемый ЗИП и состав бригады.',
       files: ['src/constants/defectTypes.ts', 'src/constants/faultCatalog.ts', 'src/services/ataClassifier.ts'],
-      contest: 'Критерий 18 (Авиационная специфика: распределение 149+ неисправностей по главам ATA и допускам).'
+      contest: 'Критерий 18 (Авиационная специфика: распределение 149 неисправностей по 29 главам ATA, 76 с MEL и допускам).'
     },
     copilot_anomaly: {
       title: 'Детектор аномалий процесса (п. 6.2.1)',
@@ -934,7 +934,7 @@
     eng_pwa: {
       title: 'Интерфейс инженера PWA / Android',
       badges: ['КРИТ. 10', 'КРИТ. 12', 'MOBILE PWA'],
-      desc: 'Адаптивное приложение инженера перрона. Отображает маршрут, номер стоянки, тип ВС, перечень необходимых инструментов, кнопку подтверждения принятия наряда и смену статусов.',
+      desc: 'Адаптивное приложение инженера перрона (PWA и Android APK 13 МБ). Отображает маршрут, номер стоянки, тип ВС, перечень инструментов, сменный мессенджер LineTime, кнопку принятия наряда и смену статусов.',
       files: ['src/engineer/EngineerApp.tsx', 'src/components/EngineerFeed.tsx'],
       contest: 'Критерий 10 и 12 (Мобильный наряд инженера с автономной работой).'
     },
@@ -1004,8 +1004,8 @@
     aud_qa: {
       title: 'Система автоматической верификации (QA)',
       badges: ['КРИТ. 2', 'КРИТ. 3', 'TEST SUITE'],
-      desc: 'Набор из 14 специализированных автоматических тестов Vitest, проверяющих соблюдение нормативов SLA 15 мин, алгоритм Кун-Манкреса, статусы FSM и генерацию документов.',
-      files: ['src/engine/__tests__/', 'src/services/__tests__/'],
+      desc: 'Набор из 14 контрольных сценариев ядра, 143 тестовых файлов Vitest (120 в src + 23 в server) и 207 Go-тестов в engine-go/, проверяющих соблюдение SLA 15 мин, алгоритм Кун-Манкреса, протокол LineProxy, статусы FSM и генерацию документов.',
+      files: ['src/engine/__tests__/', 'src/services/__tests__/', 'engine-go/', 'server/'],
       contest: 'Критерии 2 и 3 (Автоматизированное тестирование и воспроизводимость результатов).'
     }
   };
