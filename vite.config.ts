@@ -58,6 +58,9 @@ export default defineConfig({
   },
   // Тесты только из этого репозитория: вспомогательные worktree (.claude/) не подхватываются
   test: {
-    exclude: ['**/node_modules/**', '**/dist/**', '.claude/**']
+    exclude: ['**/node_modules/**', '**/dist/**', '.claude/**'],
+    // Часть сценариев форматирует время через toLocaleTimeString и зависит от пояса машины.
+    // Фиксируем пояс разработчика (МСК), чтобы golden-фикстуры совпадали и в UTC-раннерах CI.
+    env: { TZ: 'Europe/Moscow' }
   }
 });
