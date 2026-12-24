@@ -91,11 +91,23 @@ const productionFiles = [
   'Dockerfile',
   'docker-compose.yml',
   'deploy/docker-compose.prod.yml',
+  'deploy/deploy-legacy.sh',
+  'scripts/test-local-messenger.mjs',
 ];
 for (const file of productionFiles) {
   check(`${file}: runs node server/index.mjs`, !runsNodeServer(read(file)));
 }
 check('.github/workflows/images.yml: builds a Node server image', !runsNodeServer(workflow));
+
+// npm run server / dev:server должны запускать Go-сервер, а не Node-оракул
+const pkg = JSON.parse(read('package.json'));
+for (const name of ['server', 'dev:server']) {
+  const cmd = (pkg.scripts && pkg.scripts[name]) || '';
+  check(`package.json: scripts.${name} is missing`, cmd.length > 0);
+  check(`package.json: scripts.${name} runs node server/index.mjs`, !runsNodeServer(cmd), cmd);
+  check(`package.json: scripts.${name} starts scripts/serve-go.sh`, cmd.includes('scripts/serve-go.sh'), cmd);
+}
+check('scripts/serve-go.sh exists', read('scripts/serve-go.sh').includes('lineops-server'));
 
 // --- Dockerfile api stage: Go binary, version args and a health probe -------
 const dockerfile = read('Dockerfile');

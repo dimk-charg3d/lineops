@@ -107,6 +107,7 @@ jobs:
           cache-dependency-path: engine-go/go.sum
       - run: npm ci --no-audit --no-fund
       - run: npm ci --prefix server --no-audit --no-fund
+      - run: node scripts/contract/check-ci.mjs
       - run: npm run build:engine
       - run: node scripts/contract/differential.mjs
 
