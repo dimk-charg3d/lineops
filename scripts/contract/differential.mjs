@@ -883,7 +883,7 @@ async function main() {
     throw new Error('server/build/engine.mjs отсутствует: выполните npm run build:engine для Node-оракула');
   }
 
-  const goBin = join(WORK, 'lineops-server');
+  const goBin = join(WORK, process.platform === 'win32' ? 'lineops-server.exe' : 'lineops-server');
   const build = spawnSync('go', ['build', '-o', goBin, './cmd/lineops-server'], { cwd: ENGINE_GO, stdio: 'inherit' });
   if (build.status !== 0) throw new Error('go build ./cmd/lineops-server failed');
 
