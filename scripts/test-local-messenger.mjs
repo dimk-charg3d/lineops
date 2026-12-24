@@ -300,9 +300,9 @@ async function main() {
 
   let spawnedServer = null;
   if (!apiUrl) {
-    // If not running, spawn server/index.mjs
-    console.log(`${c.yellow}${sym.bullet} Local server not responding, auto-spawning server/index.mjs on 8787...${c.reset}`);
-    spawnedServer = spawn(process.execPath, ['server/index.mjs'], {
+    // If not running, spawn the Go server (engine-go/cmd/lineops-server)
+    console.log(`${c.yellow}${sym.bullet} Local server not responding, auto-spawning Go server on 8787...${c.reset}`);
+    spawnedServer = spawn('bash', ['scripts/serve-go.sh'], {
       cwd: process.cwd(),
       env: {
         ...process.env,
