@@ -16,7 +16,7 @@ RUN npm ci --no-audit --no-fund
 # поэтому ядро и сервер идут раньше тестов и сборки сайта (с выкачиванием аэропортов)
 
 # ── сборка Go-бинарника сервера ───────────────────────────────────────────────
-FROM golang:1.26-alpine AS go-build
+FROM golang:1.27-alpine AS go-build
 WORKDIR /src
 COPY engine-go/go.mod engine-go/go.sum ./
 RUN go mod download
@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lineops-server ./c
 
 # ── сервер: единый Go-бинарник (HTTP + WS + engine + SQLite/Postgres + TG) ──
 # docker build --target api -t lineops-api .
-FROM alpine:3.21 AS api
+FROM alpine:3.25 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
