@@ -1352,6 +1352,11 @@ func (d *deps) v1ShiftAnomalies(code string, st engine.State) []v1Anomaly {
 	for _, p := range st.Phantoms {
 		standOf[p.ID] = p
 	}
+	for _, s := range engine.BuiltinStands(st.AirfieldMode) {
+		if _, exists := standOf[s.ID]; !exists {
+			standOf[s.ID] = s
+		}
+	}
 	vehicleFree := map[string]float64{}
 	for _, p := range st.VehiclePool {
 		if p.KindsCapacity != nil {
@@ -2089,6 +2094,13 @@ type v1TimelineRow struct {
 // an actor filter over every kind, newest first, decision→command→event on a
 // timestamp tie, then id desc.
 func (d *deps) v1JournalMerge(code string, limit int, since int64, kinds map[string]bool, actor string) []v1TimelineRow {
+	return d.v1JournalMergeOpts(code, limit, since, kinds, actor, false)
+}
+
+// v1JournalMergeOpts is mergeTimeline() with an explicit operator-IP policy:
+// the integration API always redacts (keepIP=false), while the legacy desk
+// timeline keeps IPs for the chief auditor only.
+func (d *deps) v1JournalMergeOpts(code string, limit int, since int64, kinds map[string]bool, actor string, keepIP bool) []v1TimelineRow {
 	rows := make([]v1TimelineRow, 0)
 	if d.Store == nil {
 		return rows
@@ -2164,9 +2176,9 @@ func (d *deps) v1JournalMerge(code string, limit int, since int64, kinds map[str
 			if len(ev.Data) > 0 {
 				_ = json.Unmarshal(ev.Data, &payload)
 			}
-			// Node's integration journal has no viewer, so canSeeIp is false
-			// and redactEvents drops the operator IP (app.mjs:749-751,767).
-			if payload != nil {
+			// Integration journals have no viewer and legacy desk journals only
+			// keep operator IP for the chief auditor (app.mjs:749-751,767).
+			if payload != nil && !keepIP {
 				delete(payload, "ip")
 			}
 			var data map[string]any

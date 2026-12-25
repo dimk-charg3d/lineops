@@ -67,10 +67,15 @@ ROOM="$(jq -r .room "$TMP/register.json")"
 [ -n "$TOKEN" ] && [ "$TOKEN" != null ] && [ -n "$ROOM" ] && [ "$ROOM" != null ]
 echo "login: room=$ROOM role=$(jq -r .role "$TMP/register.json")"
 
-curl -fsS -m 5 -X POST "$BASE/api/rooms" -H 'Content-Type: application/json' \
-  -H "Authorization: Bearer $TOKEN" -d '{}' >"$TMP/rooms.json"
-echo "rooms: code=$(jq -r .room "$TMP/rooms.json")"
-[ "$(jq -r .room "$TMP/rooms.json")" = "$ROOM" ]
+# Закрытый сервер: open-stand вход /api/rooms запрещён, а доступ к своей смене отдаёт /api/shift/access
+ROOMS_CODE="$(curl -sS -m 5 -o "$TMP/rooms.json" -w '%{http_code}' -X POST "$BASE/api/rooms" \
+  -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d '{}')"
+[ "$ROOMS_CODE" = "403" ]
+[ "$(jq -r .error "$TMP/rooms.json")" = "login_required" ]
+echo "rooms: 403 login_required"
+curl -fsS -m 5 "$BASE/api/shift/access" -H "Authorization: Bearer $TOKEN" >"$TMP/access.json"
+echo "access: room=$(jq -r .room "$TMP/access.json")"
+[ "$(jq -r .room "$TMP/access.json")" = "$ROOM" ]
 
 curl -fsS -m 5 "$BASE/api/metrics" >"$TMP/metrics.txt"
 grep -q 'lineops_http_requests_total' "$TMP/metrics.txt"

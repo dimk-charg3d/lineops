@@ -256,14 +256,14 @@ func TestLoginBadCredentialsEnvelope(t *testing.T) {
 	}
 }
 
-func TestRoomsRequireBearer(t *testing.T) {
+func TestRoomsRequireOpenStand(t *testing.T) {
 	srv := testServer(t, testDeps(t))
 	resp := postJSON(t, srv, "/api/rooms", `{}`, nil)
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("rooms status = %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("rooms status = %d, want 403", resp.StatusCode)
 	}
 	body, _ := decodeEnvelope(t, resp)
-	if body["error"] != "unauthorized" {
+	if body["error"] != "login_required" {
 		t.Fatalf("error = %v", body["error"])
 	}
 }

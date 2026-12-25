@@ -178,7 +178,10 @@ async function main() {
     if (!worker.id) fail('список сотрудников смены пуст');
     await engineer.getByLabel('PIN смены').fill(pin);
     await engineer.getByRole('button', { name: 'Войти', exact: true }).click();
-    await engineer.waitForTimeout(1000);
+    await engineer.waitForFunction(() => {
+      try { return !!JSON.parse(localStorage.getItem('lineops.session.engineer') || 'null')?.token; } catch { return false; }
+    }, null, { timeout: 15000 }).catch(() => {});
+    await engineer.waitForTimeout(300);
     const engineerText = await engineer.locator('body').innerText();
     const engineerSession = await engineer.evaluate(() => {
       try { return JSON.parse(localStorage.getItem('lineops.session.engineer') || 'null'); } catch { return null; }

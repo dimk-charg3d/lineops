@@ -365,7 +365,7 @@ func TestV1CallsContract(t *testing.T) {
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/priority", dispatcherToken, map[string]any{"priority": "AOG"})
 		v1WantError(t, rec, http.StatusForbidden, "aog_by_engineer")
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/priority", token, map[string]any{"priority": "NOPE"})
-		v1WantError(t, rec, http.StatusConflict, "bad_priority")
+		v1WantError(t, rec, http.StatusBadRequest, "bad_command")
 		rec = doJSONReq(t, h, http.MethodPost, "/api/v1/calls/"+createdID+"/priority", token, map[string]any{"priority": "URGENT"})
 		if rec.Code != http.StatusOK || v1Body(t, rec)["priority"] != "URGENT" {
 			t.Fatalf("priority reset = %d: %s", rec.Code, rec.Body.String())
@@ -657,7 +657,7 @@ func TestV1CallsContract(t *testing.T) {
 		if item["callId"] != id || item["mel"] != "C" || item["melRef"] != "MEL-29-01" || item["overdue"] != false {
 			t.Fatalf("deferred item = %v", item)
 		}
-		if item["stand"] != "2" || item["decidedBy"] != "MCC" {
+		if item["stand"] != "2" || item["decidedBy"] != "lead" {
 			t.Fatalf("deferred item = %v", item)
 		}
 	})

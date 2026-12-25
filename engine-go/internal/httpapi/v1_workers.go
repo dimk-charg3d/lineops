@@ -281,13 +281,22 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 				return http.StatusOK, v1WorkerAfter(room, known), true
 			}
 		}
-		last, first := v1Str(body["lastName"]), v1Str(body["firstName"])
-		middle := v1Str(body["middleName"])
-		if !v1WorkerNameRe.MatchString(v1CleanSpaces(last)) || !v1WorkerNameRe.MatchString(v1CleanSpaces(first)) {
+		last, okLast := body["lastName"].(string)
+		first, okFirst := body["firstName"].(string)
+		if !okLast || !okFirst {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
 			return 0, nil, false
 		}
-		if v1CleanSpaces(middle) != "" && !v1WorkerNameRe.MatchString(v1CleanSpaces(middle)) {
+		middle := ""
+		if jsTruthy(body["middleName"]) {
+			s, ok := body["middleName"].(string)
+			if !ok || !v1WorkerNameRe.MatchString(v1CleanSpaces(s)) {
+				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+				return 0, nil, false
+			}
+			middle = s
+		}
+		if !v1WorkerNameRe.MatchString(v1CleanSpaces(last)) || !v1WorkerNameRe.MatchString(v1CleanSpaces(first)) {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
 			return 0, nil, false
 		}
@@ -306,24 +315,49 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
 			return 0, nil, false
 		}
-		phone := v1CleanSpaces(v1Str(body["phone"]))
-		if phone != "" && !v1WorkerPhoneRe.MatchString(phone) {
-			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
-			return 0, nil, false
+		phone := ""
+		if raw := body["phone"]; jsTruthy(raw) {
+			s, ok := raw.(string)
+			if !ok {
+				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+				return 0, nil, false
+			}
+			phone = v1CleanSpaces(s)
+			if !v1WorkerPhoneRe.MatchString(strings.TrimSpace(s)) {
+				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+				return 0, nil, false
+			}
 		}
-		position := v1CleanSpaces(v1Str(body["position"]))
+		position := ""
+		if raw := body["position"]; jsTruthy(raw) {
+			s, ok := raw.(string)
+			if !ok {
+				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+				return 0, nil, false
+			}
+			position = v1CleanSpaces(s)
+		}
 		if len([]rune(position)) > 60 {
 			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
 			return 0, nil, false
 		}
-		validUntil := v1Str(body["ratingsValidUntil"])
-		if validUntil != "" && !v1WorkerDateRe.MatchString(validUntil) {
-			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
-			return 0, nil, false
+		validUntil := ""
+		if raw := body["ratingsValidUntil"]; jsTruthy(raw) {
+			s, ok := raw.(string)
+			if !ok || !v1WorkerDateRe.MatchString(s) {
+				d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+				return 0, nil, false
+			}
+			validUntil = s
 		}
 		if position == "" {
 			position = v1WorkerDefaultPositions[category]
 		}
+		if !v1ValidateWorkerCreateExtras(body) {
+			d.v1Error(w, r, http.StatusBadRequest, "bad_worker", nil)
+			return 0, nil, false
+		}
+		prevExternal := v1ExternalAckSet(room.Host.State())
 		before := map[string]bool{}
 		for _, wk := range room.Host.State().Workers {
 			before[wk.ID] = true
@@ -406,6 +440,9 @@ func (d *deps) v1WorkersCreate(w http.ResponseWriter, r *http.Request) {
 				d.v1Error(w, r, v1CommandStatus(err.Error()), err.Error(), nil)
 				return 0, nil, false
 			}
+		}
+		if respondsAck {
+			d.v1RefreshManualAck(room, prevExternal)
 		}
 		return http.StatusCreated, v1WorkerAfter(room, hired), true
 	})
@@ -501,6 +538,10 @@ func (d *deps) v1WorkerPatch(w http.ResponseWriter, r *http.Request) {
 		d.v1Error(w, r, http.StatusBadRequest, "bad_worker_update", nil)
 		return
 	}
+	if !v1ValidateWorkerUpdates(updates) {
+		d.v1Error(w, r, http.StatusBadRequest, "bad_worker_update", nil)
+		return
+	}
 	// Node's engine refuses to take a worker on a call off the shift and leaves
 	// the field as it was; the route then reports worker_busy.
 	if off, _ := updates["offShift"].(bool); off {
@@ -511,6 +552,7 @@ func (d *deps) v1WorkerPatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	prevExternal := v1ExternalAckSet(room.Host.State())
 	raw, _ := json.Marshal(map[string]any{"type": string(engine.CmdUpdateWorker), "workerId": id, "updates": updates})
 	actor, role := d.v1ActorRole(claims, false)
 	rejected, err := room.Host.ExecuteExternal(actor, role, raw)
@@ -529,6 +571,9 @@ func (d *deps) v1WorkerPatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if _, hasExternalAck := updates["externalAck"]; hasExternalAck {
+		d.v1RefreshManualAck(room, prevExternal)
 	}
 	d.v1JSON(w, http.StatusOK, v1WorkerAfter(room, id))
 }

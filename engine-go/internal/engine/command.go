@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
 	"os"
 	"regexp"
@@ -108,8 +107,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if t == nil || t.Status == "COMPLETED" {
 			return CommandError("unknown_task")
 		}
-		e.promotePriority(t, "AOG", "DISPATCHER", "")
-		e.touch()
+		e.promotePriority(t, "AOG", "DISPATCHER", "", "")
 		return nil
 
 	case CmdSetPriority:
@@ -139,8 +137,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 				workerName = w.Name
 			}
 		}
-		e.promotePriority(t, p.Priority, by, workerName)
-		e.touch()
+		e.promotePriority(t, p.Priority, by, p.WorkerID, workerName)
 		return nil
 
 	case CmdRespond:
@@ -229,20 +226,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		w := e.findWorker(p.WorkerID)
-		if w == nil {
-			return CommandError("unknown_worker")
-		}
-		w.X, w.Y = p.X, p.Y
-		if w.CurrentTaskID == "" {
-			tTrue := true
-			w.HomingToBase = &tTrue
-			w.Status = "RETURNING_TO_BASE"
-			w.PathWaypoints = e.returnToBaseWaypoints(*w)
-			zero := 0
-			w.CurrentSegmentIndex = &zero
-		}
-		e.touch()
+		e.moveWorker(p.WorkerID, p.X, p.Y)
 		return nil
 
 	case CmdToggleWorkerMovementPause:
@@ -276,22 +260,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		t := e.findTask(p.TaskID)
-		if t == nil || t.Status == "COMPLETED" {
-			return CommandError("unknown_task")
-		}
-		target := t.TargetWorkSec
-		if target <= 0 {
-			target = 40
-		}
-		if p.SetRemainingSec != nil {
-			rem := math.Max(0, *p.SetRemainingSec)
-			t.ElapsedWorkSec = math.Max(0, target-rem)
-		} else if p.DeltaSec != nil {
-			t.ElapsedWorkSec = math.Max(0, t.ElapsedWorkSec+*p.DeltaSec)
-		}
-		e.touch()
-		return nil
+		return e.adjustTaskTimer(p.TaskID, p.DeltaSec, p.SetRemainingSec)
 
 	case CmdGPSFix:
 		p, err := decodePayload[struct {
@@ -367,16 +336,17 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		return nil
 
 	case CmdConfigureShift:
-		p, err := decodePayload[ShiftCounts](cmd.Payload)
+		p, err := decodePayload[struct {
+			B1       float64  `json:"b1"`
+			B2       float64  `json:"b2"`
+			CatA     float64  `json:"catA"`
+			Vehicles float64  `json:"vehicles"`
+			Couriers *float64 `json:"couriers"`
+		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		if p.B1 < 0 || p.B2 < 0 || p.CatA < 0 || p.Vehicles < 0 || p.B1 > 200 || p.B2 > 200 || p.CatA > 200 || p.Vehicles > 200 {
-			return CommandError("bad_shift")
-		}
-		s.ShiftCounts = p
-		e.touch()
-		return nil
+		return e.configureShift(p.B1, p.B2, p.CatA, p.Vehicles, p.Couriers)
 
 	case CmdSetVehiclePark:
 		p, err := decodePayload[struct {
@@ -389,92 +359,17 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		for _, in := range p.Parkings {
-			for i := range s.VehiclePool {
-				vp := &s.VehiclePool[i]
-				if vp.ID != in.ID {
-					continue
-				}
-				if in.Capacity != nil {
-					vp.Capacity = *in.Capacity
-					if vp.Available > vp.Capacity {
-						vp.Available = vp.Capacity
-					}
-				}
-				if in.Kinds != nil {
-					if vp.Kinds == nil {
-						vp.Kinds = make(map[string]float64)
-					}
-					if vp.KindsCapacity == nil {
-						vp.KindsCapacity = make(map[string]float64)
-					}
-					for k, v := range in.Kinds {
-						vp.Kinds[k] = v
-						vp.KindsCapacity[k] = v
-					}
-				}
-			}
-		}
-		e.snapshot.VehiclePool = cloneSlice(s.VehiclePool)
-		e.touch()
+		e.setVehiclePark(p.Parkings)
 		return nil
 
 	case CmdAddWorker:
 		p, err := decodePayload[struct {
-			Worker struct {
-				Worker
-				LastName   string `json:"lastName"`
-				FirstName  string `json:"firstName"`
-				MiddleName string `json:"middleName"`
-			} `json:"worker"`
+			Worker json.RawMessage `json:"worker"`
 		}](cmd.Payload)
 		if err != nil {
 			return err
 		}
-		w := p.Worker.Worker
-		// The integration route (and Node's engine) takes the person's name in
-		// three parts; derive the display forms when only those are present.
-		if strings.TrimSpace(w.Name) == "" && (strings.TrimSpace(p.Worker.LastName) != "" || strings.TrimSpace(p.Worker.FirstName) != "") {
-			last := strings.Join(strings.Fields(p.Worker.LastName), " ")
-			first := strings.Join(strings.Fields(p.Worker.FirstName), " ")
-			middle := strings.Join(strings.Fields(p.Worker.MiddleName), " ")
-			w.FullName = strings.Join(strings.Fields(strings.Join([]string{last, first, middle}, " ")), " ")
-			w.Name = workerShortName(last, first, middle)
-		}
-		if w.Category == "" {
-			switch w.CategoryCode {
-			case "B1":
-				w.Category = "ENGINES_AIRFRAME"
-			case "B2":
-				w.Category = "AVIONICS"
-			case "A":
-				w.Category = "GENERAL_MECHANIC"
-			}
-		}
-		if strings.TrimSpace(w.Name) == "" || (w.CategoryCode != "B1" && w.CategoryCode != "B2" && w.CategoryCode != "A") {
-			return CommandError("bad_worker")
-		}
-		if w.ID == "" {
-			id, err := e.nextHireID(w.CategoryCode)
-			if err != nil {
-				return err
-			}
-			w.ID = id
-		}
-		if w.Status == "" {
-			w.Status = "FREE_STATIONARY"
-		}
-		if w.Vehicle == "" {
-			w.Vehicle = "WALK"
-		}
-		if w.X == 0 && w.Y == 0 {
-			if fac, ok := e.findFacility(w.BaseID); ok {
-				w.X, w.Y = fac.X, fac.Y
-			}
-		}
-		s.Workers = append(s.Workers, w)
-		e.touch()
-		return nil
+		return e.addWorkerCommand(p.Worker)
 
 	case CmdRemoveWorker:
 		p, err := decodePayload[struct {
@@ -483,21 +378,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		idx := -1
-		for i := range s.Workers {
-			if s.Workers[i].ID == p.WorkerID {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return CommandError("unknown_worker")
-		}
-		if !canRemoveWorker(&s.Workers[idx]) {
-			return nil
-		}
-		s.Workers = append(s.Workers[:idx], s.Workers[idx+1:]...)
-		e.touch()
+		e.removeWorkerCommand(p.WorkerID)
 		return nil
 
 	case CmdPlacePhantom:
@@ -595,31 +476,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if len(p.Regulation) > 0 {
-			if err := json.Unmarshal(p.Regulation, &s.Regulation); err != nil {
-				return CommandError("bad_regulation")
-			}
-		}
-		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
-		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
-		if s.Regulation.DispatchMode == "AUTO" {
-			var awaitingCloseIDs []string
-			for i := range s.Tasks {
-				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
-					s.Tasks[i].AwaitingApproval = nil
-					s.Tasks[i].WaitingReason = ""
-				}
-				if s.Tasks[i].Status == "AWAITING_CLOSE" {
-					awaitingCloseIDs = append(awaitingCloseIDs, s.Tasks[i].ID)
-				}
-			}
-			for _, id := range awaitingCloseIDs {
-				e.completeTask(id, "", "")
-			}
-			e.drainQueue()
-		}
-		e.touch()
-		return nil
+		return e.setRegulationCommand(p.Regulation)
 
 	case CmdSetFaultCatalog:
 		p, err := decodePayload[struct {
@@ -632,12 +489,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if p.FaultID == "" {
 			return CommandError("bad_fault")
 		}
-		if s.FaultCatalog.Overrides == nil {
-			s.FaultCatalog.Overrides = make(map[string]json.RawMessage)
-		}
-		s.FaultCatalog.Overrides[p.FaultID] = mergeFaultCatalogPatch(s.FaultCatalog.Overrides[p.FaultID], p.Patch)
-		e.touch()
-		return nil
+		return e.setFaultCatalog(p.FaultID, p.Patch)
 
 	case CmdAddFault:
 		p, err := decodePayload[struct {
@@ -649,8 +501,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if len(p.Fault) == 0 {
 			return CommandError("bad_fault")
 		}
-		s.FaultCatalog.Custom = append(s.FaultCatalog.Custom, p.Fault)
-		e.touch()
+		e.addCatalogFault(p.Fault)
 		return nil
 
 	case CmdRemoveFault:
@@ -663,39 +514,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if p.FaultID == "" {
 			return CommandError("bad_fault")
 		}
-		// Node removeCatalogFault(): a custom entry is dropped, a base
-		// position is hidden by merging {hidden:true} into its override, and
-		// an unknown id is a no-op (src/engine/ShiftEngine.ts:3040-3046).
-		kept := s.FaultCatalog.Custom[:0]
-		removedCustom := false
-		for _, item := range s.FaultCatalog.Custom {
-			var head struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(item, &head) == nil && head.ID == p.FaultID {
-				removedCustom = true
-				continue
-			}
-			kept = append(kept, item)
-		}
-		if removedCustom {
-			s.FaultCatalog.Custom = kept
-			delete(s.FaultCatalog.Overrides, p.FaultID)
-			e.touch()
-			return nil
-		}
-		for _, base := range BuiltinFaults() {
-			if base.ID != p.FaultID {
-				continue
-			}
-			if s.FaultCatalog.Overrides == nil {
-				s.FaultCatalog.Overrides = make(map[string]json.RawMessage)
-			}
-			hidden := json.RawMessage(`{"hidden":true}`)
-			s.FaultCatalog.Overrides[p.FaultID] = mergeFaultCatalogPatch(s.FaultCatalog.Overrides[p.FaultID], hidden)
-			e.touch()
-			return nil
-		}
+		e.removeCatalogFault(p.FaultID)
 		return nil
 
 	case CmdResetFaultCatalog:
@@ -705,12 +524,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if p.FaultID != "" {
-			delete(s.FaultCatalog.Overrides, p.FaultID)
-		} else {
-			s.FaultCatalog = FaultCatalogState{Overrides: map[string]json.RawMessage{}, Custom: []json.RawMessage{}}
-		}
-		e.touch()
+		e.resetFaultCatalog(p.FaultID)
 		return nil
 
 	case CmdAddFaultType:
@@ -725,13 +539,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if strings.TrimSpace(p.Name) == "" {
 			return CommandError("bad_fault")
 		}
-		s.CustomFaults = append(s.CustomFaults, CustomFaultType{
-			ID:           e.nextID("flt"),
-			Name:         strings.TrimSpace(p.Name),
-			ATA:          p.ATA,
-			CategoryCode: p.Category,
-		})
-		e.touch()
+		e.addFaultType(strings.TrimSpace(p.Name), p.ATA, p.Category)
 		return nil
 
 	case CmdSubmitRequest:
@@ -818,23 +626,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		t := e.findTask(p.TaskID)
-		if t == nil || t.Status == "COMPLETED" {
-			return CommandError("unknown_task")
-		}
-		if t.Status != "WORKING" && t.Status != "AWAITING_CLOSE" {
-			return CommandError("not_in_work")
-		}
-		if e.needsCloseApproval() {
-			t.Status = "AWAITING_CLOSE"
-			nowSim := s.SimClockSec
-			t.AwaitingCloseAtSimSec = &nowSim
-			e.toast("Работы на стоянке "+t.StandLabel+" завершены. Ожидается подтверждение закрытия диспетчером.", 4500)
-		} else {
-			e.completeTask(t.ID, "", "")
-		}
-		e.touch()
-		return nil
+		return e.finishWork(p.TaskID)
 
 	case CmdApproveCompletion:
 		p, err := decodePayload[struct {
@@ -852,13 +644,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if t.Status != "AWAITING_CLOSE" {
 			return CommandError("not_awaiting_close")
 		}
-		by := p.By
-		if by == "" {
-			by = "диспетчер"
-		}
-		e.completeTask(t.ID, by, p.Note)
-		e.touch()
-		return nil
+		return e.approveCompletion(p.TaskID, p.By, p.Note)
 
 	case CmdRejectCompletion:
 		p, err := decodePayload[struct {
@@ -882,8 +668,14 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		}
 		t.Status = "WORKING"
 		t.AwaitingCloseAtSimSec = nil
-		t.TargetWorkSec = t.ElapsedWorkSec + extra
+		baseTarget := t.TargetWorkSec
+		if baseTarget <= 0 {
+			baseTarget = 40
+		}
+		t.TargetWorkSec = math.Max(t.ElapsedWorkSec+extra, baseTarget+extra)
+		t.WaitingReason = "На доработке: " + p.Reason
 		t.EngineerNote = p.Reason
+		e.toast("Закрытие вызова "+t.ID+" отклонено: "+p.Reason+". Бригада продолжает устранение.", 4000)
 		e.touch()
 		return nil
 
@@ -1005,31 +797,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		switch p.Mode {
-		case "CLEAR", "RAIN", "BLIZZARD", "ICE", "FOG":
-		default:
-			return CommandError("bad_weather")
-		}
-		s.WeatherMode = p.Mode
-		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
-		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
-		if s.Regulation.DispatchMode == "AUTO" {
-			var awaitingCloseIDs []string
-			for i := range s.Tasks {
-				if s.Tasks[i].Status == "QUEUED" && s.Tasks[i].AwaitingApproval != nil && *s.Tasks[i].AwaitingApproval {
-					s.Tasks[i].AwaitingApproval = nil
-					s.Tasks[i].WaitingReason = ""
-				}
-				if s.Tasks[i].Status == "AWAITING_CLOSE" {
-					awaitingCloseIDs = append(awaitingCloseIDs, s.Tasks[i].ID)
-				}
-			}
-			for _, id := range awaitingCloseIDs {
-				e.completeTask(id, "", "")
-			}
-			e.drainQueue()
-		}
-		e.touch()
+		e.setWeather(p.Mode, p.Source)
 		return nil
 
 	case CmdAddClosure:
@@ -1056,60 +824,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 				}
 			}
 		}
-		who := p.For
-		if p.Kind == "STAND" || who == "" {
-			who = "ALL"
-		}
-		held := map[string]bool{}
-		for _, existing := range s.Closures {
-			if existing.Kind != p.Kind {
-				continue
-			}
-			existingFor := existing.For
-			if existingFor == "" {
-				existingFor = "ALL"
-			}
-			if existingFor != "ALL" && existingFor != who {
-				continue
-			}
-			for _, target := range existing.Targets {
-				held[target] = true
-			}
-		}
-		targets := make([]string, 0, len(p.Targets))
-		for _, target := range p.Targets {
-			if !held[target] {
-				targets = append(targets, target)
-			}
-		}
-		if len(targets) == 0 {
-			return nil
-		}
-		e.closureSeq++
-		var until *float64
-		if p.DurationMin != nil && *p.DurationMin > 0 {
-			u := s.SimClockSec + *p.DurationMin*60.0
-			until = &u
-		}
-		closure := Closure{
-			ID:          fmt.Sprintf("CL-%d", e.closureSeq),
-			Kind:        p.Kind,
-			Targets:     targets,
-			Label:       p.Label,
-			Reason:      p.Reason,
-			FromSimSec:  s.SimClockSec,
-			UntilSimSec: until,
-			Source:      p.Source,
-		}
-		if who != "ALL" {
-			closure.For = who
-		}
-		if len(p.SourceDetail) > 0 && string(p.SourceDetail) != "null" {
-			closure.SourceDetail = append(json.RawMessage(nil), p.SourceDetail...)
-		}
-		s.Closures = append(s.Closures, closure)
-		e.reconcileClosureQueue()
-		e.touch()
+		e.appendClosure(p.Kind, p.Targets, p.Label, p.Reason, p.DurationMin, p.For, p.Source, p.SourceDetail)
 		return nil
 
 	case CmdClearClosure:
@@ -1142,22 +857,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		t := e.findTask(p.TaskID)
-		if t == nil {
-			return CommandError("unknown_task")
-		}
-		e.closureSeq++
-		s.Closures = append(s.Closures, Closure{
-			ID:         fmt.Sprintf("CL-%d", e.closureSeq),
-			Kind:       "ROAD",
-			Targets:    []string{t.StandID},
-			Label:      "Перекрытие на маршруте к " + t.StandLabel,
-			Reason:     "Оперативное ограничение движения",
-			FromSimSec: s.SimClockSec,
-		})
-		e.reconcileClosureQueue()
-		e.touch()
-		return nil
+		return e.closeOnRoute(p.TaskID)
 
 	case CmdDeclareEmergency:
 		p, err := decodePayload[struct {
@@ -1321,6 +1021,9 @@ func validAircraftRatings(ratings []AircraftRating) bool {
 
 func (e *Engine) createCall(task OtoTask, auto bool) error {
 	s := &e.snapshot.State
+	if task.ID != "" {
+		e.resetTaskTransitProgress(task.ID)
+	}
 	if task.ID == "" || task.StandID == "" {
 		return CommandError("bad_task")
 	}
@@ -1456,6 +1159,7 @@ func (e *Engine) cancelCall(taskID, reason string) error {
 		}
 	}
 	e.partsReleaseReservation(taskID, false)
+	e.resetTaskTransitProgress(taskID)
 	e.touch()
 	return nil
 }
@@ -2126,96 +1830,6 @@ func (e *Engine) cascadeDecision(taskID, workerID string, approve bool) error {
 	} else {
 		t.CascadeDeclinedWorkerIds = append(t.CascadeDeclinedWorkerIds, workerID)
 	}
-	e.touch()
-	return nil
-}
-
-func (e *Engine) updateWorker(workerID string, updates map[string]any) error {
-	w := e.findWorker(workerID)
-	if w == nil {
-		return CommandError("unknown_worker")
-	}
-	// Node validates the whole updates object before applying it. Work on a
-	// copy so a rejected field never leaves earlier fields partially applied.
-	next := *w
-	for k, v := range updates {
-		switch k {
-		case "name":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.Name = s
-		case "fullName":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.FullName = s
-		case "position":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.Position = s
-		case "phone":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.Phone = s
-		case "categoryCode":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.CategoryCode = s
-		case "baseId":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.BaseID = s
-		case "vehicle":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.Vehicle = s
-		case "employeeNumber":
-			s, ok := v.(string)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.EmployeeNumber = s
-		case "externalAck":
-			b, ok := v.(bool)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			value := b
-			next.ExternalAck = &value
-		case "ratings":
-			raw, err := json.Marshal(v)
-			if err != nil {
-				return CommandError("bad_worker_update")
-			}
-			var ratings []AircraftRating
-			if json.Unmarshal(raw, &ratings) != nil || !validAircraftRatings(ratings) {
-				return CommandError("bad_worker_update")
-			}
-			next.Ratings = &ratings
-		case "offShift":
-			b, ok := v.(bool)
-			if !ok {
-				return CommandError("bad_worker_update")
-			}
-			next.OffShift = &b
-		default:
-			return CommandError("bad_worker_update")
-		}
-	}
-	*w = next
 	e.touch()
 	return nil
 }

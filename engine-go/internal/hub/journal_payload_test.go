@@ -34,7 +34,7 @@ func TestJournalCommandPayloadsMatchNode(t *testing.T) {
 	exec("api:test", RoleShiftLead, "", map[string]any{
 		"type": "CREATE_CALL",
 		"task": map[string]any{
-			"id": "T-PAY", "standId": "MS-01", "standLabel": "Стоянка МС-01",
+			"id": "T-PAY", "standId": "STAND_1A", "standLabel": "Стоянка МС-01",
 			"aircraftType": "Airbus A320", "categoryCode": "B1", "priority": "URGENT",
 			"status": "QUEUED", "elapsedQueueSec": 0.25,
 		},

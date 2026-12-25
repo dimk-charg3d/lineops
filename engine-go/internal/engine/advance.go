@@ -364,6 +364,17 @@ func (e *Engine) updateTasks(dtSec float64) {
 	df := dayPartWorkFactor(s.DayPart)
 	rate := (dtSec * simSpeed) / (wf * df)
 
+	completeOrAwait := func(t *OtoTask) {
+		if e.needsCloseApproval() && t.Closure == "" {
+			if t.Status != "AWAITING_CLOSE" {
+				t.Status = "AWAITING_CLOSE"
+				nowSim := s.SimClockSec
+				t.AwaitingCloseAtSimSec = &nowSim
+				e.toast("Работы на стоянке "+t.StandLabel+" завершены бригадой. Ожидается подтверждение закрытия диспетчером.", 4000)
+			}
+		}
+	}
+
 	var completedIDs []string
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
@@ -398,17 +409,22 @@ func (e *Engine) updateTasks(dtSec float64) {
 		}
 		t.ArrivedCount = arrivedCount
 
+		if t.Status == "QUEUED" && t.Mcc != nil && (t.Mcc.Phase == "INSPECTING" || t.Mcc.Phase == "FINDING") {
+			t.Mcc = nil
+		}
 		if t.Status == "QUEUED" {
-			q := 0.0
-			if t.ElapsedQueueSec != nil {
-				q = *t.ElapsedQueueSec
+			if t.PartHold == nil || !*t.PartHold {
+				if t.CreatedAtSimSec != nil {
+					q := math.Max(0, s.SimClockSec-*t.CreatedAtSimSec)
+					t.ElapsedQueueSec = &q
+				}
 			}
-			q += dtSec * simSpeed
-			t.ElapsedQueueSec = &q
+			zero := 0.0
+			t.TransitProgressPct = &zero
 			continue
 		}
 
-		partReady := t.Part == nil || t.PartPlan == nil || t.PartPlan.Delivered
+		partReady := e.partsReady(t)
 		if t.Status == "DISPATCHED" {
 			tr := 0.0
 			if t.ElapsedTransitSec != nil {
@@ -419,7 +435,12 @@ func (e *Engine) updateTasks(dtSec float64) {
 			if allArrived && allAccepted && (partReady || mccOn) {
 				t.Status = "WORKING"
 				nowSim := s.SimClockSec
-				t.WorkStartedAtSimSec = &nowSim
+				if t.WorkStartedAtSimSec == nil {
+					t.WorkStartedAtSimSec = &nowSim
+				}
+				if t.ArrivedAtSimSec == nil {
+					t.ArrivedAtSimSec = &nowSim
+				}
 				if mccOn && t.Mcc == nil {
 					t.Mcc = e.startInspection(t)
 				}
@@ -428,46 +449,57 @@ func (e *Engine) updateTasks(dtSec float64) {
 
 		if t.Status == "WORKING" {
 			if t.Mcc != nil {
-				done := e.stepMcc(t, rate, dtSec, partReady, mccOn, workerByID)
+				closure, done := e.stepMcc(t, rate, dtSec, partReady, mccOn, workerByID)
+				if closure != "" {
+					t.Closure = closure
+				}
 				if done {
 					if e.needsCloseApproval() && t.Closure == "" {
-						if t.Status != "AWAITING_CLOSE" {
-							t.Status = "AWAITING_CLOSE"
-							nowSim := s.SimClockSec
-							t.AwaitingCloseAtSimSec = &nowSim
-							e.toast("Работы на стоянке "+t.StandLabel+" завершены бригадой. Ожидается подтверждение закрытия диспетчером.", 4500)
-						}
+						completeOrAwait(t)
 					} else {
 						completedIDs = append(completedIDs, t.ID)
 					}
 				}
-				continue
-			}
-
-			t.ElapsedWorkSec += rate
-			target := t.TargetWorkSec
-			if target <= 0 {
-				target = 40.0
-			}
-			if hasLiveWorker {
-				target *= 1.5
-			}
-			if t.ElapsedWorkSec >= target {
-				if e.needsCloseApproval() {
-					t.Status = "AWAITING_CLOSE"
-					nowSim := s.SimClockSec
-					t.AwaitingCloseAtSimSec = &nowSim
-					e.toast("Работы на стоянке "+t.StandLabel+" завершены бригадой. Ожидается подтверждение закрытия диспетчером.", 4500)
-				} else {
-					completedIDs = append(completedIDs, t.ID)
+			} else {
+				t.ElapsedWorkSec += rate
+				target := t.TargetWorkSec
+				if target <= 0 {
+					target = 40.0
+				}
+				threshold := target
+				if hasLiveWorker {
+					threshold *= 1.5
+				}
+				if t.ElapsedWorkSec >= threshold {
+					if e.needsCloseApproval() {
+						completeOrAwait(t)
+					} else {
+						completedIDs = append(completedIDs, t.ID)
+					}
 				}
 			}
 		}
+
+		var pct float64
+		switch t.Status {
+		case "WORKING", "AWAITING_CLOSE":
+			pct = 100
+			e.transitCache[t.ID] = 100
+		case "DISPATCHED":
+			pct = e.calculateTaskTransitProgressPct(t, s.Workers, workerByID, true)
+		default:
+			pct = 0
+		}
+		t.TransitProgressPct = &pct
 	}
 
 	for _, id := range completedIDs {
 		e.completeTask(id, "", "")
 	}
+	if len(completedIDs) > 0 {
+		e.drainQueue()
+	}
+	e.flushAogRaises()
 }
 
 func (e *Engine) completeTask(taskID, by, note string) {

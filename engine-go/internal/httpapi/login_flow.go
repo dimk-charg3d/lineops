@@ -37,12 +37,15 @@ func (e *apiError) Error() string { return e.Code }
 // enterShift mirrors server/app.mjs:685-730. A closed server has no anonymous
 // stand: a room+PIN joins an existing shift, the leader creates, and a desk
 // that is already a member resumes its own live shift.
-func (d *deps) enterShift(login, role string, body credentials) (enteredShift, *apiError) {
+func (d *deps) enterShift(login, role string, body credentials, ip string) (enteredShift, *apiError) {
 	if code := normalizeShiftCode(body.Room); code != "" {
 		if _, ok := d.Rooms.Get(code); !ok {
 			return enteredShift{}, &apiError{http.StatusGone, "room_closed"}
 		}
 		if !d.isShiftMember(code, login) {
+			if d.pinMisses != nil && d.pinMisses.over(code) {
+				return enteredShift{}, &apiError{http.StatusTooManyRequests, "too_many_attempts"}
+			}
 			access, err := d.loadShiftAccess()
 			if err != nil {
 				d.shiftLogger().Printf("shift access %s: %v", code, err)
@@ -50,7 +53,10 @@ func (d *deps) enterShift(login, role string, body credentials) (enteredShift, *
 			}
 			entry := access[code]
 			if !safePinEqual(body.Pin, entry.Pin) {
-				d.addEvent(login, "login_failed", map[string]any{"reason": "shift_pin"}, code)
+				if d.pinMisses != nil {
+					d.pinMisses.hit(code)
+				}
+				d.addEvent(login, "login_failed", map[string]any{"reason": "shift_pin", "ip": ip}, code)
 				return enteredShift{}, &apiError{http.StatusForbidden, "bad_shift_pin"}
 			}
 			if err := d.grantShiftMember(code, login); err != nil {
@@ -70,9 +76,11 @@ func (d *deps) enterShift(login, role string, body credentials) (enteredShift, *
 		if room, ok := d.Rooms.Get(hint); ok {
 			return enteredShift{Room: room.Code, Resumed: "live", From: hint}, nil
 		}
-		// Reopening an archived shift needs its summary and snapshot; the Go
-		// server does not persist those yet, so it falls through like Node does
-		// when rooms.resumable() returns null.
+		if d.isResumable(hint) {
+			if room, ok := d.reopenClosedShift(hint); ok {
+				return enteredShift{Room: room.Code, Resumed: "archive", From: hint}, nil
+			}
+		}
 	}
 	for _, code := range d.memberShiftCodes(login) {
 		if room, ok := d.Rooms.Get(code); ok {
@@ -123,8 +131,20 @@ func (d *deps) openStandPick(owner, hint string) (enteredShift, *apiError) {
 		if room, ok := d.Rooms.Get(hint); ok {
 			return enteredShift{Room: room.Code, Resumed: "live", From: hint}, nil
 		}
-		// A closed shift may only be resumed by its owner; reopening archived
-		// shifts is deferred with Task 6, so fall through to a new one.
+		// A closed shift may only be resumed by its owner.
+		if d.isResumable(hint) {
+			if src, err := d.Store.GetRoom(hint); err == nil && src != nil && normalizedRoomOwner(src.Owner) == owner {
+				if room, ok := d.reopenClosedShift(hint); ok {
+					return enteredShift{Room: room.Code, Resumed: "archive", From: hint}, nil
+				}
+				if room, err := d.createRoomFromArchive(hint, owner); err == nil {
+					return enteredShift{Room: room.Code, Resumed: "archive", From: hint}, nil
+				} else {
+					d.shiftLogger().Printf("resume archived shift %s: %v", hint, err)
+					return enteredShift{}, &apiError{http.StatusServiceUnavailable, "no_free_rooms"}
+				}
+			}
+		}
 	}
 	if openStandSharesLive(owner) {
 		code, err := d.ownedOpenRoom(owner)
@@ -156,7 +176,7 @@ func (d *deps) ownedOpenRoom(owner string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if stored == nil || stored.Owner != owner {
+		if stored == nil || normalizedRoomOwner(stored.Owner) != owner {
 			continue
 		}
 		if newest == "" || stored.LastDeskAt > last || (stored.LastDeskAt == last && code < newest) {
@@ -332,10 +352,10 @@ func (d *deps) engineerPin() string {
 }
 
 // engineerLogin mirrors the non-account branch of Node's /api/login
-// (server/app.mjs:1323-1339): the login is either an external shift ID or a
+// (server/app.mjs:1337-1353): the login is either an external shift ID or a
 // bare worker ID plus body.room, the room must know that worker, and the
 // password is either LINEOPS_ENGINEER_PIN or the shift PIN.
-func (d *deps) engineerLogin(body credentials) (auth.Claims, bool) {
+func (d *deps) engineerLogin(body credentials, login, ip string) (auth.Claims, *apiError) {
 	parsed, hasShiftID := parseShiftID(body.Login)
 	workerID := strings.TrimSpace(body.Login)
 	roomCode := normalizeShiftCode(body.Room)
@@ -344,6 +364,9 @@ func (d *deps) engineerLogin(body credentials) (auth.Claims, bool) {
 		workerID = parsed.WorkerID
 	}
 	room, roomOK := d.Rooms.Get(roomCode)
+	if roomOK && d.pinMisses != nil && d.pinMisses.over(room.Code) {
+		return auth.Claims{}, &apiError{http.StatusTooManyRequests, "too_many_attempts"}
+	}
 	ok := false
 	if roomOK && workerID != "" && room.Host.HasWorker(workerID) {
 		ok = safePinEqual(body.Password, d.engineerPin())
@@ -362,11 +385,19 @@ func (d *deps) engineerLogin(body credentials) (auth.Claims, bool) {
 		// Unknown worker, unknown room and wrong PIN all take the same path
 		// as an unknown account: a dummy password hash, then invalid_credentials.
 		_ = auth.VerifyPassword(d.dummyHash, body.Password)
-		return auth.Claims{}, false
+		if roomOK && d.pinMisses != nil {
+			d.pinMisses.hit(room.Code)
+		}
+		reason := "room"
+		if roomOK {
+			reason = "worker_or_pin"
+		}
+		d.loginFailed(login, reason, ip)
+		return auth.Claims{}, &apiError{http.StatusUnauthorized, "invalid_credentials"}
 	}
 	claims := auth.Claims{
 		Role: hub.RoleEngineer, Login: workerID, WorkerID: workerID, Room: room.Code,
 	}
 	devFrom(&claims, body.Device.ID, body.Device.Label)
-	return claims, true
+	return claims, nil
 }

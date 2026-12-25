@@ -190,6 +190,10 @@ func (r *v1SessionRegistry) revoke(sid string) {
 // data builds the getSessionsData(null) response: every tracked session and
 // device, statuses recomputed from sockets and recency.
 func (r *v1SessionRegistry) data(names map[string]string) map[string]any {
+	return r.dataWithCurrent("", names)
+}
+
+func (r *v1SessionRegistry) dataWithCurrent(currentSID string, names map[string]string) map[string]any {
 	sessions := []map[string]any{}
 	devices := []map[string]any{}
 	desks, engineers, apiClients, online := 0, 0, 0, 0
@@ -228,7 +232,7 @@ func (r *v1SessionRegistry) data(names map[string]string) map[string]any {
 				"ip": s.IP, "userAgent": s.UserAgent, "status": status,
 				"createdAt": s.CreatedAt, "lastSeenAt": s.LastSeenAt,
 				"activeSockets": s.ActiveSockets, "apiCalls": s.APICalls,
-				"isOnline": isOnline, "isCurrent": false,
+				"isOnline": isOnline, "isCurrent": currentSID != "" && s.SID == currentSID,
 			}
 			rows = append(rows, row{rec: s, out: out})
 			if isOnline {
@@ -325,6 +329,34 @@ func (d *deps) v1SessionSocketClose(sid string) {
 		return
 	}
 	d.sessions.socketClose(sid)
+}
+
+func (r *v1SessionRegistry) session(sid string) (v1SessionRecord, bool) {
+	if r == nil || sid == "" {
+		return v1SessionRecord{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.sessions[sid]
+	if !ok || s == nil {
+		return v1SessionRecord{}, false
+	}
+	return *s, true
+}
+
+func (r *v1SessionRegistry) sessionsForDev(dev string) []v1SessionRecord {
+	if r == nil || dev == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]v1SessionRecord, 0)
+	for _, s := range r.sessions {
+		if s.Dev == dev {
+			out = append(out, *s)
+		}
+	}
+	return out
 }
 
 func (r *v1SessionRegistry) sidsForDev(dev string) []string {

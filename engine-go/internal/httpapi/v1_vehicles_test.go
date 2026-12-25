@@ -54,7 +54,7 @@ func v1VehiclesTestRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
 				"id": "T1", "standId": "A1", "standLabel": "Стоянка A1",
 				"aircraftType": "Airbus A320-200", "categoryCode": "B1", "categoryLabel": "ATA 29",
 				"status": "QUEUED", "priority": "URGENT", "createdAtSimSec": 0,
-				"elapsedQueueSec": 120, "slaLimitMinutes": 15, "crew": []any{}, "arrivedCount": 0,
+				"elapsedQueueSec": 240, "slaLimitMinutes": 15, "crew": []any{}, "arrivedCount": 0,
 			},
 			map[string]any{
 				"id": "T2", "standId": "A2", "standLabel": "Стоянка A2",
@@ -101,7 +101,7 @@ func v1VehiclesTestRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
 func v1FeedTestRoom(t *testing.T, d Deps, code string) (*hub.Room, string) {
 	t.Helper()
 	state := map[string]any{
-		"airfieldMode": "SVO", "simClockSec": 1000, "simSpeed": 1, "isPaused": true,
+		"airfieldMode": "CUSTOM", "simClockSec": 1000, "simSpeed": 1, "isPaused": true,
 		"weatherMode": "CLEAR", "dayPart": "DAY",
 		"workers": []any{
 			map[string]any{

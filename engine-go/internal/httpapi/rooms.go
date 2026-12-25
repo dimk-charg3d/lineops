@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,14 +13,15 @@ import (
 	"strings"
 
 	"github.com/dimk-charg3d/lineops/engine-go/internal/auth"
-	"github.com/dimk-charg3d/lineops/engine-go/internal/engine"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/hub"
 	"github.com/dimk-charg3d/lineops/engine-go/internal/store"
 )
 
 func (d *deps) createRoom(w http.ResponseWriter, r *http.Request) {
-	claims, ok := d.access(w, r)
-	if !ok {
+	// POST /api/rooms is the open-stand entry (server/app.mjs:996-1009). A
+	// closed server requires an account login instead.
+	if !d.Runtime.OpenStand {
+		writeError(w, r, http.StatusForbidden, "login_required")
 		return
 	}
 	if retry, ok := d.limiter.allow(clientIP(r, d.trusted)); !ok {
@@ -29,18 +29,37 @@ func (d *deps) createRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusTooManyRequests, "too_many_attempts")
 		return
 	}
-	code, err := d.newRoom(claims.Login)
+	body, err := legacyReadJSON(r, maxBody)
 	if err != nil {
-		d.log.Printf("create room: %v", err)
-		writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
+		// Node: readJson(ctx.req).catch(() => ({})) — a malformed optional body
+		// still opens a shift.
+		body = map[string]any{}
+	}
+	hint := strings.ToUpper(v1Str(body["resume"]))
+	if len(hint) > 8 {
+		hint = hint[:8]
+	}
+	entered, apiErr := d.openStandPick("", hint)
+	if apiErr != nil {
+		writeError(w, r, apiErr.Status, apiErr.Code)
 		return
 	}
-	claims.Room = code
+	d.addEvent("dispatcher", "login", map[string]any{
+		"role": hub.RoleDispatcher, "open": true, "ip": clientIP(r, d.trusted),
+	}, entered.Room)
+	claims := auth.Claims{Role: hub.RoleDispatcher, Login: "dispatcher", Room: entered.Room}
+	if device, ok := body["device"].(map[string]any); ok {
+		devFrom(&claims, v1Str(device["id"]), v1Str(device["label"]))
+	}
 	issued, err := d.issue(claims)
 	if err != nil {
 		d.log.Printf("issue token: %v", err)
 		writeError(w, r, http.StatusInternalServerError, "internal")
 		return
+	}
+	if entered.Resumed != "" {
+		issued["resumed"] = entered.Resumed
+		issued["resumedFrom"] = entered.From
 	}
 	writeJSON(w, r, http.StatusOK, issued)
 }
@@ -102,7 +121,7 @@ func (d *deps) allocateRoom(login string, reuse bool) (string, error) {
 		}
 		if d.Store != nil {
 			now := d.Now().UnixMilli()
-			if err := d.Store.UpsertRoom(store.Room{Code: code, CreatedAt: now, LastDeskAt: now, Owner: login}); err != nil {
+			if err := d.Store.UpsertRoom(store.Room{Code: code, CreatedAt: now, LastDeskAt: now, Owner: v1OwnerOf(login)}); err != nil {
 				d.Rooms.Close(code)
 				return "", err
 			}
@@ -173,37 +192,151 @@ func (d *deps) roomsAirport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	room, ok := d.Rooms.Get(claims.Room)
-	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
+	body, err := legacyReadJSON(r, maxBody)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	issued, err := d.issue(claims)
+	key := v1Str(body["key"])
+	if !airportKeyRe.MatchString(key) {
+		writeError(w, r, http.StatusBadRequest, "bad_airport")
+		return
+	}
+	hint := strings.ToUpper(v1Str(body["hint"]))
+	if len(hint) > 8 {
+		hint = hint[:8]
+	}
+	owner := v1OwnerOf(claims.Login)
+	mine := func(code string) bool {
+		return d.storedRoomOwner(code) == owner
+	}
+	keyOfLive := func(room *hub.Room) string {
+		st := room.Host.State()
+		mode := st.AirfieldMode
+		if mode == "" {
+			mode = "SVO"
+		}
+		return v1AirportKeyOf(mode, st.CustomElements, st.CustomConnections)
+	}
+	current, _ := d.Rooms.Get(claims.Room)
+	var target *hub.Room
+	how := "same"
+	if current != nil && keyOfLive(current) == key {
+		target = current
+	}
+	if target == nil && hint != "" {
+		if live, ok := d.Rooms.Get(hint); ok && mine(live.Code) && keyOfLive(live) == key {
+			target = live
+			how = "live"
+		}
+	}
+	sharesLive := owner != "" || !d.Runtime.OpenStand
+	if target == nil && sharesLive {
+		codes := d.Rooms.ListOpenCodes()
+		sort.Strings(codes)
+		for _, code := range codes {
+			room, ok := d.Rooms.Get(code)
+			if !ok || (current != nil && room.Code == current.Code) {
+				continue
+			}
+			if mine(room.Code) && keyOfLive(room) == key {
+				target = room
+				how = "live"
+				break
+			}
+		}
+	}
+	if target == nil && d.Store != nil {
+		candidates := make([]string, 0)
+		seen := map[string]bool{}
+		add := func(code string) {
+			code = strings.ToUpper(strings.TrimSpace(code))
+			if code != "" && !seen[code] {
+				seen[code] = true
+				candidates = append(candidates, code)
+			}
+		}
+		add(hint)
+		if sharesLive {
+			for _, closed := range d.normalizedClosedRooms(30, owner, true) {
+				add(closed.Code)
+			}
+		}
+		for _, code := range candidates {
+			src, err := d.Store.GetRoom(code)
+			if err != nil || src == nil || src.ClosedAt == nil || !mine(src.Code) || src.CloseReason == "closed_by_desk" {
+				continue
+			}
+			snap, err := d.Store.LatestSnapshot(code)
+			if err != nil || snap == nil || legacySnapKey(snap.Data) != key {
+				continue
+			}
+			if reopened, ok := d.reopenClosedShift(code); ok {
+				target = reopened
+				how = "reopened"
+				break
+			}
+		}
+	}
+	if target == nil {
+		code, err := d.allocateRoom(owner, false)
+		if err != nil || code == "" {
+			writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
+			return
+		}
+		var ok bool
+		target, ok = d.Rooms.Get(code)
+		if !ok {
+			writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
+			return
+		}
+		how = "created"
+	}
+	if current != nil && current.Code != target.Code && !roomHasWebDesk(current) {
+		d.Rooms.CloseWithReason(current.Code, "parked")
+	}
+	if how == "created" && current != nil {
+		if err := d.inheritShiftAccess(current.Code, target.Code); err != nil && d.log != nil {
+			d.log.Printf("inherit access %s -> %s: %v", current.Code, target.Code, err)
+		}
+	}
+	if !d.Runtime.OpenStand {
+		if err := d.grantShiftMember(target.Code, claims.Login); err != nil && d.log != nil {
+			d.log.Printf("grant shift member %s/%s: %v", target.Code, claims.Login, err)
+		}
+	}
+	d.addEvent(claims.Login, "airport_switch", map[string]any{
+		"from": claims.Room, "key": key, "how": how,
+	}, target.Code)
+	session := claims
+	session.Room = target.Code
+	issued, err := d.issue(session)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "internal")
 		return
 	}
-	issued["room"] = room.Code
+	issued["airport"] = map[string]any{"key": key, "how": how}
 	writeJSON(w, r, http.StatusOK, issued)
 }
 
 func (d *deps) workersList(w http.ResponseWriter, r *http.Request) {
-	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
-	if code == "" {
-		if claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret); err == nil {
-			code = claims.Room
-		}
+	ip := clientIP(r, d.trusted)
+	if d.workersMisses.over(ip) || d.workersLimit.hit(ip) {
+		writeError(w, r, http.StatusTooManyRequests, "too_many_requests")
+		return
 	}
+	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
 	room, ok := d.Rooms.Get(code)
 	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
+		d.workersMisses.hit(ip)
+		writeError(w, r, http.StatusNotFound, "room_closed")
 		return
 	}
 	st := room.Host.State()
 	items := make([]map[string]any, 0, len(st.Workers))
 	for _, wk := range st.Workers {
 		items = append(items, map[string]any{
-			"id": wk.ID, "name": wk.Name, "categoryCode": wk.CategoryCode, "status": wk.Status,
+			"id": wk.ID, "name": wk.Name, "categoryCode": wk.CategoryCode,
 		})
 	}
 	writeJSON(w, r, http.StatusOK, items)
@@ -227,16 +360,11 @@ func (d *deps) journal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Store == nil {
-		writeJSON(w, r, http.StatusOK, []any{})
+	limit, after, before, ok := legacyJournalQuery(w, r)
+	if !ok {
 		return
 	}
-	evs, err := d.Store.ListEvents(claims.Room, queryInt(r, "limit", 100, 1, 1000))
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "internal")
-		return
-	}
-	writeJSON(w, r, http.StatusOK, evs)
+	d.legacyJournalEvents(w, r, claims, limit, after, before)
 }
 
 func (d *deps) commandsList(w http.ResponseWriter, r *http.Request) {
@@ -244,16 +372,11 @@ func (d *deps) commandsList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Store == nil {
-		writeJSON(w, r, http.StatusOK, []any{})
+	limit, after, before, ok := legacyJournalQuery(w, r)
+	if !ok {
 		return
 	}
-	cmds, err := d.Store.ListCommands(claims.Room, queryInt(r, "limit", 100, 1, 1000))
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "internal")
-		return
-	}
-	writeJSON(w, r, http.StatusOK, cmds)
+	d.legacyJournalCommands(w, r, claims, limit, after, before)
 }
 
 func (d *deps) decisionsList(w http.ResponseWriter, r *http.Request) {
@@ -261,16 +384,11 @@ func (d *deps) decisionsList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Store == nil {
-		writeJSON(w, r, http.StatusOK, []any{})
+	limit, after, before, ok := legacyJournalQuery(w, r)
+	if !ok {
 		return
 	}
-	decs, err := d.Store.ListDecisions(claims.Room, queryInt(r, "limit", 100, 1, 1000))
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "internal")
-		return
-	}
-	writeJSON(w, r, http.StatusOK, decs)
+	d.legacyJournalDecisions(w, r, claims, limit, after, before)
 }
 
 func (d *deps) timeline(w http.ResponseWriter, r *http.Request) {
@@ -278,29 +396,7 @@ func (d *deps) timeline(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d.writeTimeline(w, r, claims.Room)
-}
-
-func (d *deps) writeTimeline(w http.ResponseWriter, r *http.Request, roomCode string) {
-	if d.Store == nil {
-		writeJSON(w, r, http.StatusOK, map[string]any{"room": roomCode, "items": []any{}})
-		return
-	}
-	limit := queryInt(r, "limit", 200, 1, 1000)
-	evs, _ := d.Store.ListEvents(roomCode, limit)
-	cmds, _ := d.Store.ListCommands(roomCode, limit)
-	decs, _ := d.Store.ListDecisions(roomCode, limit)
-	items := make([]map[string]any, 0, len(evs)+len(cmds)+len(decs))
-	for _, e := range evs {
-		items = append(items, map[string]any{"kind": "event", "ts": e.TS, "actor": e.Actor, "type": e.Type, "data": e.Data})
-	}
-	for _, c := range cmds {
-		items = append(items, map[string]any{"kind": "command", "ts": c.TS, "simSec": c.SimSec, "actor": c.Actor, "type": c.Type, "payload": c.Payload})
-	}
-	for _, dec := range decs {
-		items = append(items, map[string]any{"kind": "decision", "ts": dec.TS, "simSec": dec.SimSec, "taskId": dec.TaskID, "stand": dec.Stand, "priority": dec.Priority, "etaMin": dec.EtaMin})
-	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"room": roomCode, "items": items})
+	d.legacyTimelineFor(w, r, claims.Room, claims)
 }
 
 func (d *deps) shiftsList(w http.ResponseWriter, r *http.Request) {
@@ -308,54 +404,67 @@ func (d *deps) shiftsList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if d.Store == nil {
-		writeJSON(w, r, http.StatusOK, []any{})
+	limit64, ok := legacyIntParam(w, r, "limit", 30, 1, 100)
+	if !ok {
 		return
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
 	if code == "" {
-		owner := claims.Login
-		if claims.Login == "chief" {
-			owner = ""
+		filterOwner := claims.Login != "chief"
+		owner := v1OwnerOf(claims.Login)
+		rooms := d.normalizedClosedRooms(int(limit64), owner, filterOwner)
+		items := make([]map[string]any, 0, len(rooms))
+		for _, room := range rooms {
+			items = append(items, legacyArchiveItem(room))
 		}
-		rooms, err := d.Store.ListRooms(true, owner, queryInt(r, "limit", 30, 1, 100))
-		if err != nil {
-			writeError(w, r, http.StatusInternalServerError, "internal")
-			return
-		}
-		writeJSON(w, r, http.StatusOK, rooms)
+		writeJSON(w, r, http.StatusOK, items)
+		return
+	}
+	if d.Store == nil {
+		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
 	room, err := d.Store.GetRoom(code)
-	if err != nil || room == nil || room.ClosedAt == nil {
+	if err != nil || room == nil || room.ClosedAt == nil || !d.legacyCanSeeRoom(claims, *room) {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	snap, _ := d.Store.LatestSnapshot(code)
-	writeJSON(w, r, http.StatusOK, map[string]any{
-		"code": room.Code, "createdAt": room.CreatedAt, "closedAt": room.ClosedAt,
-		"closeReason": room.CloseReason, "resumable": snap != nil, "tasks": []any{},
-	})
+	snap, _ := d.Store.LatestSnapshot(room.Code)
+	out := legacyArchiveItem(*room)
+	out["resumable"] = snap != nil
+	if snap != nil {
+		out["tasks"] = legacyTaskRows(snap.Data)
+	} else {
+		out["tasks"] = []map[string]any{}
+	}
+	writeJSON(w, r, http.StatusOK, out)
 }
 
 func (d *deps) shiftsTimeline(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.access(w, r); !ok {
+	claims, ok := d.access(w, r)
+	if !ok {
 		return
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
-	if code == "" {
+	if d.Store == nil {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	d.writeTimeline(w, r, code)
+	room, err := d.Store.GetRoom(code)
+	if err != nil || room == nil || room.ClosedAt == nil || !d.legacyCanSeeRoom(claims, *room) {
+		writeError(w, r, http.StatusNotFound, "not_found")
+		return
+	}
+	d.legacyTimelineFor(w, r, room.Code, claims)
 }
 
 func (d *deps) shiftsExport(w http.ResponseWriter, r *http.Request) {
-	if strings.EqualFold(r.URL.Query().Get("format"), "csv") {
-		d.shiftsCSV(w, r)
+	claims, ok := d.access(w, r)
+	if !ok {
 		return
 	}
-	if _, ok := d.access(w, r); !ok {
+	if strings.EqualFold(r.URL.Query().Get("format"), "csv") {
+		d.legacyShiftCSV(w, r, claims)
 		return
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
@@ -364,18 +473,48 @@ func (d *deps) shiftsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room, err := d.Store.GetRoom(code)
-	if err != nil || room == nil {
+	if err != nil || room == nil || room.ClosedAt == nil || !d.legacyCanSeeRoom(claims, *room) {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	evs, _ := d.Store.ListEvents(code, 1000)
-	cmds, _ := d.Store.ListCommands(code, 1000)
-	decs, _ := d.Store.ListDecisions(code, 1000)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="lineops-shift-%s.json"`, code))
-	writeJSON(w, r, http.StatusOK, map[string]any{
+	snap, _ := d.Store.LatestSnapshot(room.Code)
+	tasks := []map[string]any{}
+	if snap != nil {
+		tasks = legacyTaskRows(snap.Data)
+	}
+	keepIP := claims.Login == "chief"
+	evsRaw, _ := d.Store.ListEvents(room.Code, 1000)
+	cmdsRaw, _ := d.Store.ListCommands(room.Code, 1000)
+	decsRaw, _ := d.Store.ListDecisions(room.Code, 1000)
+	reverseAny(evsRaw)
+	reverseAny(cmdsRaw)
+	reverseAny(decsRaw)
+	events := make([]map[string]any, 0, len(evsRaw))
+	for _, ev := range evsRaw {
+		events = append(events, legacyEventView(ev, keepIP))
+	}
+	commands := make([]map[string]any, 0, len(cmdsRaw))
+	for _, c := range cmdsRaw {
+		commands = append(commands, legacyCommandView(c))
+	}
+	decisions := make([]map[string]any, 0, len(decsRaw))
+	for _, dec := range decsRaw {
+		decisions = append(decisions, legacyDecisionView(dec))
+	}
+	bundle := map[string]any{
 		"format": "lineops-shift-archive", "version": 1, "exportedAt": d.Now().UnixMilli(),
-		"shift": room, "events": evs, "commands": cmds, "decisions": decs,
-	})
+		"shift": legacyArchiveItem(*room), "tasks": tasks,
+		"events": events, "commands": commands, "decisions": decisions,
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="lineops-shift-%s.json"`, room.Code))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }
 
 func (d *deps) shiftsCSV(w http.ResponseWriter, r *http.Request) {
@@ -383,26 +522,15 @@ func (d *deps) shiftsCSV(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
-	if code == "" {
-		code = claims.Room
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="lineops-shift-%s.csv"`, code))
-	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"ts", "actor", "type", "room"})
-	if d.Store != nil {
-		if evs, err := d.Store.ListEvents(code, 1000); err == nil {
-			for _, e := range evs {
-				_ = cw.Write([]string{strconv.FormatInt(e.TS, 10), e.Actor, e.Type, e.Room})
-			}
-		}
-	}
-	cw.Flush()
+	d.legacyShiftCSV(w, r, claims)
 }
 
 func (d *deps) eventsCSV(w http.ResponseWriter, r *http.Request) {
-	d.shiftsCSV(w, r)
+	claims, ok := d.access(w, r)
+	if !ok {
+		return
+	}
+	d.legacyEventsCSV(w, r, claims)
 }
 
 func (d *deps) shiftsResume(w http.ResponseWriter, r *http.Request) {
@@ -410,30 +538,50 @@ func (d *deps) shiftsResume(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Code string `json:"code"`
+	body, err := legacyReadJSON(r, maxBody)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&body) != nil || body.Code == "" {
+	code := strings.ToUpper(v1Str(body["code"]))
+	if d.Store == nil || code == "" {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	code := strings.ToUpper(strings.TrimSpace(body.Code))
-	if d.Store == nil {
+	src, err := d.Store.GetRoom(code)
+	if err != nil || src == nil || src.ClosedAt == nil || !d.legacyCanSeeRoom(claims, *src) {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
 	snap, err := d.Store.LatestSnapshot(code)
-	if err != nil || snap == nil {
+	if err != nil || snap == nil || len(snap.Data) == 0 {
 		writeError(w, r, http.StatusNotFound, "not_found")
 		return
 	}
-	newCode := randomRoomCode()
-	if _, err := d.Rooms.Create(newCode, snap.Data, d.Store); err != nil {
+	owner := v1OwnerOf(claims.Login)
+	room, err := d.createRoomFromArchive(code, owner)
+	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "no_free_rooms")
 		return
 	}
-	d.addEvent(claims.Login, "shift_resumed", map[string]any{"from": code}, newCode)
-	claims.Room = newCode
+	// Continuing a shift is the same shift: access and participants carry over.
+	access, _ := d.loadShiftAccess()
+	if _, has := access[code]; has {
+		if err := d.inheritShiftAccess(code, room.Code); err != nil && d.log != nil {
+			d.log.Printf("inherit access %s -> %s: %v", code, room.Code, err)
+		}
+	} else if !d.Runtime.OpenStand {
+		if _, err := d.openShiftAccess(room.Code, claims.Login, ""); err != nil && d.log != nil {
+			d.log.Printf("open access %s: %v", room.Code, err)
+		}
+	}
+	if !d.Runtime.OpenStand {
+		if err := d.grantShiftMember(room.Code, claims.Login); err != nil && d.log != nil {
+			d.log.Printf("grant shift member %s/%s: %v", room.Code, claims.Login, err)
+		}
+	}
+	d.addEvent(claims.Login, "shift_resumed", map[string]any{"from": code}, room.Code)
+	claims.Room = room.Code
 	issued, err := d.issue(claims)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "internal")
@@ -444,114 +592,64 @@ func (d *deps) shiftsResume(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, issued)
 }
 
-func (d *deps) weatherMetar(w http.ResponseWriter, r *http.Request) {
-	claims, ok := d.access(w, r)
-	if !ok {
-		return
-	}
-	room, ok := d.Rooms.Get(claims.Room)
-	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
-		return
-	}
-	var in struct {
-		Raw  string `json:"raw"`
-		Mode string `json:"mode"`
-	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&in)
-	mode := in.Mode
-	if mode == "" {
-		mode = "CLEAR"
-		up := strings.ToUpper(in.Raw)
-		switch {
-		case strings.Contains(up, "SN") || strings.Contains(up, "BLSN"):
-			mode = "BLIZZARD"
-		case strings.Contains(up, "FZ") || strings.Contains(up, "GR"):
-			mode = "ICE"
-		case strings.Contains(up, "FG") || strings.Contains(up, "BR"):
-			mode = "FOG"
-		case strings.Contains(up, "RA") || strings.Contains(up, "DZ"):
-			mode = "RAIN"
-		}
-	}
-	cmdRaw, _ := json.Marshal(map[string]any{"type": engine.CmdSetWeather, "mode": mode, "source": in.Raw})
-	if err := room.Host.DispatchJSON(cmdRaw); err != nil {
-		writeError(w, r, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"raw": in.Raw, "mode": mode, "cached": false})
-}
-
 func (d *deps) requestsForm(w http.ResponseWriter, r *http.Request) {
-	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
-	room, ok := d.Rooms.Get(code)
+	room, ok := d.reportRoom(w, r, r.URL.Query().Get("room"))
 	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
 		return
 	}
-	st := room.Host.State()
 	stands := make([]map[string]any, 0)
-	for _, el := range st.CustomElements {
-		if el.Kind == "STAND" {
-			stands = append(stands, map[string]any{"id": el.ID, "label": el.Label, "aircraftType": el.AircraftType})
-		}
+	for _, s := range v1Stands(room.Host.State()) {
+		stands = append(stands, map[string]any{"id": s.ID, "label": s.Label})
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"room": room.Code, "stands": stands})
+	writeJSON(w, r, http.StatusOK, map[string]any{"stands": stands})
 }
 
 func (d *deps) requestsSubmit(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Room       string `json:"room"`
-		Source     string `json:"source"`
-		Reporter   string `json:"reporter"`
-		StandID    string `json:"standId"`
-		StandLabel string `json:"standLabel"`
-		TailNumber string `json:"tailNumber"`
-		Flight     string `json:"flight"`
-		Text       string `json:"text"`
-	}
-	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil || strings.TrimSpace(in.Text) == "" {
-		writeError(w, r, http.StatusBadRequest, "bad_json")
-		return
-	}
-	code := strings.ToUpper(strings.TrimSpace(in.Room))
-	if code == "" {
-		if claims, err := auth.ParseAccessToken(tokenFromRequest(r), d.Secret); err == nil {
-			code = claims.Room
-		}
-	}
-	room, ok := d.Rooms.Get(code)
-	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
-		return
-	}
-	reqID := "REQ-" + strconv.FormatInt(d.Now().UnixMilli(), 36)
-	cmdRaw, _ := json.Marshal(map[string]any{
-		"type": engine.CmdSubmitRequest,
-		"request": map[string]any{
-			"id": reqID, "source": in.Source, "reporter": in.Reporter,
-			"standId": in.StandID, "standLabel": in.StandLabel,
-			"tailNumber": in.TailNumber, "flight": in.Flight, "text": in.Text,
-		},
-	})
-	if err := room.Host.DispatchJSON(cmdRaw); err != nil {
+	body, err := legacyReadJSON(r, maxBody)
+	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "id": reqID, "status": "NEW"})
+	room, ok := d.reportRoom(w, r, v1Str(body["room"]))
+	if !ok {
+		return
+	}
+	id, code := d.legacySubmitRequest(room, body)
+	if code != "" {
+		writeError(w, r, http.StatusBadRequest, code)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"id": id})
 }
 
 func (d *deps) requestsStatus(w http.ResponseWriter, r *http.Request) {
-	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("room")))
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	room, ok := d.Rooms.Get(code)
-	if !ok {
-		writeError(w, r, http.StatusGone, "room_closed")
+	code := r.URL.Query().Get("room")
+	id := r.URL.Query().Get("id")
+	if code != "" {
+		room, ok := d.reportRoom(w, r, code)
+		if !ok {
+			return
+		}
+		status := legacyRequestStatus(room, id)
+		if status == nil {
+			writeError(w, r, http.StatusNotFound, "unknown_request")
+			return
+		}
+		writeJSON(w, r, http.StatusOK, status)
 		return
 	}
-	for _, req := range room.Host.State().Requests {
-		if req.ID == id {
-			writeJSON(w, r, http.StatusOK, req)
+	if _, ok := d.reportRoom(w, r, ""); !ok {
+		return
+	}
+	codes := d.Rooms.ListOpenCodes()
+	sort.Strings(codes)
+	for _, c := range codes {
+		room, ok := d.Rooms.Get(c)
+		if !ok {
+			continue
+		}
+		if status := legacyRequestStatus(room, id); status != nil {
+			writeJSON(w, r, http.StatusOK, status)
 			return
 		}
 	}

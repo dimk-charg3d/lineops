@@ -6,6 +6,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net"
@@ -56,6 +57,9 @@ type Deps struct {
 	// Callers that need registration/docs enabled must set it explicitly;
 	// cmd/lineops-server passes RuntimeFromEnv().
 	Runtime RuntimeConfig
+
+	// MetarFetch overrides the aviationweather.gov request in tests.
+	MetarFetch func(context.Context) (string, error)
 }
 
 type deps struct {
@@ -80,6 +84,14 @@ type deps struct {
 	keyUseLimiter *loginLimiter
 	badKeyLimiter *loginLimiter
 	sessions      *v1SessionRegistry
+	// Node's per-IP and per-room sliding limits (server/app.mjs:558-579).
+	workersLimit  *slidingLimiter
+	workersMisses *slidingLimiter
+	pinMisses     *slidingLimiter
+	registerLimit *slidingLimiter
+	metarMu       sync.Mutex
+	metarCache    *metarCacheEntry
+	metarInflight *metarFlight
 	// keyMu serialises integration key read-modify-write cycles (lastUsedAt,
 	// rotate, create, delete, room migration) so a concurrent lastUsedAt write
 	// cannot resurrect a rotated hash.
@@ -155,6 +167,10 @@ func NewRouter(d Deps) http.Handler {
 	r.limiter = &loginLimiter{limit: r.LoginLimit, window: r.LoginWindow, now: r.Now}
 	r.keyUseLimiter = &loginLimiter{limit: 600, window: time.Minute, now: r.Now}
 	r.badKeyLimiter = &loginLimiter{limit: 30, window: time.Minute, now: r.Now}
+	r.workersLimit = newSlidingLimiter(time.Minute, 120, r.Now)
+	r.workersMisses = newSlidingLimiter(10*time.Minute, 30, r.Now)
+	r.pinMisses = newSlidingLimiter(10*time.Minute, 30, r.Now)
+	r.registerLimit = newSlidingLimiter(time.Hour, 10, r.Now)
 	r.sessions = newV1SessionRegistry(r.Now)
 	r.metrics = newMetrics(r.Now)
 	r.log = r.Logger
@@ -276,15 +292,26 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, status int, code string) {
+	writeErrorDetail(w, r, status, code, "")
+}
+
+func writeErrorDetail(w http.ResponseWriter, r *http.Request, status int, code, detail string) {
 	message := errorText[code]
+	if message == "" {
+		message = hub.CommandErrors[code]
+	}
 	if message == "" {
 		message = code
 	}
-	writeJSON(w, r, status, map[string]any{
+	body := map[string]any{
 		"error":     code,
 		"message":   message,
 		"requestId": requestID(r),
-	})
+	}
+	if detail != "" {
+		body["detail"] = detail
+	}
+	writeJSON(w, r, status, body)
 }
 
 func (d *deps) methodNotAllowed(w http.ResponseWriter, r *http.Request) {

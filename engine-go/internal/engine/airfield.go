@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"math"
 	"sort"
 	"strings"
@@ -16,30 +15,6 @@ func (e *Engine) mapSpanM() float64 {
 	return 1800.0
 }
 
-func (e *Engine) rebuildStandIndex() {
-	e.standByID = make(map[string]Stand)
-	for _, el := range e.snapshot.State.CustomElements {
-		if el.Kind == "STAND" {
-			e.standByID[el.ID] = Stand{
-				ID:           el.ID,
-				Label:        el.Label,
-				Complex:      el.Complex,
-				X:            el.X,
-				Y:            el.Y,
-				AircraftType: el.AircraftType,
-			}
-		}
-	}
-	for _, p := range e.snapshot.State.Phantoms {
-		e.standByID[p.ID] = p
-	}
-	for _, s := range BuiltinStands(e.snapshot.State.AirfieldMode) {
-		if _, exists := e.standByID[s.ID]; !exists {
-			e.standByID[s.ID] = s
-		}
-	}
-}
-
 func (e *Engine) findStand(id string) (Stand, bool) {
 	if s, ok := e.standByID[id]; ok {
 		return s, true
@@ -49,15 +24,30 @@ func (e *Engine) findStand(id string) (Stand, bool) {
 			return p, true
 		}
 	}
-	for _, el := range e.snapshot.State.CustomElements {
-		if el.Kind == "STAND" && (el.ID == id || el.Label == id) {
-			return Stand{
-				ID: el.ID, Label: el.Label, Complex: el.Complex,
-				X: el.X, Y: el.Y, AircraftType: el.AircraftType,
-			}, true
+	if e.snapshot.State.AirfieldMode == "CUSTOM" {
+		for _, el := range e.snapshot.State.CustomElements {
+			if el.Kind == "STAND" && (el.ID == id || el.Label == id) {
+				complex := el.Complex
+				if complex == "" {
+					complex = "SOUTH"
+					if el.Y < 45 {
+						complex = "NORTH"
+					}
+				}
+				aircraft := el.AircraftType
+				if aircraft == "" {
+					aircraft = "Airbus A320-200"
+				}
+				label := el.Label
+				if label == "" {
+					label = strings.TrimPrefix(el.ID, "CUST-ST-")
+				}
+				return Stand{ID: el.ID, Label: label, Complex: complex, X: el.X, Y: el.Y, AircraftType: aircraft}, true
+			}
 		}
+		return Stand{}, false
 	}
-	for _, s := range BuiltinStands(e.snapshot.State.AirfieldMode) {
+	for _, s := range BuiltinStands("SVO") {
 		if s.ID == id || s.Label == id {
 			return s, true
 		}
@@ -86,69 +76,59 @@ func (e *Engine) findFacility(id string) (AirportElement, bool) {
 	return AirportElement{}, false
 }
 
-func (e *Engine) setAirfield(mode string, elements []AirportElement, connections []AirportConnection) {
-	s := &e.snapshot.State
-	if mode == "" {
-		mode = "CUSTOM"
-	}
-	s.AirfieldMode = mode
-	if elements != nil {
-		s.CustomElements = append([]AirportElement(nil), elements...)
-		if raw, err := json.Marshal(elements); err == nil {
-			e.snapshot.CustomElements = raw
-		}
-	}
-	if connections != nil {
-		s.CustomConnections = append([]AirportConnection(nil), connections...)
-		if raw, err := json.Marshal(connections); err == nil {
-			e.snapshot.CustomConnections = raw
-		}
-	}
-	e.rebuildStandIndex()
-	e.touch()
-}
-
-// takeVehicle reserves one vehicle from VehiclePool, matching src/services/vehiclePool.ts.
+// takeVehicle is takeVehicle() from src/services/vehiclePool.ts.
 func (e *Engine) takeVehicle(parkingID, kind string) (string, bool) {
-	for i := range e.snapshot.State.VehiclePool {
-		p := &e.snapshot.State.VehiclePool[i]
-		if parkingID != "" && p.ID != parkingID {
+	s := &e.snapshot.State
+	for i := range s.VehiclePool {
+		p := &s.VehiclePool[i]
+		if p.ID != parkingID {
 			continue
 		}
-		if p.Available <= 0 {
-			continue
-		}
-		if kind != "" && len(p.Kinds) > 0 {
-			if p.Kinds[kind] <= 0 {
-				continue
+		if kind != "" {
+			current := p.Kinds[kind]
+			if current <= 0 {
+				return "", false
 			}
-			p.Kinds[kind]--
+			p.Kinds[kind] = current - 1
+		} else {
+			if p.Available <= 0 {
+				return "", false
+			}
+			p.Available--
 		}
-		p.Available--
+		e.snapshot.VehiclePool = cloneSlice(s.VehiclePool)
 		return p.ID, true
 	}
 	return "", false
 }
 
-// returnVehicle returns a borrowed vehicle back to its parking pool.
+// returnVehicle is returnVehicle() from src/services/vehiclePool.ts.
 func (e *Engine) returnVehicle(parkingID, kind string) {
 	if parkingID == "" {
 		return
 	}
-	for i := range e.snapshot.State.VehiclePool {
-		p := &e.snapshot.State.VehiclePool[i]
+	s := &e.snapshot.State
+	for i := range s.VehiclePool {
+		p := &s.VehiclePool[i]
 		if p.ID != parkingID {
 			continue
+		}
+		if kind != "" {
+			if p.Kinds == nil {
+				return
+			}
+			capVal, hasCap := p.KindsCapacity[kind]
+			cur := p.Kinds[kind]
+			if !hasCap || cur < capVal {
+				p.Kinds[kind] = cur + 1
+			}
+			e.snapshot.VehiclePool = cloneSlice(s.VehiclePool)
+			return
 		}
 		if p.Available < p.Capacity {
 			p.Available++
 		}
-		if kind != "" && p.Kinds != nil {
-			capVal := p.KindsCapacity[kind]
-			if capVal == 0 || p.Kinds[kind] < capVal {
-				p.Kinds[kind]++
-			}
-		}
+		e.snapshot.VehiclePool = cloneSlice(s.VehiclePool)
 		return
 	}
 }
@@ -597,7 +577,11 @@ func svoFacilities() []AirportElement {
 		if f.Type == "HANGAR" {
 			kind = "HANGAR_BASE"
 		}
-		out = append(out, AirportElement{ID: f.ID, Label: f.Name, Code: f.Code, Kind: kind, X: f.X, Y: f.Y})
+		complex := "SOUTH"
+		if f.Y < 47.37 {
+			complex = "NORTH"
+		}
+		out = append(out, AirportElement{ID: f.ID, Label: f.Name, Code: f.Code, Kind: kind, Complex: complex, X: f.X, Y: f.Y})
 	}
 	return out
 }

@@ -81,6 +81,54 @@ type v1VehicleRow struct {
 	Own          bool
 }
 
+var v1DefaultParkingKindsOrder = map[string][]string{
+	"PARKING_1": {"LIFT", "AVIONICS_TEST_SET", "BORESCOPE_CART", "OIL_TRUCK", "GPU", "NITROGEN_CART", "HYDRAULIC_CART", "WHEEL_CHANGE_TRUCK"},
+	"PARKING_2": {"LIFT", "AVIONICS_TEST_SET", "FUEL_TRUCK", "OIL_TRUCK", "BORESCOPE_CART", "GPU", "NITROGEN_CART", "OXYGEN_CART", "AIR_START_UNIT"},
+}
+
+var v1VehicleKindOrder = map[string]int{}
+
+func init() {
+	order := []string{
+		"LIFT", "AVIONICS_TEST_SET", "FUEL_TRUCK", "OIL_TRUCK", "BORESCOPE_CART",
+		"GPU", "NITROGEN_CART", "HYDRAULIC_CART", "OXYGEN_CART", "WHEEL_CHANGE_TRUCK", "AIR_START_UNIT",
+	}
+	for i, kind := range order {
+		v1VehicleKindOrder[kind] = i
+	}
+}
+
+func v1VehicleKindsOrdered(parkingID string, kinds map[string]float64) []string {
+	if len(kinds) == 0 {
+		return nil
+	}
+	if canonical, ok := v1DefaultParkingKindsOrder[parkingID]; ok && len(canonical) == len(kinds) {
+		match := true
+		for _, k := range canonical {
+			if _, ok := kinds[k]; !ok {
+				match = false
+				break
+			}
+		}
+		if match {
+			return canonical
+		}
+	}
+	out := make([]string, 0, len(kinds))
+	for k := range kinds {
+		out = append(out, k)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		oi, oki := v1VehicleKindOrder[out[i]]
+		oj, okj := v1VehicleKindOrder[out[j]]
+		if oki && okj && oi != oj {
+			return oi < oj
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
 // v1VehicleRoster is buildVehicleRoster() from src/services/vehicleRoster.ts:
 // parking slots first (service class, then every kind class), then the cars
 // individually assigned to workers.
@@ -94,13 +142,10 @@ func v1VehicleRoster(st engine.State) []v1VehicleRow {
 		}
 		classes := make([]slotClass, 0, 1+len(p.KindsCapacity))
 		classes = append(classes, slotClass{capacity: p.Capacity})
-		// Object.entries() keeps insertion order in Node; Go maps do not, so
-		// sort the kinds to keep callsign order deterministic.
-		kinds := make([]string, 0, len(p.KindsCapacity))
-		for k := range p.KindsCapacity {
-			kinds = append(kinds, k)
-		}
-		sort.Strings(kinds)
+		// Node's Object.entries() keeps the insertion order of the snapshot.
+		// Go maps do not preserve it; use the exact default GSE order for the
+		// built-in parkings and a stable kind order otherwise.
+		kinds := v1VehicleKindsOrdered(p.ID, p.KindsCapacity)
 		for _, k := range kinds {
 			classes = append(classes, slotClass{kind: k, capacity: p.KindsCapacity[k]})
 		}

@@ -296,12 +296,14 @@ func RegisterWSWith(mux *http.ServeMux, rooms *RoomManager, secret []byte, opts 
 				}
 				dropped++
 				if kind == "cmd" {
-					var id any
-					_ = json.Unmarshal(msg["id"], &id)
-					c.enqueue(map[string]any{
-						"t": "ack", "id": id, "ok": false,
-						"error": "rate_limited", "message": "Слишком много действий подряд, повторите через секунду",
-					}, false)
+					if rawID, hasID := msg["id"]; hasID && len(rawID) > 0 {
+						var id any
+						_ = json.Unmarshal(rawID, &id)
+						c.enqueue(map[string]any{
+							"t": "ack", "id": id, "ok": false,
+							"error": "rate_limited", "message": "Слишком много действий подряд, повторите через секунду",
+						}, false)
+					}
 				}
 				if dropped >= o.FloodClose {
 					c.requestClose(CloseRateLimited, "rate_limited")
@@ -389,6 +391,10 @@ type Client struct {
 	sentAt  time.Time
 	ident   clientIdentity
 	room    *Room
+	// lastGpsFix/gpsAt are the per-socket GPS throttle and outlier state from
+	// server/host.mjs:968-1003.
+	lastGpsFix *gpsClientFix
+	gpsAt      int64
 
 	role atomic.Value // string
 }
@@ -398,20 +404,28 @@ type closeInfo struct {
 	reason string
 }
 
+type gpsClientFix struct {
+	X float64
+	Y float64
+	T int64
+}
+
 type clientIdentity struct {
 	SID      string
 	Dev      string
+	DevName  string
 	DeviceID string
 	Login    string
 	WorkerID string
+	JTI      string
 }
 
 func (c *Client) setIdentity(claims auth.Claims) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ident = clientIdentity{
-		SID: claims.SID, Dev: claims.Dev, DeviceID: claims.DeviceID,
-		Login: claims.Login, WorkerID: claims.WorkerID,
+		SID: claims.SID, Dev: claims.Dev, DevName: claims.DevName, DeviceID: claims.DeviceID,
+		Login: claims.Login, WorkerID: claims.WorkerID, JTI: claims.JTI,
 	}
 }
 
@@ -432,7 +446,9 @@ func (c *Client) WorkerID() string { return c.identity().WorkerID }
 func (c *Client) Login() string    { return c.identity().Login }
 func (c *Client) SID() string      { return c.identity().SID }
 func (c *Client) Dev() string      { return c.identity().Dev }
+func (c *Client) DevName() string  { return c.identity().DevName }
 func (c *Client) DeviceID() string { return c.identity().DeviceID }
+func (c *Client) JTI() string      { return c.identity().JTI }
 
 func (c *Client) markAuthed()  { c.authedFlag.Store(true) }
 func (c *Client) authed() bool { return c.authedFlag.Load() }
@@ -522,7 +538,9 @@ func (c *Client) writePump() {
 				c.finish()
 				return
 			}
-			c.enqueue(map[string]any{"t": "hb", "ts": c.opts.Now().UnixMilli()}, false)
+			if c.authed() {
+				c.enqueue(map[string]any{"t": "hb", "ts": c.opts.Now().UnixMilli()}, false)
+			}
 		case <-c.done:
 			return
 		}

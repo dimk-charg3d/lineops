@@ -149,7 +149,7 @@ func TestV1AdminRoutes(t *testing.T) {
 		}
 	}
 	h := NewRouter(deps)
-	token, _ := adminLogin(t, h)
+	token, chiefRoom := adminLogin(t, h)
 
 	t.Run("keys require auth", func(t *testing.T) {
 		rec := doJSONReq(t, h, http.MethodGet, "/api/v1/keys", "", nil)
@@ -667,13 +667,35 @@ func TestV1AdminRoutes(t *testing.T) {
 		adminWSExpectClosed(t, conn, 4003)
 	})
 
-	t.Run("desk revoke marks REVOKED and closes other-room sockets", func(t *testing.T) {
+	t.Run("desk revoke enforces shift scope and closes sockets", func(t *testing.T) {
 		srv := httptest.NewServer(h)
 		defer srv.Close()
-		aliceToken, _, aliceSID := adminLoginAs(t, h, "alice", "pw-alice")
+		// A session in another shift is forbidden, like Node's mayRevoke().
+		otherToken, _, otherSID := adminLoginAs(t, h, "alice", "pw-alice")
+		forbidden := doJSONReq(t, h, http.MethodPost, "/api/sessions/revoke", token, map[string]any{"sid": otherSID})
+		if forbidden.Code != http.StatusForbidden {
+			t.Fatalf("cross-shift revoke = %d, want 403: %s", forbidden.Code, forbidden.Body.String())
+		}
+		if me := doJSONReq(t, h, http.MethodGet, "/api/v1/me", otherToken, nil); me.Code != http.StatusOK {
+			t.Fatalf("cross-shift revoke must not revoke token: %d", me.Code)
+		}
+		unknown := doJSONReq(t, h, http.MethodPost, "/api/sessions/revoke", token, map[string]any{"sid": "no-such-sid"})
+		if unknown.Code != http.StatusNotFound {
+			t.Fatalf("unknown sid revoke = %d, want 404: %s", unknown.Code, unknown.Body.String())
+		}
+
+		// Chief sits in the same shift and revokes alice's sid over the desk API.
+		login := doJSONReq(t, h, http.MethodPost, "/api/login", "", map[string]any{
+			"login": "alice", "password": "pw-alice", "room": chiefRoom,
+		})
+		if login.Code != http.StatusOK {
+			t.Fatalf("alice same-room login = %d: %s", login.Code, login.Body.String())
+		}
+		loginBody := adminDecode(t, login)
+		aliceToken, _ := loginBody["token"].(string)
+		aliceSID, _ := loginBody["sid"].(string)
 		conn := adminWSDial(t, srv, aliceToken)
 
-		// Chief sits in another shift and revokes alice's sid over the desk API.
 		revoke := doJSONReq(t, h, http.MethodPost, "/api/sessions/revoke", token, map[string]any{"sid": aliceSID})
 		if revoke.Code != http.StatusOK {
 			t.Fatalf("desk revoke = %d: %s", revoke.Code, revoke.Body.String())

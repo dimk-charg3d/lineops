@@ -367,20 +367,36 @@ type ShiftHost struct {
 
 	mu      sync.Mutex
 	clients map[*Client]struct{}
-	flagged map[string]struct{}
+	// clientOrder preserves Node Set insertion order for engineerIds/deskList
+	// devices without depending on Go map iteration randomness.
+	clientOrder []*Client
+	flagged     map[string]struct{}
 	// seenDesks/seenEngineers are ever-seen sets for the shift archive, like
 	// Host.seenDesks / Host.seenEngineers in server/host.mjs:443-444,834,886.
 	// A client that disconnected before the shift closed still counts.
 	seenDesks     map[string]struct{}
 	seenEngineers map[string]struct{}
 	revision      uint64
-	chatMu        sync.Mutex
-	chatMessages  []store.ChatMessage
-	ticker        *time.Ticker
-	stop          chan struct{}
-	stopOnce      sync.Once
-	wg            sync.WaitGroup
+	airfieldRev   atomic.Int64
+	// deskManualAck is Host.deskManualAck (server/host.mjs:442,1249).
+	deskManualAck      map[string]struct{}
+	deskManualAckOrder []string
+	chatSeq            atomic.Int64
+	// handledCids is the in-memory Map from Host (server/host.mjs:429,1028-
+	// 1037,1222-1231), capped at HANDLED_CIDS_MAX entries.
+	handledMu    sync.Mutex
+	handledCids  map[string]map[string]any
+	handledOrder []string
+	chatMu       sync.Mutex
+	chatMessages []store.ChatMessage
+	ticker       *time.Ticker
+	stop         chan struct{}
+	stopOnce     sync.Once
+	wg           sync.WaitGroup
 }
+
+const handledCidsMax = 2000
+const gpsMinIntervalMs = 250
 
 func newShiftHost(code string, eng *engine.Engine, st store.Store, opts Options) *ShiftHost {
 	return &ShiftHost{
@@ -389,6 +405,8 @@ func newShiftHost(code string, eng *engine.Engine, st store.Store, opts Options)
 		flagged:       make(map[string]struct{}),
 		seenDesks:     make(map[string]struct{}),
 		seenEngineers: make(map[string]struct{}),
+		deskManualAck: make(map[string]struct{}),
+		handledCids:   make(map[string]map[string]any),
 		stop:          make(chan struct{}),
 	}
 }
@@ -456,13 +474,33 @@ func (h *ShiftHost) Tick() {
 
 // AddClient sends the first full state only after ws.go has queued ready.
 func (h *ShiftHost) AddClient(c *Client) {
-	if isWebDesk(c) {
-		if h.onDesk != nil {
-			h.onDesk()
+	// Same-device engineer reconnect quietly replaces the stale socket
+	// (server/host.mjs:865-879). Other devices stay connected in parallel.
+	if c.Role() == RoleEngineer && c.WorkerID() != "" {
+		for _, existing := range h.clientsSnapshot() {
+			if existing == c || existing.Role() != RoleEngineer || existing.WorkerID() != c.WorkerID() {
+				continue
+			}
+			id, oldID := c.identity(), existing.identity()
+			sameDevice := (id.SID != "" && oldID.SID != "" && id.SID == oldID.SID) ||
+				(id.DeviceID != "" && oldID.DeviceID != "" && id.DeviceID == oldID.DeviceID) ||
+				(id.Dev != "" && oldID.Dev != "" && id.Dev == oldID.Dev)
+			if sameDevice {
+				existing.requestClose(CloseRoomClosed, "reconnected")
+				h.RemoveClient(existing)
+			}
 		}
 	}
+	if isWebDesk(c) && h.onDesk != nil {
+		h.onDesk()
+	}
 	h.mu.Lock()
+	if _, exists := h.clients[c]; exists {
+		h.mu.Unlock()
+		return
+	}
 	h.clients[c] = struct{}{}
+	h.clientOrder = append(h.clientOrder, c)
 	if isWebDesk(c) {
 		if login := c.Login(); login != "" {
 			h.seenDesks[login] = struct{}{}
@@ -476,6 +514,10 @@ func (h *ShiftHost) AddClient(c *Client) {
 	h.revision++
 	rev := h.revision
 	h.mu.Unlock()
+
+	if c.Role() == RoleEngineer && c.WorkerID() != "" {
+		h.dispatchQuiet(map[string]any{"type": string(engine.CmdSetLiveWorker), "workerId": c.WorkerID(), "live": true})
+	}
 	// Node records every authenticated socket in the journal
 	// (server/host.mjs:887). The worker id is null for desks.
 	h.addEvent(h.opts.Now().UnixMilli(), c.Login(), "connect", map[string]any{
@@ -486,20 +528,36 @@ func (h *ShiftHost) AddClient(c *Client) {
 	switch c.Role() {
 	case RoleDispatcher, RoleShiftLead:
 		c.enqueue(map[string]any{"t": "state", "rev": rev, "state": compactDeskState(state)}, true)
-		c.enqueue(map[string]any{
-			"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList(),
-		}, false)
+		// Presence goes to the new desk and the other desks, never to engineers.
+		c.enqueue(h.presenceFrame(), false)
+		h.presenceToDesks(c)
 	case RoleEngineer:
 		c.enqueue(map[string]any{"t": "host", "online": true}, true)
-		c.enqueue(engineerView(c.WorkerID(), state, h.opts.Now().UnixMilli()), true)
+		c.enqueue(engineerView(c.WorkerID(), state, h.opts.Now().UnixMilli(), h.airfieldRev.Load()), true)
+		if c.WorkerID() != "" {
+			h.dispatchQuiet(map[string]any{"type": string(engine.CmdSetLiveWorker), "workerId": c.WorkerID(), "live": true})
+		}
+		h.syncManualAck()
+		h.presenceToDesks(nil)
 	}
 }
 
 func (h *ShiftHost) RemoveClient(c *Client) {
 	wasDesk := isWebDesk(c)
+	roleIsDesk := isDeskRole(c.Role())
+	wasEngineer := c.Role() == RoleEngineer
+	workerID := c.WorkerID()
 	h.mu.Lock()
 	_, ok := h.clients[c]
-	delete(h.clients, c)
+	if ok {
+		delete(h.clients, c)
+		for i, existing := range h.clientOrder {
+			if existing == c {
+				h.clientOrder = append(h.clientOrder[:i], h.clientOrder[i+1:]...)
+				break
+			}
+		}
+	}
 	h.mu.Unlock()
 	if !ok {
 		return
@@ -514,18 +572,22 @@ func (h *ShiftHost) RemoveClient(c *Client) {
 	if wasDesk && h.deskCount() == 0 && h.onDesk != nil {
 		h.onDesk()
 	}
-	h.broadcast(map[string]any{
-		"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList(),
-	}, false)
+	if wasEngineer {
+		if workerID != "" && !h.hasConnectedEngineer(workerID) {
+			h.dispatchQuiet(map[string]any{"type": string(engine.CmdSetLiveWorker), "workerId": workerID, "live": false})
+		}
+		h.syncManualAck()
+		h.presenceToDesks(nil)
+	} else if roleIsDesk || wasDesk {
+		h.presenceToDesks(nil)
+	}
 }
 
 func (h *ShiftHost) clientsSnapshot() []*Client {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]*Client, 0, len(h.clients))
-	for c := range h.clients {
-		out = append(out, c)
-	}
+	out := make([]*Client, len(h.clientOrder))
+	copy(out, h.clientOrder)
 	return out
 }
 
@@ -543,7 +605,7 @@ func (h *ShiftHost) AirfieldScene() map[string]any {
 		conns = st.CustomConnections
 	}
 	return map[string]any{
-		"mode": st.AirfieldMode, "rev": h.engine.Version(),
+		"mode": st.AirfieldMode, "rev": h.airfieldRev.Load(),
 		"elements": els, "connections": conns,
 	}
 }
@@ -575,6 +637,9 @@ func (h *ShiftHost) ClientsInfo() []map[string]any {
 	return out
 }
 
+// ForceDisconnectSID closes every socket of a revoked session with 4003
+// session_revoked, matching revokeSession() in server/app.mjs:397-421:4003.
+// Node sends no session_preempted frame for revocation.
 func (h *ShiftHost) ForceDisconnectSID(sid string) int {
 	if sid == "" {
 		return 0
@@ -582,8 +647,23 @@ func (h *ShiftHost) ForceDisconnectSID(sid string) int {
 	closed := 0
 	for _, c := range h.clientsSnapshot() {
 		if c.identity().SID == sid {
-			c.enqueue(map[string]any{"t": "session_preempted", "reason": "Сессия отозвана"}, true)
-			c.requestClose(CloseUnauthorized, "revoked")
+			c.requestClose(CloseUnauthorized, "session_revoked")
+			closed++
+		}
+	}
+	return closed
+}
+
+// ForceDisconnectJTI closes sockets bound to one revoked access-token jti
+// with 4003 token_revoked (server/app.mjs:390-394:405-407).
+func (h *ShiftHost) ForceDisconnectJTI(jti string) int {
+	if jti == "" {
+		return 0
+	}
+	closed := 0
+	for _, c := range h.clientsSnapshot() {
+		if c.identity().JTI == jti {
+			c.requestClose(CloseUnauthorized, "token_revoked")
 			closed++
 		}
 	}
@@ -594,6 +674,9 @@ func (h *ShiftHost) DispatchJSON(rawCmd []byte) error {
 	cmd, err := engine.DecodeCommand(rawCmd)
 	if err != nil {
 		return err
+	}
+	if cmd.Type == engine.CmdSetAirfield {
+		h.airfieldRev.Add(1)
 	}
 	before := h.engine.Version()
 	if err := h.engine.Dispatch(cmd); err != nil {
@@ -619,37 +702,54 @@ func (h *ShiftHost) ExecuteExternal(actor, role string, rawCmd []byte) (rejected
 // named worker (Node asEngineer(): crew responses and engineer AOG checks need
 // the worker id in the permission context).
 func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byte) (rejected string, err error) {
-	cmd, decodeErr := engine.DecodeCommand(rawCmd)
-	if decodeErr != nil {
-		return "bad_command", nil
+	cmd, obj, decodeCode := decodeHostCommand(rawCmd)
+	if decodeCode != "" {
+		h.addEvent(h.opts.Now().UnixMilli(), actor, "command_rejected", map[string]any{
+			"type": nil, "code": decodeCode, "role": role,
+		})
+		return decodeCode, nil
 	}
 	state := h.engine.State()
 	c := &Client{}
 	c.setIdentity(auth.Claims{Login: actor, Role: role, WorkerID: workerID})
 	c.role.Store(role)
 	nowMs := h.opts.Now().UnixMilli()
-	if code := checkCommandPermission(c, cmd, state); code != "" {
+	if code := checkCommandWithObject(c, &cmd, obj, state); code != "" {
+		typeName := any(nil)
+		if t, ok := obj["type"].(string); ok {
+			typeName = jsSlice(t, 40)
+		}
 		h.addEvent(nowMs, actor, "command_rejected", map[string]any{
-			"type": string(cmd.Type), "code": code, "role": role,
+			"type": typeName, "code": code, "role": role,
 		})
 		return code, nil
 	}
-	// Node #command runs #check (permissions) and #validate (payload shape)
-	// before the engine sees the command. Validation failures are rejected
-	// commands, not engine failures.
-	if code := validateExternalCommand(cmd); code != "" {
-		h.addEvent(nowMs, actor, "command_rejected", map[string]any{
-			"type": string(cmd.Type), "code": code, "role": role,
-		})
-		return code, nil
+	if cmd.Type == engine.CmdSetManualAck {
+		set := make(map[string]struct{})
+		order := make([]string, 0)
+		if ids, ok := arrVal(obj["workerIds"]); ok {
+			for _, item := range ids {
+				if s, ok := item.(string); ok {
+					if _, seen := set[s]; !seen {
+						set[s] = struct{}{}
+						order = append(order, s)
+					}
+				}
+			}
+		}
+		h.mu.Lock()
+		h.deskManualAck = set
+		h.deskManualAckOrder = order
+		h.mu.Unlock()
+		h.syncManualAck()
+		return "", nil
 	}
-	cmd = normalizeCommandForNode(cmd, actor, role, workerID, state.SimClockSec)
+	cmd = normalizeCommandForActor(cmd, commandActor{Login: actor, Role: role, WorkerID: workerID, External: true}, state.SimClockSec)
+	if cmd.Type == engine.CmdSetAirfield {
+		h.airfieldRev.Add(1)
+	}
 	before := h.engine.Version()
 	if dispatchErr := h.engine.Dispatch(cmd); dispatchErr != nil {
-		// Node validates command shape/stage in #check/#validate before dispatch
-		// and journals those as command_rejected (server/host.mjs:1239-1247).
-		// The Go engine returns the same codes as CommandError; only real
-		// internal failures stay command_failed.
 		var cmdErr engine.CommandError
 		if errors.As(dispatchErr, &cmdErr) {
 			code := string(cmdErr)
@@ -661,7 +761,7 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 		h.addEvent(nowMs, actor, "command_failed", map[string]any{
 			"type": string(cmd.Type), "error": dispatchErr.Error(),
 		})
-		return "", dispatchErr
+		return "engine_error", dispatchErr
 	}
 	if h.store != nil && cmd.Type != engine.CmdSetManualAck {
 		_ = h.store.AddCommand(store.Command{
@@ -674,65 +774,6 @@ func (h *ShiftHost) ExecuteExternalAs(actor, role, workerID string, rawCmd []byt
 		h.broadcastStateSnapshot()
 	}
 	return "", nil
-}
-
-// normalizeCommandForNode applies the server-side rewrite Node's host #command
-// performs before dispatch and before the audit row is written
-// (server/host.mjs:1283-1290). Only the fields Node itself derives or strips
-// are touched; everything else is left byte-for-byte as the caller sent it.
-func normalizeCommandForNode(cmd engine.Command, actor, role, workerID string, simSec float64) engine.Command {
-	switch cmd.Type {
-	case engine.CmdSetPriority:
-		var p struct {
-			TaskID   string `json:"taskId"`
-			Priority string `json:"priority"`
-		}
-		if json.Unmarshal(cmd.Payload, &p) != nil {
-			return cmd
-		}
-		// Node: by = isDesk(role) ? 'DISPATCHER' : 'ENGINEER'; workerId is
-		// copied from the authenticated engineer context, never from the body.
-		by := "ENGINEER"
-		if role == RoleDispatcher || role == RoleShiftLead {
-			by = "DISPATCHER"
-		}
-		out := map[string]any{"type": string(cmd.Type), "taskId": p.TaskID, "priority": p.Priority, "by": by}
-		if workerID != "" {
-			out["workerId"] = workerID
-		}
-		if raw, err := json.Marshal(out); err == nil {
-			cmd.Payload = raw
-		}
-	case engine.CmdCreateCall:
-		var p struct {
-			Task map[string]any `json:"task"`
-			Auto bool           `json:"auto"`
-		}
-		if json.Unmarshal(cmd.Payload, &p) != nil || p.Task == nil {
-			return cmd
-		}
-		// createdBy is put in by the server; Node's buildExternalCall always
-		// emits part/tool (null when absent) and never elapsedQueueSec.
-		p.Task["createdBy"] = map[string]any{"login": actor, "role": role}
-		if _, ok := p.Task["part"]; !ok {
-			p.Task["part"] = nil
-		}
-		if _, ok := p.Task["tool"]; !ok {
-			p.Task["tool"] = nil
-		}
-		delete(p.Task, "elapsedQueueSec")
-		if _, ok := p.Task["createdAtSimSec"]; !ok {
-			p.Task["createdAtSimSec"] = simSec
-		}
-		out := map[string]any{"type": string(cmd.Type), "task": p.Task}
-		if p.Auto {
-			out["auto"] = true
-		}
-		if raw, err := json.Marshal(out); err == nil {
-			cmd.Payload = raw
-		}
-	}
-	return cmd
 }
 
 func (h *ShiftHost) addEvent(ts int64, actor, typ string, data map[string]any) {
@@ -905,20 +946,29 @@ func (h *ShiftHost) Preempt(c *Client) {
 }
 
 func (h *ShiftHost) engineerIDs() []string {
-	workers := h.engine.State().Workers
 	out := make([]string, 0)
+	seen := make(map[string]bool)
 	for _, c := range h.clientsSnapshot() {
 		if c.Role() != RoleEngineer {
 			continue
 		}
-		for _, w := range workers {
-			if w.ID == c.WorkerID() {
-				out = append(out, w.ID)
-				break
-			}
+		wid := c.WorkerID()
+		if wid == "" || seen[wid] {
+			continue
 		}
+		seen[wid] = true
+		out = append(out, wid)
 	}
 	return out
+}
+
+func (h *ShiftHost) hasConnectedEngineer(workerID string) bool {
+	for _, c := range h.clientsSnapshot() {
+		if c.Role() == RoleEngineer && c.WorkerID() == workerID {
+			return true
+		}
+	}
+	return false
 }
 
 // isWebDesk reports a human desk socket. A Telegram lead bot does not keep a
@@ -942,15 +992,127 @@ func (h *ShiftHost) deskCount() int {
 	return count
 }
 
+// deskList mirrors Host.deskList() (server/host.mjs:817-828):
+// [{login, role, count, devices}], aggregated by role:login, unique devices,
+// sorted by role then login.
 func (h *ShiftHost) deskList() []any {
-	out := make([]any, 0)
+	type entry struct {
+		login   string
+		role    string
+		count   int
+		devices []string
+		seenDev map[string]bool
+	}
+	byKey := make(map[string]*entry)
+	order := make([]string, 0)
 	for _, c := range h.clientsSnapshot() {
 		role := c.Role()
-		if role == RoleDispatcher || role == RoleShiftLead {
-			out = append(out, map[string]any{"login": c.Login(), "role": role})
+		if role != RoleDispatcher && role != RoleShiftLead {
+			continue
+		}
+		login := c.Login()
+		key := role + ":" + login
+		e := byKey[key]
+		if e == nil {
+			e = &entry{login: login, role: role, seenDev: make(map[string]bool)}
+			byKey[key] = e
+			order = append(order, key)
+		}
+		e.count++
+		if dev := c.Dev(); dev != "" && !e.seenDev[dev] {
+			e.seenDev[dev] = true
+			e.devices = append(e.devices, dev)
 		}
 	}
+	entries := make([]*entry, 0, len(order))
+	for _, k := range order {
+		entries = append(entries, byKey[k])
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].role != entries[j].role {
+			return entries[i].role < entries[j].role
+		}
+		return entries[i].login < entries[j].login
+	})
+	out := make([]any, 0, len(entries))
+	for _, e := range entries {
+		devs := e.devices
+		if devs == nil {
+			devs = []string{}
+		}
+		out = append(out, map[string]any{
+			"login": e.login, "role": e.role, "count": e.count, "devices": devs,
+		})
+	}
 	return out
+}
+
+func (h *ShiftHost) presenceFrame() map[string]any {
+	return map[string]any{"t": "presence", "engineers": h.engineerIDs(), "desks": h.deskList()}
+}
+
+// presenceToDesks sends presence only to desk clients. skip (when non-nil)
+// already received its initial presence frame.
+func (h *ShiftHost) presenceToDesks(skip *Client) {
+	frame := h.presenceFrame()
+	for _, c := range h.clientsSnapshot() {
+		if c == skip {
+			continue
+		}
+		role := c.Role()
+		if role == RoleDispatcher || role == RoleShiftLead {
+			c.enqueue(frame, false)
+		}
+	}
+}
+
+// dispatchQuiet applies a server-originated command (SET_LIVE_WORKER,
+// SET_MANUAL_ACK) without command ack/journal/publish side effects, matching
+// direct engine.dispatch calls in server/host.mjs.
+func (h *ShiftHost) dispatchQuiet(cmd map[string]any) {
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		return
+	}
+	decoded, err := engine.DecodeCommand(raw)
+	if err != nil {
+		return
+	}
+	_ = h.engine.Dispatch(decoded)
+}
+
+// RefreshManualAck mirrors Host.refreshManualAck() (server/host.mjs:1713).
+func (h *ShiftHost) RefreshManualAck() { h.syncManualAck() }
+
+func (h *ShiftHost) refreshManualAck() { h.syncManualAck() }
+
+// syncManualAck mirrors Host.#syncManualAck (server/host.mjs:1715-1719):
+// manualAck = union(deskManualAck, connected engineerIds, externalAck workers).
+func (h *ShiftHost) syncManualAck() {
+	h.mu.Lock()
+	order := append([]string(nil), h.deskManualAckOrder...)
+	h.mu.Unlock()
+	ids := make([]string, 0, len(order))
+	seen := make(map[string]bool)
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	for _, id := range order {
+		add(id)
+	}
+	for _, id := range h.engineerIDs() {
+		add(id)
+	}
+	for _, w := range h.engine.State().Workers {
+		if w.ExternalAck != nil && *w.ExternalAck {
+			add(w.ID)
+		}
+	}
+	h.dispatchQuiet(map[string]any{"type": string(engine.CmdSetManualAck), "workerIds": ids})
 }
 
 // OnMessage handles all live WS inbound frames from docs/go-migration-contract.md.
@@ -959,51 +1121,44 @@ func (h *ShiftHost) OnMessage(c *Client, msg map[string]json.RawMessage) {
 	switch stringField(msg, "t") {
 	case "seen":
 		var rev float64
-		_ = json.Unmarshal(msg["rev"], &rev)
-		c.recordSeen(int64(rev))
+		if json.Unmarshal(msg["rev"], &rev) == nil && !math.IsNaN(rev) && !math.IsInf(rev, 0) {
+			c.recordSeen(int64(rev))
+		}
 	case "ping":
-		c.enqueue(map[string]any{"t": "hb", "ts": h.opts.Now().UnixMilli()}, false)
+		// Node sends only a fresh engineer snapshot on ping (server/host.mjs:958-961);
+		// hb comes exclusively from the 15 s heartbeat and only after auth.
 		if c.Role() == RoleEngineer {
-			c.enqueue(engineerView(c.WorkerID(), h.engine.State(), h.opts.Now().UnixMilli()), false)
+			c.enqueue(engineerView(c.WorkerID(), h.engine.State(), h.opts.Now().UnixMilli(), h.airfieldRev.Load()), false)
 		}
 	case "cmd":
 		h.onCmd(c, msg)
 	case "respond":
-		var p struct {
-			ID             any    `json:"id"`
-			NotificationID string `json:"notificationId"`
-			Accept         bool   `json:"accept"`
+		// Legacy engineer-app protocol: server builds RESPOND without id.
+		cmd := map[string]any{"type": string(engine.CmdRespond)}
+		if raw, ok := msg["notificationId"]; ok {
+			var v any
+			if json.Unmarshal(raw, &v) == nil {
+				cmd["notificationId"] = v
+			}
 		}
-		raw, _ := json.Marshal(msg)
-		_ = json.Unmarshal(raw, &p)
-		cmdRaw, _ := json.Marshal(map[string]any{
-			"type": engine.CmdRespond, "notificationId": p.NotificationID, "accept": p.Accept,
-		})
-		h.execCommand(c, p.ID, "", cmdRaw)
+		if raw, ok := msg["accept"]; ok {
+			var v any
+			if json.Unmarshal(raw, &v) == nil {
+				cmd["accept"] = v
+			}
+		}
+		cmdRaw, _ := json.Marshal(cmd)
+		h.execCommandEx(c, nil, false, "", cmdRaw)
 	case "gps":
 		h.onGPS(c, msg)
 	case "gps_clear":
-		wid := c.WorkerID()
-		if wid == "" {
-			wid = stringField(msg, "workerId")
+		h.onGPSClear(c)
+	case "gps_mode":
+		if stringField(msg, "mode") == "synthetic" {
+			h.onGPSClear(c)
 		}
-		if wid == "" {
-			return
-		}
-		cmdRaw, _ := json.Marshal(map[string]any{"type": engine.CmdGPSClear, "workerId": wid})
-		h.execCommand(c, nil, "", cmdRaw)
-	case "gps_mode", "gps_state":
-		wid := c.WorkerID()
-		if wid == "" {
-			wid = stringField(msg, "workerId")
-		}
-		if wid == "" {
-			return
-		}
-		// Keep GPS state/mode changes lightweight without unknown_command errors.
-		if st := stringField(msg, "state"); st != "" {
-			h.broadcast(map[string]any{"t": "gps_state", "workerId": wid, "state": st}, false)
-		}
+	case "gps_state":
+		h.onGPSState(c, msg)
 	case "chat_history":
 		h.onChatHistory(c, msg)
 	case "chat_msg":
@@ -1015,76 +1170,257 @@ func (h *ShiftHost) OnMessage(c *Client, msg map[string]json.RawMessage) {
 	}
 }
 
+func parseMessageObject(msg map[string]json.RawMessage) (map[string]any, bool) {
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return nil, false
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, false
+	}
+	m, ok := v.(map[string]any)
+	return m, ok && m != nil
+}
+
+func parseRawID(raw json.RawMessage) (any, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, true
+	}
+	return v, true
+}
+
 func (h *ShiftHost) onCmd(c *Client, msg map[string]json.RawMessage) {
-	var id any
-	_ = json.Unmarshal(msg["id"], &id)
-	cid := stringField(msg, "cid")
-	if cid != "" && h.store != nil {
-		if cached, err := h.store.HandledCID(cid, h.code); err == nil && len(cached) > 0 {
-			var ack map[string]any
-			if json.Unmarshal(cached, &ack) == nil {
-				if id != nil {
-					ack["id"] = id
-				}
-				ack["cid"] = cid
-				c.enqueue(ack, true)
-				return
-			}
+	id, idPresent := parseRawID(msg["id"])
+	cid := ""
+	cidRaw := ""
+	if raw, ok := msg["cid"]; ok {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			cidRaw = s
+			cid = jsSlice(s, 40)
 		}
 	}
-	rawCmd := msg["cmd"]
-	if len(rawCmd) == 0 {
-		h.sendAck(c, id, cid, false, "bad_command")
-		return
+	if cid != "" {
+		if body := h.lookupHandledCID(cid); body != nil {
+			ack := map[string]any{"t": "ack"}
+			if idPresent {
+				ack["id"] = id
+			}
+			replyCid := cid
+			if cidRaw != "" {
+				replyCid = cidRaw
+			}
+			ack["cid"] = replyCid
+			for k, v := range body {
+				ack[k] = v
+			}
+			c.enqueue(ack, true)
+			return
+		}
 	}
-	h.execCommand(c, id, cid, rawCmd)
+	h.execCommandEx(c, id, idPresent, cid, msg["cmd"])
 }
 
 func (h *ShiftHost) execCommand(c *Client, id any, cid string, rawCmd json.RawMessage) {
-	cmd, err := engine.DecodeCommand(rawCmd)
-	if err != nil {
-		h.sendAck(c, id, cid, false, err.Error())
+	h.execCommandEx(c, id, id != nil, cid, rawCmd)
+}
+
+func (h *ShiftHost) execCommandEx(c *Client, id any, idPresent bool, cid string, rawCmd json.RawMessage) {
+	cmd, obj, decodeCode := decodeHostCommand(rawCmd)
+	typeName := any(nil)
+	if obj != nil {
+		if t, ok := obj["type"].(string); ok {
+			typeName = jsSlice(t, 40)
+		}
+	}
+	if decodeCode != "" {
+		h.rejectCommand(c, id, idPresent, cid, typeName, decodeCode)
 		return
 	}
 	state := h.engine.State()
-	if code := checkCommandPermission(c, cmd, state); code != "" {
-		h.sendAck(c, id, cid, false, code)
+	if code := checkCommandWithObject(c, &cmd, obj, state); code != "" {
+		h.rejectCommand(c, id, idPresent, cid, typeName, code)
 		return
+	}
+	if cmd.Type == engine.CmdSetManualAck {
+		// Node special-cases SET_MANUAL_ACK before normalize/dispatch:
+		// deskManualAck is replaced and merged with connected engineers and
+		// externalAck workers (server/host.mjs:1246-1253,1715-1719).
+		set := make(map[string]struct{})
+		order := make([]string, 0)
+		if ids, ok := arrVal(obj["workerIds"]); ok {
+			for _, item := range ids {
+				if s, ok := item.(string); ok {
+					if _, seen := set[s]; !seen {
+						set[s] = struct{}{}
+						order = append(order, s)
+					}
+				}
+			}
+		}
+		h.mu.Lock()
+		h.deskManualAck = set
+		h.deskManualAckOrder = order
+		h.mu.Unlock()
+		h.syncManualAck()
+		h.replyCommand(c, id, idPresent, cid, true, "")
+		return
+	}
+	if cmd.Type == engine.CmdSetAirfield {
+		h.airfieldRev.Add(1)
 	}
 	actor := c.Login()
 	if actor == "" {
 		actor = c.WorkerID()
 	}
-	cmd = normalizeCommandForNode(cmd, actor, c.Role(), c.WorkerID(), state.SimClockSec)
+	cmd = normalizeCommandForActor(cmd, commandActor{
+		Login: actor, Role: c.Role(), WorkerID: c.WorkerID(), Dev: c.Dev(), DevName: c.DevName(),
+	}, state.SimClockSec)
 	beforeVer := h.engine.Version()
 	if err := h.engine.Dispatch(cmd); err != nil {
-		h.sendAck(c, id, cid, false, err.Error())
+		var cmdErr engine.CommandError
+		if errors.As(err, &cmdErr) {
+			h.rejectCommand(c, id, idPresent, cid, jsSlice(string(cmd.Type), 40), string(cmdErr))
+			return
+		}
+		h.addEvent(h.opts.Now().UnixMilli(), c.Login(), "command_failed", map[string]any{
+			"type": string(cmd.Type), "error": err.Error(),
+		})
+		h.replyCommand(c, id, idPresent, cid, false, "engine_error")
 		return
 	}
-	ack := h.buildAck(id, cid, true, "")
-	if h.store != nil {
-		nowMs := h.opts.Now().UnixMilli()
-		if cmd.Type != engine.CmdSetManualAck {
-			_ = h.store.AddCommand(store.Command{
-				TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
-				Role: c.Role(), Type: string(cmd.Type), Payload: cmd.Payload, Room: h.code,
-			})
-		}
-		if cid != "" {
-			if ackBytes, err := json.Marshal(ack); err == nil {
-				_ = h.store.SaveHandledCID(cid, nowMs, ackBytes, h.code)
+	nowMs := h.opts.Now().UnixMilli()
+	if h.store != nil && cmd.Type != engine.CmdSetManualAck {
+		payload := cmd.Payload
+		if dev := c.Dev(); dev != "" {
+			if pm, ok := payloadObject(payload); ok {
+				pm["device"] = dev
+				if name := c.DevName(); name != "" {
+					pm["deviceName"] = name
+				} else {
+					pm["deviceName"] = nil
+				}
+				if raw, err := json.Marshal(pm); err == nil {
+					payload = raw
+				}
 			}
 		}
+		_ = h.store.AddCommand(store.Command{
+			TS: nowMs, SimSec: state.SimClockSec, Actor: actor,
+			Role: c.Role(), Type: string(cmd.Type), Payload: payload, Room: h.code,
+		})
 	}
-	c.enqueue(ack, true)
+	h.replyCommand(c, id, idPresent, cid, true, "")
 	if h.engine.Version() != beforeVer {
 		h.publishEngineEvents()
 		h.broadcastStateSnapshot()
 	}
 }
 
+func (h *ShiftHost) rejectCommand(c *Client, id any, idPresent bool, cid string, typeName any, code string) {
+	h.addEvent(h.opts.Now().UnixMilli(), c.Login(), "command_rejected", map[string]any{
+		"type": typeName, "code": code, "role": c.Role(),
+	})
+	h.replyCommand(c, id, idPresent, cid, false, code)
+	if c.Role() == RoleEngineer {
+		c.enqueue(map[string]any{
+			"t": "error", "code": code, "message": commandErrorMessage(code),
+		}, true)
+	}
+}
+
+func (h *ShiftHost) replyCommand(c *Client, id any, idPresent bool, cid string, ok bool, errCode string) {
+	body := map[string]any{"ok": ok}
+	if !ok && errCode != "" {
+		body["error"] = errCode
+		body["message"] = commandErrorMessage(errCode)
+	}
+	if cid != "" {
+		h.rememberHandledCID(cid, body)
+	}
+	if c != nil && idPresent {
+		ack := map[string]any{"t": "ack", "id": id}
+		if cid != "" {
+			ack["cid"] = cid
+		}
+		for k, v := range body {
+			ack[k] = v
+		}
+		c.enqueue(ack, true)
+	}
+}
+
+func (h *ShiftHost) rememberHandledMemory(cid string, body map[string]any) {
+	copyBody := make(map[string]any, len(body))
+	for k, v := range body {
+		copyBody[k] = v
+	}
+	h.handledMu.Lock()
+	if _, exists := h.handledCids[cid]; !exists {
+		h.handledOrder = append(h.handledOrder, cid)
+	}
+	h.handledCids[cid] = copyBody
+	if len(h.handledOrder) > handledCidsMax {
+		old := h.handledOrder[0]
+		h.handledOrder = h.handledOrder[1:]
+		delete(h.handledCids, old)
+	}
+	h.handledMu.Unlock()
+}
+
+func (h *ShiftHost) rememberHandledCID(cid string, body map[string]any) {
+	h.rememberHandledMemory(cid, body)
+	if h.store != nil {
+		if raw, err := json.Marshal(body); err == nil {
+			_ = h.store.SaveHandledCID(cid, h.opts.Now().UnixMilli(), raw, h.code)
+		}
+	}
+}
+
+func (h *ShiftHost) lookupHandledCID(cid string) map[string]any {
+	if cid == "" {
+		return nil
+	}
+	h.handledMu.Lock()
+	if b, ok := h.handledCids[cid]; ok {
+		copyBody := make(map[string]any, len(b))
+		for k, v := range b {
+			copyBody[k] = v
+		}
+		h.handledMu.Unlock()
+		return copyBody
+	}
+	h.handledMu.Unlock()
+	if h.store != nil {
+		if raw, err := h.store.HandledCID(cid, h.code); err == nil && len(raw) > 0 {
+			var stored map[string]any
+			if json.Unmarshal(raw, &stored) == nil && stored != nil {
+				if _, hasOK := stored["ok"]; hasOK {
+					body := make(map[string]any)
+					for _, k := range []string{"ok", "error", "message"} {
+						if v, ok := stored[k]; ok {
+							body[k] = v
+						}
+					}
+					h.rememberHandledMemory(cid, body)
+					return body
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (h *ShiftHost) buildAck(id any, cid string, ok bool, errCode string) map[string]any {
-	ack := map[string]any{"t": "ack", "id": id, "ok": ok}
+	ack := map[string]any{"t": "ack", "ok": ok}
+	if id != nil {
+		ack["id"] = id
+	}
 	if cid != "" {
 		ack["cid"] = cid
 	}
@@ -1099,33 +1435,96 @@ func (h *ShiftHost) sendAck(c *Client, id any, cid string, ok bool, errCode stri
 	c.enqueue(h.buildAck(id, cid, ok, errCode), true)
 }
 
+func (h *ShiftHost) onGPSClear(c *Client) {
+	if c.Role() != RoleEngineer || c.WorkerID() == "" {
+		return
+	}
+	c.mu.Lock()
+	c.lastGpsFix = nil
+	c.gpsAt = 0
+	c.mu.Unlock()
+	h.dispatchQuiet(map[string]any{"type": string(engine.CmdGPSClear), "workerId": c.WorkerID()})
+}
+
 func (h *ShiftHost) onGPS(c *Client, msg map[string]json.RawMessage) {
+	if c.Role() != RoleEngineer || c.WorkerID() == "" {
+		return
+	}
+	now := h.opts.Now().UnixMilli()
+	c.mu.Lock()
+	gpsAt := c.gpsAt
+	prev := c.lastGpsFix
+	c.mu.Unlock()
+	if now-gpsAt < gpsMinIntervalMs {
+		return
+	}
+	obj, ok := parseMessageObject(msg)
+	if !ok {
+		return
+	}
+	accuracy, okAcc := numVal(obj["accuracyM"])
+	x, xok := numVal(obj["x"])
+	y, yok := numVal(obj["y"])
+	relative := obj["relative"] == true
+	if !relative {
+		lat, okLat := numVal(obj["lat"])
+		lon, okLon := numVal(obj["lon"])
+		if okLat && okLon {
+			if mx, my, mapped := hubGeoToMap(h.engine.State(), lat, lon); mapped {
+				x, y, xok, yok, relative = mx, my, true, true, false
+			}
+		}
+	}
+	if !xok || !yok || !okAcc || x < 0 || x > 100 || y < 0 || y > 100 || accuracy < 0 {
+		return
+	}
 	wid := c.WorkerID()
-	if wid == "" && (c.Role() == RoleDispatcher || c.Role() == RoleShiftLead) {
-		wid = stringField(msg, "workerId")
-	}
-	if wid == "" {
+	if accuracy > 250 {
+		h.addEvent(now, c.Login(), "track_error", map[string]any{
+			"obj": wid, "reason": "outlier_accuracy", "accuracyM": accuracy,
+		})
 		return
 	}
-	var p struct {
-		X         float64 `json:"x"`
-		Y         float64 `json:"y"`
-		AccuracyM float64 `json:"accuracyM"`
-		Relative  bool    `json:"relative"`
-		AtMs      *int64  `json:"atMs"`
+	if prev != nil {
+		dtSec := math.Max(0.1, float64(now-prev.T)/1000)
+		distM := math.Hypot((x-prev.X)*40, (y-prev.Y)*28)
+		speed := distM / dtSec
+		if speed > 23.5 && distM > 10.0 {
+			h.addEvent(now, c.Login(), "track_error", map[string]any{
+				"obj": wid, "reason": "outlier_speed", "speedMps": math.Round(speed*10) / 10,
+			})
+			return
+		}
 	}
-	raw, _ := json.Marshal(msg)
-	if json.Unmarshal(raw, &p) != nil {
-		return
-	}
-	cmdRaw, _ := json.Marshal(map[string]any{
-		"type": engine.CmdGPSFix, "workerId": wid,
-		"x": p.X, "y": p.Y, "accuracyM": p.AccuracyM,
-		"relative": p.Relative, "atMs": p.AtMs,
+	c.mu.Lock()
+	c.lastGpsFix = &gpsClientFix{X: x, Y: y, T: now}
+	c.gpsAt = now
+	c.mu.Unlock()
+	h.dispatchQuiet(map[string]any{
+		"type": string(engine.CmdGPSFix), "workerId": wid,
+		"x": x, "y": y, "accuracyM": accuracy, "relative": relative,
 	})
-	if cmd, err := engine.DecodeCommand(cmdRaw); err == nil {
-		_ = h.engine.Dispatch(cmd)
+}
+
+func (h *ShiftHost) onGPSState(c *Client, msg map[string]json.RawMessage) {
+	obj, _ := parseMessageObject(msg)
+	stateStr, _ := obj["state"].(string)
+	ev := "gps_recovered"
+	if stateStr == "LOST" {
+		ev = "gps_lost"
 	}
+	wid := c.WorkerID()
+	w := findWorkerState(h.engine.State(), wid)
+	data := map[string]any{"workerId": nullable(wid)}
+	if w != nil {
+		data["workerName"] = w.Name
+	}
+	var lastFix any = float64(0)
+	if v, exists := obj["lastFixSecAgo"]; exists && v != nil {
+		lastFix = v
+	}
+	data["lastFixSecAgo"] = lastFix
+	h.addEvent(h.opts.Now().UnixMilli(), c.Login(), ev, data)
 }
 
 func (h *ShiftHost) publishEngineEvents() {
@@ -1189,43 +1588,56 @@ func (h *ShiftHost) broadcastStateSnapshot() {
 		case RoleDispatcher, RoleShiftLead:
 			cl.enqueue(deskPayload, true)
 		case RoleEngineer:
-			cl.enqueue(engineerView(cl.WorkerID(), state, nowMs), true)
+			cl.enqueue(engineerView(cl.WorkerID(), state, nowMs, h.airfieldRev.Load()), true)
 		}
 	}
 }
 
 func (h *ShiftHost) onChatHistory(c *Client, msg map[string]json.RawMessage) {
 	limit := 100
-	var given float64
-	if err := json.Unmarshal(msg["limit"], &given); err == nil {
-		limit = int(given)
-	}
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > 200 {
-		limit = 200
+	if raw, ok := msg["limit"]; ok && len(raw) > 0 {
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			if n, ok := numVal(v); ok {
+				f := math.Max(1, math.Min(200, n))
+				limit = int(f)
+			}
+		}
 	}
 	msgs := h.chatSnapshot(limit)
 	c.enqueue(map[string]any{"t": "chat_history", "messages": chatWireList(msgs)}, false)
 }
 
+// ensureChatLoadedLocked loads persisted history once while h.chatMu is held.
+func (h *ShiftHost) ensureChatLoadedLocked() {
+	if len(h.chatMessages) > 0 || h.store == nil {
+		return
+	}
+	msgs, err := h.store.ListChatMessages(h.code, 300)
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+	// Store returns newest first; live memory is chronological.
+	chron := make([]store.ChatMessage, 0, len(msgs))
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Timestamp == 0 {
+			m.Timestamp = m.CreatedAt
+		}
+		if len(m.Reactions) == 0 || string(m.Reactions) == "{}" {
+			m.Reactions = nil
+		}
+		chron = append(chron, m)
+	}
+	h.chatMessages = chron
+}
+
 // chatSnapshot returns the last limit messages from the shift chat memory
-// (Node keeps this.chatMessages, up to 50 entries). If the memory is still
-// empty, persisted history is loaded once.
+// (Node keeps this.chatMessages, up to 50 live entries after restore).
 func (h *ShiftHost) chatSnapshot(limit int) []store.ChatMessage {
 	h.chatMu.Lock()
 	defer h.chatMu.Unlock()
-	if len(h.chatMessages) == 0 && h.store != nil {
-		if msgs, err := h.store.ListChatMessages(h.code, 300); err == nil && len(msgs) > 0 {
-			// Store returns newest first; live memory is chronological.
-			chron := make([]store.ChatMessage, 0, len(msgs))
-			for i := len(msgs) - 1; i >= 0; i-- {
-				chron = append(chron, msgs[i])
-			}
-			h.chatMessages = chron
-		}
-	}
+	h.ensureChatLoadedLocked()
 	msgs := h.chatMessages
 	if len(msgs) > limit {
 		msgs = msgs[len(msgs)-limit:]
@@ -1267,57 +1679,96 @@ func chatRecipientMatches(cl *Client, to string) bool {
 	return isDeskRole(role)
 }
 
+func chatString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
 func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
 	// Node protocol wraps the message in {t:'chat_msg', message:{...}}; the
 	// legacy flat shape (fields on the envelope) is also accepted.
-	payload := msg
-	if nested, ok := msg["message"]; ok && len(nested) > 0 && string(nested) != "null" {
-		var inner map[string]json.RawMessage
-		if json.Unmarshal(nested, &inner) == nil && inner != nil {
-			payload = inner
+	var payload map[string]any
+	if raw, ok := msg["message"]; ok {
+		var inner any
+		if json.Unmarshal(raw, &inner) != nil {
+			return
 		}
+		m, ok := inner.(map[string]any)
+		if !ok || m == nil {
+			return
+		}
+		payload = m
+	} else {
+		m, ok := parseMessageObject(msg)
+		if !ok {
+			return
+		}
+		payload = m
 	}
-	var in struct {
-		ID            string   `json:"id"`
-		Room          string   `json:"room"`
-		SenderID      string   `json:"senderId"`
-		SenderName    string   `json:"senderName"`
-		SenderRole    string   `json:"senderRole"`
-		Stand         string   `json:"stand"`
-		Tail          string   `json:"tail"`
-		RecipientID   string   `json:"recipientId"`
-		Text          string   `json:"text"`
-		PhotoURL      string   `json:"photoUrl"`
-		VideoURL      string   `json:"videoUrl"`
-		FileURL       string   `json:"fileUrl"`
-		FileName      string   `json:"fileName"`
-		FileSize      *int64   `json:"fileSize"`
-		AudioURL      string   `json:"audioUrl"`
-		AudioDuration *float64 `json:"audioDuration"`
-		Transcription string   `json:"transcription"`
-		SimTime       *float64 `json:"simTime"`
+	text := ""
+	if s, ok := payload["text"].(string); ok {
+		text = jsSlice(s, 3000)
 	}
-	raw, _ := json.Marshal(payload)
-	if json.Unmarshal(raw, &in) != nil {
+	optURL := func(key string) string {
+		s, ok := payload[key].(string)
+		if !ok || jsLen(s) > 8_000_000 {
+			return ""
+		}
+		return s
+	}
+	photoURL := optURL("photoUrl")
+	videoURL := optURL("videoUrl")
+	fileURL := optURL("fileUrl")
+	audioURL := optURL("audioUrl")
+	fileName := ""
+	if s, ok := payload["fileName"].(string); ok {
+		fileName = jsSlice(s, 255)
+	}
+	var fileSize *int64
+	if f, ok := numVal(payload["fileSize"]); ok {
+		v := int64(f)
+		fileSize = &v
+	}
+	var audioDuration *float64
+	if f, ok := numVal(payload["audioDuration"]); ok {
+		v := f
+		audioDuration = &v
+	}
+	transcription := ""
+	if s, ok := payload["transcription"].(string); ok {
+		transcription = jsSlice(s, 3000)
+	}
+	if text == "" && photoURL == "" && videoURL == "" && fileURL == "" && audioURL == "" {
 		return
 	}
-	if in.Text == "" && in.PhotoURL == "" && in.VideoURL == "" && in.FileURL == "" && in.AudioURL == "" {
-		return
+	to := "all"
+	if s, ok := payload["recipientId"].(string); ok {
+		to = jsSlice(s, 80)
 	}
-	if len(in.Text) > 3000 {
-		in.Text = in.Text[:3000]
+	room := h.code
+	if s, ok := payload["room"].(string); ok && s != "" {
+		room = s
+	} else if room == "" {
+		room = "local"
 	}
-	if len(in.Transcription) > 3000 {
-		in.Transcription = in.Transcription[:3000]
+	id := ""
+	if s, ok := payload["id"].(string); ok {
+		id = s
+	} else {
+		nowMs := h.opts.Now().UnixMilli()
+		id = fmt.Sprintf("msg_%d_%04x", nowMs, h.chatSeq.Add(1)&0xffff)
 	}
 	senderID := c.WorkerID()
 	if senderID == "" {
 		if isDeskRole(c.Role()) {
-			senderID = in.SenderID
-			if len(senderID) > 80 {
-				senderID = senderID[:80]
-			}
-			if senderID == "" {
+			if s, ok := payload["senderId"].(string); ok && s != "" {
+				senderID = jsSlice(s, 80)
+			} else {
 				senderID = "desk"
 			}
 		} else {
@@ -1327,26 +1778,10 @@ func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
 			}
 		}
 	}
-	nowMs := h.opts.Now().UnixMilli()
-	if in.ID == "" {
-		in.ID = fmt.Sprintf("msg_%d_%d", nowMs, nowMs%10000)
-	}
-	to := in.RecipientID
-	if len(to) > 80 {
-		to = to[:80]
-	}
-	if to == "" {
-		to = "all"
-	}
-	room := in.Room
-	if room == "" {
-		room = h.code
-	}
-	senderName := in.SenderName
-	if len(senderName) > 80 {
-		senderName = senderName[:80]
-	}
-	if senderName == "" {
+	senderName := ""
+	if s, ok := payload["senderName"].(string); ok {
+		senderName = jsSlice(s, 80)
+	} else {
 		senderName = c.WorkerID()
 		if senderName == "" {
 			senderName = c.Login()
@@ -1355,30 +1790,40 @@ func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
 			senderName = "Пользователь"
 		}
 	}
+	stand := ""
+	if s, ok := payload["stand"].(string); ok {
+		stand = jsSlice(s, 20)
+	}
+	tail := ""
+	if s, ok := payload["tail"].(string); ok {
+		tail = jsSlice(s, 20)
+	}
 	simTime := 0.0
-	if in.SimTime != nil && !math.IsNaN(*in.SimTime) && !math.IsInf(*in.SimTime, 0) {
-		simTime = math.Round(*in.SimTime)
+	if f, ok := numVal(payload["simTime"]); ok {
+		simTime = math.Round(f)
 	} else if h.engine != nil {
 		simTime = math.Round(h.engine.State().SimClockSec)
 	}
+	nowMs := h.opts.Now().UnixMilli()
 	rec := store.ChatMessage{
-		ID: in.ID, Room: room, SenderID: senderID, SenderName: senderName,
-		SenderRole: c.Role(), Stand: in.Stand, Tail: in.Tail,
-		RecipientID: to, Text: in.Text, PhotoURL: in.PhotoURL,
-		VideoURL: in.VideoURL, FileURL: in.FileURL, FileName: in.FileName,
-		FileSize: in.FileSize, AudioURL: in.AudioURL, AudioDuration: in.AudioDuration,
-		Transcription: in.Transcription, Reactions: json.RawMessage(`{}`),
-		CreatedAt: nowMs, Timestamp: nowMs, SimTime: simTime, Read: false,
+		ID: id, Room: room, SenderID: senderID, SenderName: senderName,
+		SenderRole: c.Role(), Stand: stand, Tail: tail,
+		RecipientID: to, Text: text, PhotoURL: photoURL,
+		VideoURL: videoURL, FileURL: fileURL, FileName: fileName,
+		FileSize: fileSize, AudioURL: audioURL, AudioDuration: audioDuration,
+		Transcription: transcription, CreatedAt: nowMs, Timestamp: nowMs,
+		SimTime: simTime, Read: false,
 	}
+	h.chatMu.Lock()
+	h.ensureChatLoadedLocked()
+	h.chatMessages = append(h.chatMessages, rec)
+	if len(h.chatMessages) > 50 {
+		h.chatMessages = h.chatMessages[1:]
+	}
+	h.chatMu.Unlock()
 	if h.store != nil {
 		_ = h.store.SaveChatMessage(rec)
 	}
-	h.chatMu.Lock()
-	h.chatMessages = append(h.chatMessages, rec)
-	if len(h.chatMessages) > 50 {
-		h.chatMessages = h.chatMessages[len(h.chatMessages)-50:]
-	}
-	h.chatMu.Unlock()
 	wire := map[string]any{"t": "chat_msg", "message": chatWire(rec)}
 	for _, cl := range h.clientsSnapshot() {
 		if cl == c || !chatRecipientMatches(cl, to) {
@@ -1389,114 +1834,115 @@ func (h *ShiftHost) onChatMsg(c *Client, msg map[string]json.RawMessage) {
 }
 
 func (h *ShiftHost) onChatUpdate(c *Client, msg map[string]json.RawMessage) {
-	if h.store == nil {
+	obj, ok := parseMessageObject(msg)
+	if !ok {
 		return
 	}
-	var in struct {
-		ID                 string  `json:"id"`
-		SenderID           string  `json:"senderId"`
-		Text               *string `json:"text"`
-		DeletedForEveryone bool    `json:"deletedForEveryone"`
-		Reaction           string  `json:"reaction"`
-	}
-	raw, _ := json.Marshal(msg)
-	if json.Unmarshal(raw, &in) != nil || in.ID == "" {
+	id, ok := obj["id"].(string)
+	if !ok || id == "" {
 		return
 	}
-	msgs, err := h.store.ListChatMessages(h.code, 300)
-	if err != nil {
-		return
+	uid := ""
+	if s, ok := obj["senderId"].(string); ok && s != "" {
+		uid = jsSlice(s, 80)
+	} else if c.WorkerID() != "" {
+		uid = c.WorkerID()
+	} else if c.Login() != "" {
+		uid = c.Login()
+	} else {
+		uid = "desk"
 	}
-	var target *store.ChatMessage
-	for i := range msgs {
-		if msgs[i].ID == in.ID {
-			target = &msgs[i]
+	h.chatMu.Lock()
+	h.ensureChatLoadedLocked()
+	idx := -1
+	for i := range h.chatMessages {
+		if h.chatMessages[i].ID == id {
+			idx = i
 			break
 		}
 	}
-	if target == nil {
+	if idx < 0 {
+		h.chatMu.Unlock()
 		return
 	}
-	uid := in.SenderID
-	if uid == "" {
-		uid = c.WorkerID()
-		if uid == "" {
-			uid = c.Login()
-		}
-		if uid == "" {
-			uid = "desk"
-		}
-	}
+	target := &h.chatMessages[idx]
 	isOwner := target.SenderID == uid
-	isMod := c.Role() == RoleDispatcher || c.Role() == RoleShiftLead
-	if !isOwner && !isMod && (in.Text != nil || in.DeletedForEveryone) {
+	isModerator := isDeskRole(c.Role()) || c.Role() == RoleShiftLead
+	_, hasText := obj["text"]
+	if !isOwner && !isModerator && (hasText || truthy(obj["deletedForEveryone"])) {
+		h.chatMu.Unlock()
 		return
 	}
-	if in.Text != nil {
-		t := *in.Text
-		if len(t) > 3000 {
-			t = t[:3000]
-		}
-		target.Text = t
+	changed := false
+	if text, ok := obj["text"].(string); ok {
+		target.Text = jsSlice(text, 3000)
 		target.Edited = true
 		nowMs := h.opts.Now().UnixMilli()
 		target.EditedAt = &nowMs
+		changed = true
 	}
-	if in.DeletedForEveryone {
+	if truthy(obj["deletedForEveryone"]) {
 		target.DeletedForEveryone = true
 		target.Text = "Сообщение удалено"
-		target.PhotoURL, target.VideoURL, target.FileURL, target.FileName = "", "", "", ""
+		target.PhotoURL = ""
+		target.VideoURL = ""
+		target.FileURL = ""
+		target.FileName = ""
 		target.FileSize = nil
-		target.AudioURL, target.Transcription = "", ""
-		target.AudioDuration = nil
+		target.AudioURL = ""
+		target.Transcription = ""
+		changed = true
 	}
-	if in.Reaction != "" {
+	if emoji, ok := obj["reaction"].(string); ok && emoji != "" {
 		reactMap := map[string][]string{}
-		_ = json.Unmarshal(target.Reactions, &reactMap)
-		already := false
-		for _, u := range reactMap[in.Reaction] {
+		if len(target.Reactions) > 0 {
+			_ = json.Unmarshal(target.Reactions, &reactMap)
+		}
+		alreadyHad := false
+		for _, u := range reactMap[emoji] {
 			if u == uid {
-				already = true
+				alreadyHad = true
 				break
 			}
 		}
 		next := map[string][]string{}
-		for emoji, list := range reactMap {
-			filtered := make([]string, 0, len(list))
-			for _, u := range list {
+		for k, uids := range reactMap {
+			cleaned := make([]string, 0, len(uids))
+			for _, u := range uids {
 				if u != uid {
-					filtered = append(filtered, u)
+					cleaned = append(cleaned, u)
 				}
 			}
-			if len(filtered) > 0 {
-				next[emoji] = filtered
+			if len(cleaned) > 0 {
+				next[k] = cleaned
 			}
 		}
-		if !already {
-			next[in.Reaction] = append(next[in.Reaction], uid)
+		if !alreadyHad {
+			next[emoji] = append(next[emoji], uid)
 		}
 		if b, err := json.Marshal(next); err == nil {
 			target.Reactions = b
 		}
+		changed = true
 	}
-	_ = h.store.UpdateChatMessage(*target)
-	h.chatMu.Lock()
-	for i := range h.chatMessages {
-		if h.chatMessages[i].ID == target.ID {
-			updated := *target
-			updated.Timestamp = h.chatMessages[i].Timestamp
-			updated.SimTime = h.chatMessages[i].SimTime
-			updated.Read = h.chatMessages[i].Read
-			h.chatMessages[i] = updated
-			break
-		}
-	}
+	snapshot := *target
 	h.chatMu.Unlock()
-	h.broadcast(map[string]any{"t": "chat_updated", "message": chatWire(*target)}, true)
+	if changed && h.store != nil {
+		_ = h.store.UpdateChatMessage(snapshot)
+	}
+	h.broadcast(map[string]any{"t": "chat_updated", "message": chatWire(snapshot)}, true)
 }
 
 func (h *ShiftHost) onChatRead(c *Client, msg map[string]json.RawMessage) {
-	contactID := stringField(msg, "contactId")
+	raw, exists := msg["contactId"]
+	if !exists {
+		return
+	}
+	var cv any
+	if json.Unmarshal(raw, &cv) != nil || !truthy(cv) {
+		return
+	}
+	contactID := chatString(cv)
 	uid := c.WorkerID()
 	if uid == "" {
 		uid = c.Login()
@@ -1506,6 +1952,7 @@ func (h *ShiftHost) onChatRead(c *Client, msg map[string]json.RawMessage) {
 	}
 	updatedIDs := make([]string, 0)
 	h.chatMu.Lock()
+	h.ensureChatLoadedLocked()
 	for i := range h.chatMessages {
 		m := &h.chatMessages[i]
 		if m.SenderID == uid {
@@ -1529,66 +1976,56 @@ func (h *ShiftHost) onChatRead(c *Client, msg map[string]json.RawMessage) {
 	}, false)
 }
 
+// chatWire mirrors the object literal in server/host.mjs:1077-1100: every
+// nullable field is present as null, createdAt is absent, and
+// edited/editedAt/deletedForEveryone/reactions appear only once set.
 func chatWire(m store.ChatMessage) map[string]any {
-	var react any = map[string]any{}
-	if len(m.Reactions) > 0 {
-		var tmp any
-		if json.Unmarshal(m.Reactions, &tmp) == nil && tmp != nil {
-			react = tmp
+	nilIfEmpty := func(s string) any {
+		if s == "" {
+			return nil
 		}
+		return s
 	}
 	ts := m.Timestamp
 	if ts == 0 {
 		ts = m.CreatedAt
 	}
 	out := map[string]any{
-		"id":                 m.ID,
-		"room":               m.Room,
-		"senderId":           m.SenderID,
-		"senderName":         m.SenderName,
-		"senderRole":         m.SenderRole,
-		"recipientId":        m.RecipientID,
-		"text":               m.Text,
-		"edited":             m.Edited,
-		"deletedForEveryone": m.DeletedForEveryone,
-		"reactions":          react,
-		"createdAt":          m.CreatedAt,
-		"timestamp":          ts,
-		"simTime":            m.SimTime,
-		"read":               m.Read,
+		"id":            m.ID,
+		"room":          m.Room,
+		"senderId":      m.SenderID,
+		"senderName":    m.SenderName,
+		"senderRole":    m.SenderRole,
+		"stand":         nilIfEmpty(m.Stand),
+		"tail":          nilIfEmpty(m.Tail),
+		"recipientId":   m.RecipientID,
+		"text":          m.Text,
+		"photoUrl":      nilIfEmpty(m.PhotoURL),
+		"videoUrl":      nilIfEmpty(m.VideoURL),
+		"fileUrl":       nilIfEmpty(m.FileURL),
+		"fileName":      nilIfEmpty(m.FileName),
+		"fileSize":      m.FileSize,
+		"audioUrl":      nilIfEmpty(m.AudioURL),
+		"audioDuration": m.AudioDuration,
+		"transcription": nilIfEmpty(m.Transcription),
+		"timestamp":     ts,
+		"simTime":       m.SimTime,
+		"read":          m.Read,
+	}
+	if m.Edited {
+		out["edited"] = true
 	}
 	if m.EditedAt != nil {
 		out["editedAt"] = *m.EditedAt
 	}
-	if m.Stand != "" {
-		out["stand"] = m.Stand
+	if m.DeletedForEveryone {
+		out["deletedForEveryone"] = true
 	}
-	if m.Tail != "" {
-		out["tail"] = m.Tail
-	}
-	if m.PhotoURL != "" {
-		out["photoUrl"] = m.PhotoURL
-	}
-	if m.VideoURL != "" {
-		out["videoUrl"] = m.VideoURL
-	}
-	if m.FileURL != "" {
-		out["fileUrl"] = m.FileURL
-	}
-	if m.FileName != "" {
-		out["fileName"] = m.FileName
-	}
-	if m.FileSize != nil {
-		out["fileSize"] = *m.FileSize
-	}
-	if m.AudioURL != "" {
-		out["audioUrl"] = m.AudioURL
-	}
-	if m.AudioDuration != nil {
-		out["audioDuration"] = *m.AudioDuration
-	}
-	if m.Transcription != "" {
-		out["transcription"] = m.Transcription
+	if len(m.Reactions) > 0 {
+		var tmp any
+		if json.Unmarshal(m.Reactions, &tmp) == nil && tmp != nil {
+			out["reactions"] = tmp
+		}
 	}
 	return out
 }
@@ -1645,12 +2082,85 @@ func compactDeskState(st engine.State) map[string]any {
 	return out
 }
 
-func engineerView(workerID string, st engine.State, nowMs int64) map[string]any {
+func engineerMccView(t engine.OtoTask) map[string]any {
+	out := map[string]any{"phase": t.Mcc.Phase}
+	if t.Mcc.Finding != "" {
+		out["finding"] = t.Mcc.Finding
+	}
+	if t.Mcc.Phase == "PENDING" && t.Mcc.Proposal != nil {
+		out["proposal"] = t.Mcc.Proposal.Decision
+	}
+	if t.Mcc.Decision != "" {
+		out["decision"] = t.Mcc.Decision
+	}
+	if t.Mel != "" {
+		out["mel"] = t.Mel
+	}
+	if t.Mcc.Phase == "DECIDED" && t.PartPlan != nil && !t.PartPlan.Delivered {
+		out["waitingPart"] = true
+	}
+	return out
+}
+
+func engineerEmergencyView(e *engine.Emergency, me *engine.Worker) map[string]any {
+	if e == nil || me == nil {
+		return nil
+	}
+	var entry *engine.EmergencyRollEntry
+	for i := range e.Roll {
+		if e.Roll[i].WorkerID == me.ID {
+			entry = &e.Roll[i]
+			break
+		}
+	}
+	if entry == nil && me.OffShift != nil && *me.OffShift {
+		return nil
+	}
+	zoneText := ""
+	switch e.Zone.Kind {
+	case "ALL":
+		zoneText = "весь аэродром"
+	case "NORTH":
+		zoneText = "северный комплекс"
+	case "SOUTH":
+		zoneText = "южный комплекс"
+	default:
+		rad := 0.0
+		if e.Zone.RadiusM != nil {
+			rad = *e.Zone.RadiusM
+		}
+		zoneText = fmt.Sprintf("радиус %.0f м", math.Round(rad))
+	}
+	base := map[string]any{
+		"workerId": me.ID, "id": e.ID, "kind": e.Kind, "label": e.Label,
+		"declaredSimSec": e.DeclaredSimSec, "zoneText": zoneText,
+	}
+	if e.Reason != "" {
+		base["reason"] = e.Reason
+	}
+	if entry != nil {
+		base["affected"] = true
+		base["shelterLabel"] = entry.ShelterLabel
+		base["state"] = entry.State
+		base["acked"] = entry.AckSimSec != nil
+	} else {
+		base["affected"] = false
+		base["shelterLabel"] = ""
+		base["state"] = "EN_ROUTE"
+		base["acked"] = true
+	}
+	return map[string]any{"emergencies": []any{base}}
+}
+
+func engineerView(workerID string, st engine.State, nowMs int64, airfieldRev int64) map[string]any {
 	workers := make([]any, 0, 1)
-	for _, w := range st.Workers {
-		if w.ID != workerID {
+	var me *engine.Worker
+	for i := range st.Workers {
+		if st.Workers[i].ID != workerID {
 			continue
 		}
+		w := st.Workers[i]
+		me = &w
 		entry := map[string]any{
 			"id":           w.ID,
 			"name":         w.Name,
@@ -1721,6 +2231,9 @@ func engineerView(workerID string, st engine.State, nowMs int64) map[string]any 
 		if t.CreatedAtSimSec != nil {
 			item["createdAtSimSec"] = *t.CreatedAtSimSec
 		}
+		if t.Priority == "AOG" && len(t.PriorityLog) > 0 && t.PriorityLog[len(t.PriorityLog)-1].By != "" {
+			item["aogBy"] = t.PriorityLog[len(t.PriorityLog)-1].By
+		}
 		if t.Part != nil {
 			item["part"] = t.Part
 		}
@@ -1728,24 +2241,30 @@ func engineerView(workerID string, st engine.State, nowMs int64) map[string]any 
 			item["partPlan"] = t.PartPlan
 		}
 		if t.Mcc != nil {
-			item["mcc"] = t.Mcc
+			item["mcc"] = engineerMccView(t)
 		}
 		if t.EngineerNote != "" {
 			item["engineerNote"] = t.EngineerNote
 		}
 		tasks = append(tasks, item)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"t":              "snapshot",
 		"sentAtMs":       nowMs,
 		"simClockSec":    rounded(st.SimClockSec),
 		"shiftStartHour": st.ShiftStartHour,
-		"airfield":       map[string]any{"mode": st.AirfieldMode, "key": st.AirfieldMode},
+		"airfield":       map[string]any{"mode": st.AirfieldMode, "key": fmt.Sprintf("%s:%d", st.AirfieldMode, airfieldRev)},
 		"workers":        workers,
 		"notifications":  notifs,
 		"closures":       st.Closures,
 		"tasks":          tasks,
 	}
+	if em := engineerEmergencyView(st.Emergency, me); em != nil {
+		for k, v := range em {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // slaAudit mirrors server/scheduler.mjs:52-90, deduplicating per task.

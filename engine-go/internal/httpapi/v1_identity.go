@@ -220,7 +220,7 @@ func (d *deps) v1Shifts(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(rooms))
 	for _, room := range rooms {
-		if !all && room.Owner != owner {
+		if !all && normalizedRoomOwner(room.Owner) != owner {
 			continue
 		}
 		items = append(items, v1ClosedView(room))

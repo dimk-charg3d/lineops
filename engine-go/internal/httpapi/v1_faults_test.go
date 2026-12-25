@@ -240,7 +240,7 @@ func TestV1FaultsAndRequests(t *testing.T) {
 	})
 
 	var requestID, acceptedCallID string
-	t.Run("create request and duplicate externalRef", func(t *testing.T) {
+	t.Run("create request ignores externalRef for id", func(t *testing.T) {
 		body := map[string]any{
 			"source": "PILOT", "stand": "1A", "text": "Течёт гидравлика на стоянке",
 			"reporter": "Иван Петров", "tail": "RA-12345", "flight": "SU123",
@@ -266,8 +266,8 @@ func TestV1FaultsAndRequests(t *testing.T) {
 		if dup.Code != http.StatusCreated {
 			t.Fatalf("duplicate request = %d: %s", dup.Code, dup.Body.String())
 		}
-		if id, _ := v1Body(t, dup)["id"].(string); id != requestID {
-			t.Fatalf("duplicate externalRef id = %s, want %s", id, requestID)
+		if id, _ := v1Body(t, dup)["id"].(string); id == "" || id == requestID {
+			t.Fatalf("duplicate externalRef id = %q, want a fresh request id (first %s)", id, requestID)
 		}
 
 		list := v1Req(t, h, http.MethodGet, "/api/v1/requests?state=NEW", token, nil, nil)

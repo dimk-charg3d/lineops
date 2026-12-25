@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -918,22 +917,9 @@ func (d *deps) v1RequestsCreate(w http.ResponseWriter, r *http.Request) {
 		reporter := v1Cut(v1Str(body["reporter"]), 60)
 		flight := v1Cut(v1Str(body["flight"]), 12)
 
-		// externalRef is the caller's own request id: deriving the LineOps id
-		// from it makes a retry return the same request without server memory.
-		ref := v1Cut(v1Str(body["externalRef"]), 80)
-		id := ""
-		if ref != "" {
-			sum := sha256.Sum256([]byte(ref))
-			id = fmt.Sprintf("REQ-EXT-%X", sum[:8])
-		} else {
-			id = fmt.Sprintf("REQ-%s-%d", strconv.FormatInt(d.Now().UnixMilli(), 36), v1RequestSeq.Add(1))
-		}
-		for _, req := range st.Requests {
-			if req.ID == id {
-				clock := v1NewClock(st, d.Now().UnixMilli())
-				return http.StatusCreated, v1RequestView(req, st, clock), true
-			}
-		}
+		// externalRef is not a request identifier in Node: every POST mints a
+		// fresh REQ-<base36 now>-<seq> id (server/host.mjs:714).
+		id := fmt.Sprintf("REQ-%s-%d", strconv.FormatInt(d.Now().UnixMilli(), 36), v1RequestSeq.Add(1))
 
 		request := map[string]any{
 			"id": id, "source": source, "standId": stand.ID, "standLabel": stand.Label, "text": text,

@@ -49,7 +49,7 @@ func TestWSCIDDedupRolesRawNotAwaitingCloseAndCompactState(t *testing.T) {
 		"t": "cmd", "id": 10, "cid": "cid-create-1",
 		"cmd": map[string]any{
 			"type": "CREATE_CALL",
-			"task": map[string]any{"id": "T-CID-1", "standId": "MS-01", "aircraftType": "Airbus A320", "categoryCode": "B1", "priority": "URGENT"},
+			"task": map[string]any{"id": "T-CID-1", "standId": "STAND_1A", "aircraftType": "Airbus A320", "categoryCode": "B1", "priority": "URGENT"},
 		},
 	}
 	sendJSON(t, lead, cmd)
@@ -74,13 +74,13 @@ func TestWSCIDDedupRolesRawNotAwaitingCloseAndCompactState(t *testing.T) {
 		t.Fatalf("expected 3 tasks after dedup, got %d", len(room.Host.engine.State().Tasks))
 	}
 
-	// (c) not_awaiting_close returns raw code as message.
+	// (c) not_awaiting_close carries the Node Russian error text.
 	sendJSON(t, lead, map[string]any{
 		"t": "cmd", "id": 12,
 		"cmd": map[string]any{"type": "APPROVE_COMPLETION", "taskId": "T-CID-1"},
 	})
 	ackNAC := drainTypes(t, lead, "ack")
-	if string(ackNAC["error"]) != `"not_awaiting_close"` || string(ackNAC["message"]) != `"not_awaiting_close"` {
+	if string(ackNAC["error"]) != `"not_awaiting_close"` || string(ackNAC["message"]) != `"Вызов ещё не ждёт закрытия: принять или отклонить закрытие можно после завершения работ"` {
 		t.Fatalf("not_awaiting_close ack = %s / %s", ackNAC["error"], ackNAC["message"])
 	}
 

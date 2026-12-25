@@ -61,23 +61,49 @@ type Engine struct {
 	seq            int
 	notifyAccumSec float64
 	version        int64
+
+	baseShiftStartHour float64
+	airportKey         string
+	airports           map[string]AirfieldSnapshot
+	airportOrder       []string
+	roster             rosterState
+	transitCache       map[string]float64
+	pendingAogRaises   []pendingAogRaise
+	closureConnHeld    map[string]bool
 }
 
 func newEngine(snap Snapshot) *Engine {
 	e := &Engine{
-		snapshot:    snap,
-		now:         time.Now,
-		rand:        rand.Float64,
-		gpsFixes:    make(map[string]gpsFixRecord),
-		slaWarned:   make(map[string]bool),
-		slaBreached: make(map[string]bool),
-		standByID:   make(map[string]Stand),
+		snapshot:        snap,
+		now:             time.Now,
+		rand:            rand.Float64,
+		gpsFixes:        make(map[string]gpsFixRecord),
+		slaWarned:       make(map[string]bool),
+		slaBreached:     make(map[string]bool),
+		standByID:       make(map[string]Stand),
+		airports:        make(map[string]AirfieldSnapshot),
+		transitCache:    make(map[string]float64),
+		closureConnHeld: make(map[string]bool),
 	}
 	e.ensureDefaults()
+	e.baseShiftStartHour = 6
+	e.airportKey = airportKeyOf(e.snapshot.State.AirfieldMode, e.snapshot.State.CustomElements, e.snapshot.State.CustomConnections)
+	e.initAirportState()
 	e.closureSeq = len(e.snapshot.State.Closures)
 	e.emergencySeq = len(e.snapshot.State.EmergencyLog)
 	if e.snapshot.State.Emergency != nil {
 		e.emergencySeq++
+	}
+	for _, d := range e.snapshot.State.DeferredDefects {
+		n := 0
+		for _, r := range d.ID {
+			if r >= '0' && r <= '9' {
+				n = n*10 + int(r-'0')
+			}
+		}
+		if n > e.deferredSeq {
+			e.deferredSeq = n
+		}
 	}
 	e.rebuildStandIndex()
 	return e
@@ -145,9 +171,53 @@ func (e *Engine) ensureDefaults() {
 	if s.CustomFaults == nil {
 		s.CustomFaults = []CustomFaultType{}
 	}
+	if len(s.FaultCatalog.Custom) == 0 && len(s.FaultCatalog.Overrides) == 0 && len(s.CustomFaults) > 0 {
+		custom := make([]json.RawMessage, 0, len(s.CustomFaults))
+		for _, c := range s.CustomFaults {
+			entry := map[string]any{
+				"id": c.ID, "name": c.Name, "ata": c.ATA, "category": c.CategoryCode,
+				"requiredCrew": []any{map[string]any{"categoryCode": c.CategoryCode, "count": 1}},
+				"priority":     "URGENT", "specialization": "авиатехник", "workSec": 600.0,
+				"part": nil, "action": "Проверка по замечанию, неисправность устранена.",
+			}
+			if raw, err := json.Marshal(entry); err == nil {
+				custom = append(custom, raw)
+			}
+		}
+		s.FaultCatalog = normalizeFaultCatalogState(FaultCatalogState{Overrides: map[string]json.RawMessage{}, Custom: custom})
+	}
+	if s.FaultCatalog.Overrides == nil {
+		s.FaultCatalog.Overrides = map[string]json.RawMessage{}
+	}
+	if s.FaultCatalog.Custom == nil {
+		s.FaultCatalog.Custom = []json.RawMessage{}
+	}
+	if s.Regulation.Algorithm == "" && s.Regulation.DispatchMode == "" && s.Regulation.SlaMinutes == 0 && s.Regulation.WalkKmH == 0 {
+		s.Regulation = defaultRegulation()
+	}
+	if s.ShiftStartHour == 0 {
+		s.ShiftStartHour = 6
+	}
+	if s.DayPart == "" {
+		s.DayPart = dayPartAt(s.ShiftStartHour, s.SimClockSec)
+	}
 	if s.WeatherSpeeds.PedestrianKmH <= 0 {
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 	}
+}
+
+// dayPartAt mirrors dayPartAt() from src/core/dayPart.ts.
+func dayPartAt(shiftStartHour, simClockSec float64) string {
+	const daySec = 24 * 3600.0
+	sec := math.Mod(shiftStartHour*3600+simClockSec, daySec)
+	if sec < 0 {
+		sec += daySec
+	}
+	h := sec / 3600
+	if h >= 22 || h < 6 {
+		return "NIGHT"
+	}
+	return "DAY"
 }
 
 // SetOptions updates the clock and random functions used by the engine.
@@ -182,6 +252,7 @@ func cloneSlice[T any](s []T) []T {
 // read lock, then unmarshal into an independent value.
 func (e *Engine) State() State {
 	e.mu.RLock()
+	board := e.decisionBoard()
 	raw, err := json.Marshal(e.snapshot.State)
 	e.mu.RUnlock()
 	if err != nil {
@@ -191,19 +262,37 @@ func (e *Engine) State() State {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return State{}
 	}
+	st.DecisionBoard = board
+	if st.FaultCatalog.Custom != nil {
+		derived := make([]CustomFaultType, 0, len(st.FaultCatalog.Custom))
+		for _, raw := range st.FaultCatalog.Custom {
+			var item struct {
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				ATA      string `json:"ata"`
+				Category string `json:"category"`
+			}
+			if json.Unmarshal(raw, &item) == nil {
+				derived = append(derived, CustomFaultType{ID: item.ID, Name: item.Name, ATA: item.ATA, CategoryCode: item.Category})
+			}
+		}
+		st.CustomFaults = derived
+	}
 	return st
 }
 
 // Snapshot returns a copy of the full EngineSnapshot.
 func (e *Engine) Snapshot() Snapshot {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
+	board := e.decisionBoard()
 	raw, err := json.Marshal(e.snapshot)
+	e.mu.RUnlock()
 	if err != nil {
 		return e.snapshot
 	}
 	var out Snapshot
 	_ = json.Unmarshal(raw, &out)
+	out.State.DecisionBoard = board
 	return out
 }
 
@@ -240,7 +329,7 @@ func (e *Engine) emit(ev EngineEvent) {
 
 func (e *Engine) toast(message string, durationMs int) {
 	if durationMs <= 0 {
-		durationMs = 4500
+		durationMs = 4000
 	}
 	e.emit(EngineEvent{Type: "toast", Message: message, DurationMs: durationMs})
 }
@@ -264,56 +353,6 @@ func (e *Engine) syncDayPart() {
 		s.DayPart = next
 		s.WeatherSpeeds = weatherSpeedsFor(s.WeatherMode, s.DayPart, s.Regulation)
 		e.snapshot.WeatherSpeeds = s.WeatherSpeeds
-	}
-}
-
-func weatherSpeedsFor(weather, dayPart string, reg Regulation) WeatherSpeeds {
-	ped := 5.0
-	veh := 20.0
-	tun := 40.0
-	if reg.WalkKmH > 0 {
-		ped = reg.WalkKmH
-	}
-	if reg.VehicleKmH > 0 {
-		veh = reg.VehicleKmH
-	}
-	switch weather {
-	case "RAIN":
-		ped *= 0.9
-		veh *= 0.85
-	case "BLIZZARD":
-		ped *= 0.7
-		veh *= 0.6
-	case "ICE":
-		ped *= 0.65
-		veh *= 0.5
-	case "FOG":
-		ped *= 0.85
-		veh *= 0.7
-	}
-	if dayPart == "NIGHT" {
-		ped *= 0.9
-		veh *= 0.85
-	}
-	return WeatherSpeeds{
-		PedestrianKmH:    math.Round(ped*100) / 100,
-		VehicleKmH:       math.Round(veh*100) / 100,
-		TunnelVehicleKmH: tun,
-	}
-}
-
-func weatherWorkFactor(weather string) float64 {
-	switch weather {
-	case "RAIN":
-		return 1.15
-	case "BLIZZARD":
-		return 1.35
-	case "ICE":
-		return 1.3
-	case "FOG":
-		return 1.15
-	default:
-		return 1.0
 	}
 }
 
