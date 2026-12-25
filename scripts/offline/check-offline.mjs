@@ -7,16 +7,38 @@
 // проходят прямо в браузере, приложение инженера во второй вкладке видит
 // диспетчерскую. Нужен пакет playwright (в CI ставится отдельно) и Chromium;
 // путь к своему Chromium — в CHROMIUM. Издатель: charg3d.
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
+
+const require = createRequire(import.meta.url);
+const skip = reason => {
+  console.log(`OFFLINE CHECK SKIP: ${reason}`);
+  process.exit(0);
+};
 
 const file = path.resolve(process.argv[2] || 'dist-offline/LineOps.html');
 const shots = process.argv[3];
 if (!fs.existsSync(file)) { console.error(`нет файла ${file}: сначала npm run build:offline`); process.exit(1); }
 const url = 'file://' + file;
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] });
+let playwright;
+try {
+  playwright = require(process.env.PLAYWRIGHT || 'playwright');
+} catch (err) {
+  skip(`Playwright недоступен (${err.code || err.message}). Установите playwright или задайте PLAYWRIGHT=<путь>.`);
+}
+if (!playwright?.chromium) skip('модуль Playwright найден, но chromium в нём отсутствует');
+
+let browser;
+try {
+  browser = await playwright.chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] });
+} catch (err) {
+  if (/Executable doesn't exist|Failed to launch|is not found|ENOENT/i.test(String(err))) {
+    skip(`Chromium недоступен: ${String(err).split('\n')[0]}`);
+  }
+  throw err;
+}
 const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, offline: true });
 const errors = [];
 const watch = (p) => {
