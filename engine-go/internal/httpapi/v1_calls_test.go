@@ -123,6 +123,7 @@ func v1SetStock(t *testing.T, room *hub.Room, partName string, qty map[string]fl
 
 func TestV1CallsContract(t *testing.T) {
 	d := testDeps(t)
+	d.Rooms = hub.NewRoomManagerWith(hub.Options{NoClock: true})
 	d.LoginLimit = 100
 	d.Snapshot = []byte(DefaultSnapshot)
 	h := NewRouter(d)
@@ -1317,6 +1318,7 @@ func TestV1CallsContract(t *testing.T) {
 
 func TestCallsCrewParityRegressions(t *testing.T) {
 	d := testDeps(t)
+	d.Rooms = hub.NewRoomManagerWith(hub.Options{NoClock: true})
 	d.LoginLimit = 100
 	d.Snapshot = []byte(DefaultSnapshot)
 	h := NewRouter(d)
