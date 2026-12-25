@@ -24,6 +24,21 @@ type dispatchCandidate struct {
 // using Regulation.Algorithm (GLOBAL, GREEDY, DIRECT, ZONE, FIFO).
 func (e *Engine) drainQueue() {
 	s := &e.snapshot.State
+	// ЧС: новый вызов в зоне тоже ждёт отбоя (в любом режиме диспетчеризации).
+	if s.Emergency != nil {
+		why := emergencyWaitReason(s.Emergency.Label)
+		for i := range s.Tasks {
+			t := &s.Tasks[i]
+			if t.Status != "QUEUED" || (t.EmergencyHold != nil && *t.EmergencyHold) {
+				continue
+			}
+			if e.standInEmergency(t.StandID, s.Emergency.Zone) {
+				hold := true
+				t.EmergencyHold = &hold
+				t.WaitingReason = why
+			}
+		}
+	}
 	if s.Regulation.DispatchMode != "AUTO" {
 		return
 	}

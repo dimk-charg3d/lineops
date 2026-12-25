@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/dimk-charg3d/lineops/engine-go/pkg/core"
@@ -444,13 +445,26 @@ func (e *Engine) routeCustomDijkstra(from Point, to Point, drive bool, closedTar
 		pts  []Point
 	}
 	adj := make([][]adjEdge, len(nodes))
-	spanM := e.mapSpanM()
+	hasTypedAirfield := false
+	for _, c := range s.CustomConnections {
+		if c.RoadType == "service" || c.RoadType == "taxi" || c.RoadType == "pedestrian" {
+			hasTypedAirfield = true
+			break
+		}
+	}
 
 	for _, c := range s.CustomConnections {
 		if (c.Closed != nil && *c.Closed) || closedTargets[c.ID] || c.Kind == "RUNWAY" {
 			continue
 		}
-		if drive && c.Kind == "WALKWAY" {
+		if hasTypedAirfield {
+			if c.RoadType == "runway" || c.RoadType == "taxi" {
+				continue
+			}
+			if drive && c.RoadType == "pedestrian" {
+				continue
+			}
+		} else if c.RoadType == "runway" {
 			continue
 		}
 		u, okU := nodeIdx[c.From]
@@ -463,13 +477,9 @@ func (e *Engine) routeCustomDijkstra(from Point, to Point, drive bool, closedTar
 		fwdPts = append(fwdPts, c.Points...)
 		fwdPts = append(fwdPts, nodes[v])
 
-		distPct := 0.0
-		for i := 0; i < len(fwdPts)-1; i++ {
-			distPct += math.Hypot(fwdPts[i+1].X-fwdPts[i].X, fwdPts[i+1].Y-fwdPts[i].Y)
-		}
-		distM := distPct / 100.0 * spanM
+		distM := emergencyPathMeters(fwdPts)
 		if distM <= 0 {
-			distM = 0.1
+			distM = 1.0
 		}
 
 		revPts := make([]Point, len(fwdPts))
@@ -499,12 +509,19 @@ func (e *Engine) routeCustomDijkstra(from Point, to Point, drive bool, closedTar
 		return nil, 0, false
 	}
 	if startNode == endNode {
+		// Node's computeCustomAirfieldRoute returns a single vertex when both
+		// endpoints snap to the same graph vertex.
+		if startOff < 1e-6 && endOff < 1e-6 {
+			return []Point{nodes[startNode]}, 0, true
+		}
 		pts := []Point{from}
 		if startOff > 0.05 {
 			pts = append(pts, nodes[startNode])
 		}
-		pts = append(pts, to)
-		return pts, (startOff + endOff) / 100.0 * spanM, true
+		if emergencyPathMeters([]Point{pts[len(pts)-1], to}) > 0.01 || len(pts) == 0 {
+			pts = append(pts, to)
+		}
+		return pts, metersBetween(from, nodes[startNode]) + metersBetween(to, nodes[endNode]), true
 	}
 
 	dist := make([]float64, len(nodes))
@@ -556,7 +573,7 @@ func (e *Engine) routeCustomDijkstra(from Point, to Point, drive bool, closedTar
 	if endOff > 0.005 {
 		pts = append(pts, to)
 	}
-	totalM := dist[endNode] + (startOff+endOff)/100.0*spanM
+	totalM := dist[endNode] + metersBetween(from, nodes[startNode]) + metersBetween(to, nodes[endNode])
 	return pts, totalM, true
 }
 
@@ -569,20 +586,551 @@ func (e *Engine) returnToBaseWaypoints(w Worker) []Point {
 }
 
 func (e *Engine) isWorkerInZone(w Worker, z EmergencyZone) bool {
-	switch z.Kind {
-	case "ALL":
-		return true
-	case "CIRCLE":
-		if z.X == nil || z.Y == nil || z.RadiusM == nil {
+	return inEmergencyZone(z, Point{X: w.X, Y: w.Y}, svoRunwayMidY)
+}
+
+// svoFacilities mirrors REAL_SVO_FACILITIES from src/constants/index.ts.
+func svoFacilities() []AirportElement {
+	out := make([]AirportElement, 0, len(core.SVO.Data.Facilities))
+	for _, f := range core.SVO.Data.Facilities {
+		kind := "DUTY_STATION"
+		if f.Type == "HANGAR" {
+			kind = "HANGAR_BASE"
+		}
+		out = append(out, AirportElement{ID: f.ID, Label: f.Name, Code: f.Code, Kind: kind, X: f.X, Y: f.Y})
+	}
+	return out
+}
+
+// extractCustomFacilities mirrors extractCustomFacilities() from
+// src/services/airfieldGraph.ts.
+func extractCustomFacilities(elements []AirportElement) []AirportElement {
+	facs := make([]AirportElement, 0)
+	for _, e := range elements {
+		if e.Kind != "DUTY_STATION" && e.Kind != "HANGAR" && e.Kind != "PARKING" {
+			continue
+		}
+		code := e.Code
+		if code == "" {
+			code = e.Label
+		}
+		if code == "" {
+			switch e.Kind {
+			case "DUTY_STATION":
+				code = "ПТО"
+			case "HANGAR":
+				code = "АК"
+			default:
+				code = "Автопарк"
+			}
+		}
+		kind := "DUTY_STATION"
+		switch e.Kind {
+		case "HANGAR":
+			kind = "HANGAR_BASE"
+		case "PARKING":
+			kind = "PARKING"
+		}
+		facs = append(facs, AirportElement{
+			ID: e.ID, Label: e.Label, Code: code, Kind: kind, X: e.X, Y: e.Y,
+		})
+	}
+	if len(facs) > 0 {
+		return facs
+	}
+	for _, e := range elements {
+		if e.Kind == "STAND" {
+			return []AirportElement{{
+				ID: "BASE_CUSTOM_AUTO", Label: "Дежурный пункт перрона", Code: "ПТО",
+				Kind: "DUTY_STATION", X: e.X, Y: e.Y,
+			}}
+		}
+	}
+	if len(elements) > 0 {
+		first := elements[0]
+		return []AirportElement{{
+			ID: "BASE_CUSTOM_MAIN", Label: "Главный пункт полигона", Code: "ПТО-1",
+			Kind: "DUTY_STATION", X: first.X, Y: first.Y,
+		}}
+	}
+	return svoFacilities()
+}
+
+// activeFacilities is ShiftEngine.activeFacilities: extracted facilities on a
+// custom airfield with elements, otherwise the SVO facilities.
+func (e *Engine) activeFacilities() []AirportElement {
+	s := &e.snapshot.State
+	if s.AirfieldMode == "CUSTOM" && len(s.CustomElements) > 0 {
+		return extractCustomFacilities(s.CustomElements)
+	}
+	return svoFacilities()
+}
+
+func finiteMeters(v float64) bool {
+	return !math.IsInf(v, 0) && !math.IsNaN(v)
+}
+
+func toCorePoint(p Point) core.Point {
+	return core.Point{X: p.X, Y: p.Y}
+}
+
+func fromCorePoints(pts []core.Point) []Point {
+	out := make([]Point, len(pts))
+	for i, p := range pts {
+		out[i] = Point{X: p.X, Y: p.Y}
+	}
+	return out
+}
+
+// svoWaypointsFrom mirrors svoWaypointsFrom() from src/services/dijkstra.ts.
+func (e *Engine) svoWaypointsFrom(p Point, targetID string, mode core.Mode) []Point {
+	r := core.SVO.RouteFromPointMode(toCorePoint(p), targetID, mode)
+	if !finiteMeters(r.DistanceMeters) {
+		return nil
+	}
+	return fromCorePoints(r.Waypoints)
+}
+
+// waypointsForNodePath mirrors getWaypointsForNodePath() from dijkstra.ts.
+func waypointsForNodePath(start Point, nodePath []string) []Point {
+	pts := []Point{start}
+	for _, id := range nodePath {
+		if c, ok := core.SVO.Coord(id); ok {
+			pts = append(pts, Point{X: c.X, Y: c.Y})
+		}
+	}
+	if len(pts) == 1 {
+		pts = append(pts, Point{X: start.X + 0.001, Y: start.Y + 0.001})
+	}
+	return pts
+}
+
+func joinWaypoints(a, b []Point) []Point {
+	out := append([]Point(nil), a...)
+	for _, q := range b {
+		if len(out) == 0 {
+			out = append(out, q)
+			continue
+		}
+		last := out[len(out)-1]
+		if math.Hypot(q.X-last.X, q.Y-last.Y) > 0.01 {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+func svoEdgeKey(a, b string) string {
+	if a < b {
+		return a + "|" + b
+	}
+	return b + "|" + a
+}
+
+// isMtkRunning mirrors isMtkRunning() from dijkstra.ts: the tunnel train runs
+// unless a walk closure covers a tunnel edge.
+func (e *Engine) isMtkRunning() bool {
+	ends, ok := core.SVO.TunnelEnds()
+	if !ok {
+		return false
+	}
+	closed := e.activeClosedTargets(false)
+	return !closed[svoEdgeKey(ends[0], ends[1])]
+}
+
+// svoDriverHomeWaypoints mirrors svoDriverHomeWaypoints() from dijkstra.ts.
+func (e *Engine) svoDriverHomeWaypoints(p Point, homeID string) []Point {
+	drive := core.SVO.RouteFromPointMode(toCorePoint(p), homeID, core.Drive)
+	if finiteMeters(drive.DistanceMeters) {
+		return fromCorePoints(drive.Waypoints)
+	}
+	ends, hasTunnel := core.SVO.TunnelEnds()
+	if !hasTunnel {
+		return e.svoWaypointsFrom(p, homeID, core.Walk)
+	}
+	type crossing struct {
+		walk  core.Route
+		ride  core.Route
+		to    string
+		total float64
+	}
+	crossings := make([]crossing, 0, 2)
+	for _, pair := range [][2]string{{ends[0], ends[1]}, {ends[1], ends[0]}} {
+		walk := core.SVO.RouteFromPointMode(toCorePoint(p), pair[0], core.Walk)
+		ride := core.SVO.RouteBetweenMode(pair[1], homeID, core.Drive)
+		total := walk.DistanceMeters + ride.DistanceMeters
+		if finiteMeters(total) && !walk.HasTunnel {
+			crossings = append(crossings, crossing{walk: walk, ride: ride, to: pair[1], total: total})
+		}
+	}
+	sort.SliceStable(crossings, func(i, j int) bool { return crossings[i].total < crossings[j].total })
+	if len(crossings) == 0 || !e.isMtkRunning() {
+		return e.svoWaypointsFrom(p, homeID, core.Walk)
+	}
+	c := crossings[0]
+	b, _ := core.SVO.Coord(c.to)
+	second := waypointsForNodePath(Point{X: b.X, Y: b.Y}, c.ride.NodePath)
+	return joinWaypoints(fromCorePoints(c.walk.Waypoints), second)
+}
+
+// buildReturnWaypoints mirrors ShiftEngine.buildReturnWaypoints().
+func (e *Engine) buildReturnWaypoints(w Worker, homeID string) []Point {
+	s := &e.snapshot.State
+	var parking *VehicleParking
+	if w.BorrowedVehicleFrom != "" {
+		for i := range s.VehiclePool {
+			if s.VehiclePool[i].ID == w.BorrowedVehicleFrom {
+				p := s.VehiclePool[i]
+				parking = &p
+				break
+			}
+		}
+	}
+	here := Point{X: w.X, Y: w.Y}
+	if s.AirfieldMode == "CUSTOM" && len(s.CustomElements) > 0 {
+		if parking != nil {
+			pts, _, ok := e.routeCustomDijkstra(here, Point{X: parking.X, Y: parking.Y}, true, e.activeClosedTargets(true))
+			if ok && len(pts) >= 2 {
+				return pts
+			}
+		}
+		return e.customReturnToBaseWaypoints(w)
+	}
+	if parking != nil {
+		back := e.svoWaypointsFrom(here, parking.ID, core.Drive)
+		if len(back) >= 2 {
+			return back
+		}
+		return e.svoWaypointsFrom(here, parking.ID, core.Walk)
+	}
+	if w.Vehicle == "APRON_VEHICLE" {
+		return e.svoDriverHomeWaypoints(here, homeID)
+	}
+	return e.svoWaypointsFrom(here, homeID, core.Walk)
+}
+
+// customReturnToBaseWaypoints mirrors getCustomReturnToBaseWaypoints().
+func (e *Engine) customReturnToBaseWaypoints(w Worker) []Point {
+	s := &e.snapshot.State
+	target := Point{X: w.X, Y: w.Y}
+	if w.DutyStandID != nil && *w.DutyStandID != "" {
+		for _, el := range s.CustomElements {
+			if el.ID == *w.DutyStandID {
+				target = Point{X: el.X, Y: el.Y}
+				break
+			}
+		}
+	} else {
+		facs := extractCustomFacilities(s.CustomElements)
+		var base *AirportElement
+		for i := range facs {
+			if facs[i].ID == w.BaseID {
+				base = &facs[i]
+				break
+			}
+		}
+		if base == nil && len(facs) > 0 {
+			base = &facs[0]
+		}
+		if base != nil {
+			target = Point{X: base.X, Y: base.Y}
+		}
+	}
+	pts, _, ok := e.routeCustomDijkstra(Point{X: w.X, Y: w.Y}, target, true, e.activeClosedTargets(true))
+	if !ok {
+		return nil
+	}
+	return pts
+}
+
+// isMtkSegment mirrors isMtkSegment() from dijkstra.ts.
+func isMtkSegment(a, b Point) bool {
+	ends, ok := core.SVO.TunnelEnds()
+	if !ok {
+		return false
+	}
+	n, okN := core.SVO.Coord(ends[0])
+	s, okS := core.SVO.Coord(ends[1])
+	if !okN || !okS || math.Hypot(a.X-b.X, a.Y-b.Y) < 0.05 {
+		return false
+	}
+	onLine := func(p Point) bool {
+		ax, ay := n.X*core.MPerPctX, n.Y*core.MPerPctY
+		bx, by := s.X*core.MPerPctX, s.Y*core.MPerPctY
+		qx, qy := p.X*core.MPerPctX, p.Y*core.MPerPctY
+		l2 := (bx-ax)*(bx-ax) + (by-ay)*(by-ay)
+		if l2 == 0 {
 			return false
 		}
-		dM := math.Hypot(w.X-*z.X, w.Y-*z.Y) / 100.0 * e.mapSpanM()
-		return dM <= *z.RadiusM
-	case "NORTH":
-		return w.Y < 50
-	case "SOUTH":
-		return w.Y >= 50
-	default:
-		return strings.EqualFold(z.Kind, "ALL")
+		t := ((qx-ax)*(bx-ax) + (qy-ay)*(by-ay)) / l2
+		return t >= -0.001 && t <= 1.001 &&
+			math.Hypot(qx-(ax+t*(bx-ax)), qy-(ay+t*(by-ay))) < 3
 	}
+	return onLine(a) && onLine(b)
+}
+
+// mtkSegmentPctPerSec mirrors mtkSegmentPctPerSec() from dijkstra.ts.
+func mtkSegmentPctPerSec() float64 {
+	ends, ok := core.SVO.TunnelEnds()
+	if !ok {
+		return 0
+	}
+	n, okN := core.SVO.Coord(ends[0])
+	s, okS := core.SVO.Coord(ends[1])
+	if !okN || !okS {
+		return 0
+	}
+	trainMin := 4.0/2.0 + 2010.0/13.0/60.0
+	return math.Hypot(n.X-s.X, n.Y-s.Y) / (trainMin * 60.0)
+}
+
+// ---------------------------------------------------------------------------
+// Патрулирование свободных сотрудников (getSvoPatrolWaypoints / getCustomPatrolWaypoints)
+// ---------------------------------------------------------------------------
+
+var (
+	svoNorthPatrolTargets = buildSvoPatrolTargets(true)
+	svoSouthPatrolTargets = buildSvoPatrolTargets(false)
+)
+
+func buildSvoPatrolTargets(north bool) []string {
+	var chosen []core.Point
+	out := make([]string, 0)
+	for _, n := range core.SVO.Data.Nodes {
+		if n.Type != "STAND" || (n.Y < svoRunwayMidY) != north {
+			continue
+		}
+		ok := true
+		for _, c := range chosen {
+			if math.Hypot((c.X-n.X)*40, (c.Y-n.Y)*28) < 220 {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			chosen = append(chosen, core.Point{X: n.X, Y: n.Y})
+			out = append(out, n.ID)
+		}
+	}
+	return out
+}
+
+func graphCoord(id string) (core.Point, bool) {
+	for _, n := range core.SVO.Data.Nodes {
+		if n.ID == id {
+			return core.Point{X: n.X, Y: n.Y}, true
+		}
+	}
+	for _, f := range core.SVO.Data.Facilities {
+		if f.ID == id {
+			return core.Point{X: f.X, Y: f.Y}, true
+		}
+	}
+	return core.Point{}, false
+}
+
+// nearestRoadStartNode повторяет выбор ближайшего конца ребра из attachToSvoGraph().
+func nearestRoadStartNode(p Point, drive bool) string {
+	px, py := p.X*core.MPerPctX, p.Y*core.MPerPctY
+	best := ""
+	bestOff := math.Inf(1)
+	bestMeters := math.Inf(1)
+	for _, e := range core.SVO.Data.Edges {
+		if drive && e.Type == "TUNNEL" {
+			continue
+		}
+		a, okA := graphCoord(e.From)
+		b, okB := graphCoord(e.To)
+		if !okA || !okB {
+			continue
+		}
+		ax, ay := a.X*core.MPerPctX, a.Y*core.MPerPctY
+		bx, by := b.X*core.MPerPctX, b.Y*core.MPerPctY
+		l2 := (bx-ax)*(bx-ax) + (by-ay)*(by-ay)
+		t := 0.0
+		if l2 > 0 {
+			t = math.Max(0, math.Min(1, ((px-ax)*(bx-ax)+(py-ay)*(by-ay))/l2))
+		}
+		off := math.Hypot(px-(ax+t*(bx-ax)), py-(ay+t*(by-ay)))
+		if off > bestOff {
+			continue
+		}
+		if off == bestOff && best != "" {
+			continue
+		}
+		fromM := e.Distance * t
+		toM := e.Distance * (1 - t)
+		if fromM <= toM {
+			best, bestOff, bestMeters = e.From, off, fromM
+		} else {
+			best, bestOff, bestMeters = e.To, off, toM
+		}
+		_ = bestMeters
+	}
+	if best == "" {
+		// fallback: ближайший узел графа
+		bestD := math.Inf(1)
+		for _, n := range core.SVO.Data.Nodes {
+			if d := math.Hypot(n.X-p.X, n.Y-p.Y); d < bestD {
+				bestD, best = d, n.ID
+			}
+		}
+	}
+	return best
+}
+
+func (e *Engine) pickNearbyPatrolTargetID(baseID, fromNodeID string) string {
+	var pool []string
+	switch baseID {
+	case "PTO_1", "PARKING_1", "AK_4", "AK_1":
+		pool = svoNorthPatrolTargets
+	case "PTO_2", "PARKING_2":
+		pool = svoSouthPatrolTargets
+	}
+	from, okFrom := graphCoord(fromNodeID)
+	if len(pool) == 0 || !okFrom {
+		if len(pool) > 0 {
+			return pool[int(e.rand()*float64(len(pool)))]
+		}
+		return "STAND_B12"
+	}
+	type nearRow struct {
+		id string
+		d  float64
+	}
+	near := make([]nearRow, 0, len(pool))
+	for _, id := range pool {
+		if id == fromNodeID {
+			continue
+		}
+		c, ok := graphCoord(id)
+		if !ok {
+			continue
+		}
+		near = append(near, nearRow{id: id, d: math.Hypot((c.X-from.X)*40, (c.Y-from.Y)*28)})
+	}
+	sort.SliceStable(near, func(i, j int) bool { return near[i].d < near[j].d })
+	if len(near) > 3 {
+		near = near[:3]
+	}
+	if len(near) == 0 {
+		if len(pool) > 0 {
+			return pool[int(e.rand()*float64(len(pool)))]
+		}
+		return "STAND_B12"
+	}
+	return near[int(e.rand()*float64(len(near)))].id
+}
+
+func (e *Engine) svoPatrolWaypoints(w Worker) []Point {
+	mode := core.Walk
+	if w.Vehicle == "APRON_VEHICLE" && w.CarAtMtk == "" {
+		mode = core.Drive
+	}
+	here := Point{X: w.X, Y: w.Y}
+	fromNode := nearestRoadStartNode(here, mode == core.Drive)
+	targetID := e.pickNearbyPatrolTargetID(w.BaseID, fromNode)
+	r := core.SVO.RouteFromPointMode(toCorePoint(here), targetID, mode)
+	if !finiteMeters(r.DistanceMeters) || r.HasTunnel {
+		return nil
+	}
+	return fromCorePoints(r.Waypoints)
+}
+
+func (e *Engine) customPatrolWaypoints(w Worker) []Point {
+	s := &e.snapshot.State
+	elements := s.CustomElements
+	connections := s.CustomConnections
+	var stands []AirportElement
+	for _, el := range elements {
+		if el.Kind == "STAND" {
+			stands = append(stands, el)
+		}
+	}
+	roads := make([]AirportConnection, 0, len(connections))
+	for _, c := range connections {
+		if c.Closed != nil && *c.Closed {
+			continue
+		}
+		if c.Kind == "ROAD" || c.RoadType == "service" || c.RoadType == "pedestrian" {
+			roads = append(roads, c)
+		}
+	}
+	if len(stands) == 0 || len(roads) == 0 {
+		return nil
+	}
+	base := AirportElement{X: w.X, Y: w.Y}
+	for _, el := range elements {
+		if el.ID == w.BaseID {
+			base = el
+			break
+		}
+	}
+	maxBaseDist := 22.0
+	isCustomAirfield := len(elements) > 50 || len(connections) > 100
+	if !isCustomAirfield {
+		for _, e := range elements {
+			if e.ID == "TERM_MAIN" {
+				isCustomAirfield = true
+				break
+			}
+		}
+	}
+	if isCustomAirfield {
+		maxBaseDist = 60
+	}
+	type row struct {
+		el           AirportElement
+		distFromBase float64
+		distFromW    float64
+	}
+	var local, fallback []row
+	for _, st := range stands {
+		dBase := math.Hypot(st.X-base.X, st.Y-base.Y)
+		dWork := math.Hypot(st.X-w.X, st.Y-w.Y)
+		if dWork <= 1.5 {
+			continue
+		}
+		r := row{el: st, distFromBase: dBase, distFromW: dWork}
+		fallback = append(fallback, r)
+		if dBase <= maxBaseDist {
+			local = append(local, r)
+		}
+	}
+	sort.SliceStable(local, func(i, j int) bool { return local[i].distFromW < local[j].distFromW })
+	sort.SliceStable(fallback, func(i, j int) bool { return fallback[i].distFromBase < fallback[j].distFromBase })
+	preferred := local
+	if len(preferred) == 0 {
+		preferred = fallback
+	}
+	// Патрульные связи передаём как отдельный срез, чтобы routeCustomDijkstra
+	// не отфильтровал пешеходные участки по типу связи.
+	saved := s.CustomConnections
+	s.CustomConnections = roads
+	defer func() { s.CustomConnections = saved }()
+	type cand struct {
+		pts []Point
+	}
+	cands := make([]cand, 0, 3)
+	for _, target := range preferred {
+		if len(cands) >= 3 {
+			break
+		}
+		pts, _, ok := e.routeCustomDijkstra(Point{X: w.X, Y: w.Y}, Point{X: target.el.X, Y: target.el.Y}, true, map[string]bool{})
+		if ok && len(pts) >= 2 {
+			cands = append(cands, cand{pts: pts})
+		}
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	return cands[int(e.rand()*float64(len(cands)))].pts
+}
+
+func (e *Engine) patrolWaypointsFor(w Worker) []Point {
+	s := &e.snapshot.State
+	if s.AirfieldMode == "CUSTOM" && len(s.CustomElements) > 0 {
+		return e.customPatrolWaypoints(w)
+	}
+	return e.svoPatrolWaypoints(w)
 }

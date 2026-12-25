@@ -173,11 +173,19 @@ func (e *Engine) moveWorkers(dtSec float64) {
 			if w.Vehicle == "APRON_VEHICLE" {
 				accel = vehicleKinematicFactor(w.X, w.Y, w.PathWaypoints, currIdx)
 			}
+			onTrain := s.AirfieldMode != "CUSTOM" && w.PathSpeedPctPerSimSec == nil &&
+				isMtkSegment(w.PathWaypoints[currIdx], w.PathWaypoints[currIdx+1])
 			pctPerSec := ((fallbackKmH * 1000.0 / 3600.0) / mapSpanM) * 100.0
-			if w.PathSpeedPctPerSimSec != nil && !isWalkingToParking {
+			if onTrain {
+				pctPerSec = mtkSegmentPctPerSec()
+			} else if w.PathSpeedPctPerSimSec != nil && !isWalkingToParking {
 				pctPerSec = *w.PathSpeedPctPerSimSec
 			}
-			pctPerSec *= accel * simSpeed
+			if onTrain {
+				pctPerSec *= simSpeed
+			} else {
+				pctPerSec *= accel * simSpeed
+			}
 
 			nx, ny, nextIdx, done := followPath(w.X, w.Y, w.PathWaypoints, currIdx, pctPerSec*dtSec)
 			if done {
@@ -219,6 +227,45 @@ func (e *Engine) moveWorkers(dtSec float64) {
 			w.HomingToBase = nil
 			w.PathWaypoints = nil
 			w.CurrentSegmentIndex = nil
+			continue
+		}
+		if w.Status == "FREE_PATROLLING" {
+			patrolPref := w.IsPatrolPreference != nil && *w.IsPatrolPreference
+			currIdx := 0
+			if w.CurrentSegmentIndex != nil {
+				currIdx = *w.CurrentSegmentIndex
+			}
+			pathDone := len(w.PathWaypoints) < 2 || currIdx >= len(w.PathWaypoints)-1
+			if pathDone && w.HomingToBase != nil && *w.HomingToBase && !patrolPref {
+				w.Status = "FREE_STATIONARY"
+				w.HomingToBase = nil
+				w.PathWaypoints = nil
+				w.CurrentSegmentIndex = nil
+				continue
+			}
+			if pathDone || len(w.PathWaypoints) == 0 {
+				waypoints := e.patrolWaypointsFor(*w)
+				if len(waypoints) < 2 {
+					w.Status = "FREE_STATIONARY"
+					w.HomingToBase = nil
+					w.PathWaypoints = nil
+					w.CurrentSegmentIndex = nil
+					continue
+				}
+				w.HomingToBase = nil
+				w.PathWaypoints = startFromHere(w.X, w.Y, waypoints)
+				zero := 0
+				w.CurrentSegmentIndex = &zero
+				continue
+			}
+			ws := s.WeatherSpeeds
+			speedMps := (ws.PedestrianKmH * walkFactorOf(*w, s.Regulation)) / 3.6
+			if w.Vehicle == "APRON_VEHICLE" {
+				speedMps = ws.VehicleKmH / 3.6
+			}
+			nx, ny, nextIdx, _ := followPath(w.X, w.Y, w.PathWaypoints, currIdx, (speedMps/mapSpanM)*100.0*simSpeed*dtSec)
+			w.X, w.Y = nx, ny
+			w.CurrentSegmentIndex = &nextIdx
 		}
 	}
 }
@@ -513,24 +560,6 @@ func (e *Engine) syncCrewNotifications() {
 			f := false
 			w.AwaitingAck = &f
 		}
-	}
-}
-
-func (e *Engine) updateEmergencyRoll() {
-	s := &e.snapshot.State
-	if s.Emergency == nil {
-		return
-	}
-	allSheltered := true
-	for i := range s.Emergency.Roll {
-		r := &s.Emergency.Roll[i]
-		if r.State != "SHELTERED" {
-			allSheltered = false
-		}
-	}
-	if allSheltered && s.Emergency.AllShelteredSimSec == nil {
-		nowSim := s.SimClockSec
-		s.Emergency.AllShelteredSimSec = &nowSim
 	}
 }
 

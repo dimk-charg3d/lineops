@@ -111,14 +111,8 @@ func (e *Engine) followGps(w *Worker) bool {
 			w.GPS.Live = false
 		}
 		w.GPSState = "LOST"
-		// Live GPS worker without an active call stays stationary on signal loss.
-		if w.CurrentTaskID == "" {
-			w.Status = "FREE_STATIONARY"
-			w.HomingToBase = nil
-			w.PathWaypoints = nil
-			w.CurrentSegmentIndex = nil
-			return true
-		}
+		// A stale fix just stops overriding the route: movement continues along
+		// the planned path as in ShiftEngine.followGps().
 		return false
 	}
 

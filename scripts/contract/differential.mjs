@@ -283,8 +283,8 @@ function compareResponses(aSide, a, bSide, b) {
 // ── сценарий ─────────────────────────────────────────────────────────────────
 
 const ops = [];
-function op(route, name, expect, run, opts = {}) {
-  ops.push({ route, name, expect, run, ...opts });
+function op(route, name, expect, run) {
+  ops.push({ route, name, expect, run });
 }
 
 function record(side, name, value, placeholder) {
@@ -674,9 +674,12 @@ op('POST /api/v1/emergency', 'declare emergency', [201], async side => {
   return res;
 });
 
-// Отбой сразу после объявления, без тика между ними: перекличка сверяется в исходном состоянии.
+// Состояние активной ЧС после тика: форма roll и people должна совпадать.
+op('GET /api/v1/emergency', 'emergency state is active', [200], async side =>
+  rawRequest(side, 'GET', '/api/v1/emergency', undefined, { auth: 'key' }));
+
 op('POST /api/v1/emergency/clear', 'clear emergency', [200], async side =>
-  rawRequest(side, 'POST', '/api/v1/emergency/clear', undefined, { auth: 'key' }), { noTick: true });
+  rawRequest(side, 'POST', '/api/v1/emergency/clear', undefined, { auth: 'key' }));
 
 op('GET /api/v1/alerts', 'alerts list', [200], async side =>
   rawRequest(side, 'GET', '/api/v1/alerts', undefined, { auth: 'key' }));
@@ -933,7 +936,7 @@ async function main() {
     let right;
     let error = '';
     try {
-      if (!item.noTick) await Promise.all([tick(a), tick(b)]);
+      await Promise.all([tick(a), tick(b)]);
       left = await item.run(a);
       right = await item.run(b);
     } catch (err) {

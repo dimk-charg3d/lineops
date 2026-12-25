@@ -1181,29 +1181,7 @@ func (e *Engine) dispatchLocked(cmd Command) error {
 		if err != nil {
 			return err
 		}
-		if s.Emergency == nil {
-			return CommandError("no_emergency")
-		}
-		found := false
-		nowSim := s.SimClockSec
-		for i := range s.Emergency.Roll {
-			r := &s.Emergency.Roll[i]
-			if r.WorkerID == p.WorkerID {
-				found = true
-				r.AckSimSec = &nowSim
-				if p.Sheltered {
-					r.State = "SHELTERED"
-					r.ShelteredSimSec = &nowSim
-				}
-				break
-			}
-		}
-		if !found {
-			return CommandError("not_in_roll")
-		}
-		e.updateEmergencyRoll()
-		e.touch()
-		return nil
+		return e.emergencyAck(p.WorkerID, p.Sheltered)
 
 	case CmdMCCFinding:
 		p, err := decodePayload[struct {
@@ -1409,7 +1387,7 @@ func (e *Engine) createCall(task OtoTask, auto bool) error {
 	// paused shift has to start the clock or its notification never gets an
 	// answer (src/engine/ShiftEngine.ts:3150-3153).
 	s.IsPaused = false
-	s.Tasks = append(s.Tasks, task)
+	s.Tasks = append([]OtoTask{task}, s.Tasks...)
 	s.AllHistoricalTasks = append(s.AllHistoricalTasks, task)
 	if requestIndex >= 0 {
 		r := &s.Requests[requestIndex]

@@ -75,6 +75,10 @@ func newEngine(snap Snapshot) *Engine {
 	}
 	e.ensureDefaults()
 	e.closureSeq = len(e.snapshot.State.Closures)
+	e.emergencySeq = len(e.snapshot.State.EmergencyLog)
+	if e.snapshot.State.Emergency != nil {
+		e.emergencySeq++
+	}
 	e.rebuildStandIndex()
 	return e
 }
