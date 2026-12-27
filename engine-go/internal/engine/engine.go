@@ -251,19 +251,39 @@ func cloneSlice[T any](s []T) []T {
 // read/write race between followGps() and json.Marshal. Marshal under the
 // read lock, then unmarshal into an independent value.
 func (e *Engine) State() State {
+	st, _ := e.stateCopy(false)
+	return st
+}
+
+// TickState returns a state copy for the per-tick consumers (event feed, SLA
+// audit, compact tick) together with the engine version it was taken at.
+// Archived/all-historical task lists are intentionally omitted: nothing on the
+// tick path reads them, while they grow with every completed call and dominate
+// the JSON deep-copy cost.
+func (e *Engine) TickState() (State, int64) {
+	return e.stateCopy(true)
+}
+
+func (e *Engine) stateCopy(skipHistory bool) (State, int64) {
 	e.mu.RLock()
+	version := e.version
 	board := e.decisionBoard()
-	raw, err := json.Marshal(e.snapshot.State)
+	snap := e.snapshot.State
+	if skipHistory {
+		snap.ArchivedTasks = nil
+		snap.AllHistoricalTasks = nil
+	}
+	raw, err := json.Marshal(snap)
 	e.mu.RUnlock()
 	if err != nil {
-		return State{}
+		return State{}, version
 	}
 	var st State
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return State{}
+		return State{}, version
 	}
 	st.DecisionBoard = board
-	if st.FaultCatalog.Custom != nil {
+	if !skipHistory && st.FaultCatalog.Custom != nil {
 		derived := make([]CustomFaultType, 0, len(st.FaultCatalog.Custom))
 		for _, raw := range st.FaultCatalog.Custom {
 			var item struct {
@@ -278,7 +298,7 @@ func (e *Engine) State() State {
 		}
 		st.CustomFaults = derived
 	}
-	return st
+	return st, version
 }
 
 // Snapshot returns a copy of the full EngineSnapshot.

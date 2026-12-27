@@ -123,14 +123,22 @@ export function useSimulationEngine(
   }, []);
 
   const lastPublish = useRef(0);
+  /** Тик данных для canvas: растёт, когда состоянию есть что перерисовать (команда, снимок сервера, тик) */
+  const visualRevRef = useRef(0);
   const publish = useCallback(() => {
     const s = engine.getState();
     workersRef.current = s.workers;
     tasksRef.current = s.tasks;
     couriersRef.current = s.couriers;
+    visualRevRef.current++;
     setLocalState(s);
     lastPublish.current = Date.now();
   }, [engine]);
+
+  // Серверный снимок — новый объект состояния: холсту пора перерисовать даже на паузе
+  useEffect(() => {
+    visualRevRef.current++;
+  }, [remote?.state]);
 
   // Сообщения ядра → баннер диспетчера
   useEffect(() => engine.on(e => { if (e.type === 'toast' && !remote) showNotification(e.message, e.durationMs); }), [engine, remote, showNotification]);
@@ -157,6 +165,9 @@ export function useSimulationEngine(
   // -----------------------------------------------------------------
   useEffect(() => {
     if (remote) return;
+    // На паузе локальное ядро не двигает часы: не крутим rAF и не публикуем
+    // состояние каждые 100 мс, пока команда или снятие паузы не разбудят смену.
+    if (state.isPaused) return;
     let animFrameId = 0;
     let timerId: number | null = null;
     let last = Date.now();
@@ -165,11 +176,12 @@ export function useSimulationEngine(
       const now = Date.now();
       engine.advance((now - last) / 1000);
       last = now;
-      // Карта рисует каждый кадр по ссылкам; React — не чаще RENDER_INTERVAL_MS
-      const s = engine.getState();
-      workersRef.current = s.workers;
-      tasksRef.current = s.tasks;
-      couriersRef.current = s.couriers;
+      // Карта читает живые массивы без сборки полного EngineState;
+      // React-панели получают состояние не чаще RENDER_INTERVAL_MS
+      const live = engine.getLiveArrays();
+      workersRef.current = live.workers;
+      tasksRef.current = live.tasks;
+      couriersRef.current = live.couriers;
       if (now - lastPublish.current >= RENDER_INTERVAL_MS) publish();
       schedule();
     };
@@ -191,7 +203,7 @@ export function useSimulationEngine(
       cancelAnimationFrame(animFrameId);
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [remote, engine, publish]);
+  }, [remote, engine, publish, state.isPaused]);
 
   // -----------------------------------------------------------------
   // Действия интерфейса → команды ядра
@@ -338,6 +350,7 @@ export function useSimulationEngine(
     tasksRef,
     couriersRef,
     simClockRef,
+    visualRevRef,
     couriers: state.couriers,
     partsStock: state.partsStock,
     simSpeed: effectiveSpeed,

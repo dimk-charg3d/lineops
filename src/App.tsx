@@ -335,6 +335,7 @@ export function App() {
     tasksRef,
     couriersRef,
     simClockRef,
+    visualRevRef,
     couriers,
     partsStock,
     simSpeed,
@@ -1907,6 +1908,8 @@ export function App() {
           workersRef={workersRef}
           couriersRef={couriersRef}
           simClockRef={simClockRef}
+          visualRevRef={visualRevRef}
+          paused={isPaused}
           tasksRef={tasksRef}
           selectedStandId={selectedStandId}
           onSelectStand={handleSelectStand}

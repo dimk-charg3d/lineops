@@ -28,6 +28,10 @@ interface CanvasMapProps {
   /** Шаттлы ЗИП */
   couriersRef?: React.MutableRefObject<Courier[]>;
   simClockRef?: React.MutableRefObject<{ sim: number; rate: number } | null>;
+  /** Счётчик изменений данных смены: canvas перерисовывается по нему даже на паузе */
+  visualRevRef?: React.MutableRefObject<number>;
+  /** Смена на паузе: постоянный rAF-цикл отрисовки выключен */
+  paused?: boolean;
   tasksRef: React.MutableRefObject<OtoTask[]>;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
@@ -96,6 +100,8 @@ const areCanvasMapPropsEqual = (prev: CanvasMapProps, next: CanvasMapProps): boo
   if (prev.weatherMode !== next.weatherMode) return false;
   if (prev.dayPart !== next.dayPart) return false;
   if (prev.isDevMode !== next.isDevMode) return false;
+  if (prev.paused !== next.paused) return false;
+  if (prev.visualRevRef !== next.visualRevRef) return false;
   if (prev.showMapSublayer !== next.showMapSublayer) return false;
   if (prev.showCoverageLayer !== next.showCoverageLayer) return false;
   if (prev.showAircraft !== next.showAircraft) return false;

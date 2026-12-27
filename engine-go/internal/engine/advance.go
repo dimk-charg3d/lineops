@@ -576,6 +576,7 @@ func (e *Engine) syncCrewNotifications() {
 	for i := range s.Workers {
 		workerByID[s.Workers[i].ID] = &s.Workers[i]
 	}
+	changed := false
 	for i := range s.Notifications {
 		n := &s.Notifications[i]
 		if n.Status != "SENT" {
@@ -591,7 +592,11 @@ func (e *Engine) syncCrewNotifications() {
 			n.RespondedAtSimSec = &nowSim
 			f := false
 			w.AwaitingAck = &f
+			changed = true
 		}
+	}
+	if changed {
+		e.touch()
 	}
 }
 

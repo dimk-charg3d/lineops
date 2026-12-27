@@ -377,7 +377,12 @@ type ShiftHost struct {
 	seenDesks     map[string]struct{}
 	seenEngineers map[string]struct{}
 	revision      uint64
-	airfieldRev   atomic.Int64
+	// Кэш состояния для тика: пока версия движка не менялась (пауза, простой),
+	// не делаем глубокую копию State каждые 100 мс.
+	tickState        engine.State
+	tickStateVersion int64
+	hasTickState     bool
+	airfieldRev      atomic.Int64
 	// deskManualAck is Host.deskManualAck (server/host.mjs:442,1249).
 	deskManualAck      map[string]struct{}
 	deskManualAckOrder []string
@@ -458,7 +463,23 @@ func (h *ShiftHost) Tick() {
 	if dt := h.opts.TickEvery.Seconds(); dt > 0 && dt <= 1.0 {
 		h.engine.Advance(dt)
 	}
-	state := h.engine.State()
+	ver := h.engine.Version()
+	h.mu.Lock()
+	useCached := h.hasTickState && h.tickStateVersion == ver
+	cached := h.tickState
+	h.mu.Unlock()
+	var state engine.State
+	if useCached {
+		state = cached
+	} else {
+		var stateVer int64
+		state, stateVer = h.engine.TickState()
+		h.mu.Lock()
+		h.tickState = state
+		h.tickStateVersion = stateVer
+		h.hasTickState = true
+		h.mu.Unlock()
+	}
 	h.mu.Lock()
 	h.revision++
 	rev := h.revision

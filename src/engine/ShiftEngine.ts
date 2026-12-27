@@ -328,6 +328,15 @@ export class ShiftEngine {
     return this.board;
   }
 
+  /**
+   * Живые массивы для кадра карты: без сборки полного EngineState и decisionBoard.
+   * Ссылки те же, что отдаёт getState, поэтому карта видит изменения без аллокаций на каждом кадре.
+   */
+  getLiveArrays(): Pick<EngineState, 'workers' | 'tasks' | 'couriers'> {
+    this.enter();
+    return { workers: this.workers, tasks: this.tasks, couriers: this.couriers };
+  }
+
   getState(): EngineState {
     this.enter();
     return {

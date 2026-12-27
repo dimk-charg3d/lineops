@@ -191,12 +191,15 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           if (!cur) return;
 
           // 1. Быстрое in-place обновление координат для Canvas (без лишней аллокации)
+          let changed = false;
           if (typeof m.sim === 'number') {
+            if (m.sim !== cur.simClockSec) changed = true;
             cur.simClockSec = m.sim;
             if (simClockRef.current) simClockRef.current.sim = m.sim;
           }
 
           const effectiveSimSpeed = pendingSpeedRef.current ? pendingSpeedRef.current.speed : (typeof m.speed === 'number' ? m.speed : cur.simSpeed);
+          if (effectiveSimSpeed !== cur.simSpeed) changed = true;
           cur.simSpeed = effectiveSimSpeed;
           if (simClockRef.current) {
             simClockRef.current.rate = cur.isPaused ? 0 : effectiveSimSpeed;
@@ -208,6 +211,7 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
               const worker = cur.workers[i];
               const v = wMap.get(worker.id);
               if (v) {
+                if (worker.x !== v[1] || worker.y !== v[2] || (v[3] == null ? worker.currentSegmentIndex != null : worker.currentSegmentIndex !== v[3])) changed = true;
                 worker.x = v[1];
                 worker.y = v[2];
                 if (v[3] != null) worker.currentSegmentIndex = v[3];
@@ -222,6 +226,8 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
               const courier = cur.couriers[i];
               const v = cMap.get(courier.id);
               if (v) {
+                if (courier.x !== v[1] || courier.y !== v[2] || courier.loadSecRemaining !== v[4] ||
+                  (v[3] == null ? courier.currentSegmentIndex != null : courier.currentSegmentIndex !== v[3])) changed = true;
                 courier.x = v[1];
                 courier.y = v[2];
                 if (v[3] != null) courier.currentSegmentIndex = v[3];
@@ -237,6 +243,7 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
               const task = cur.tasks[i];
               const v = kMap.get(task.id);
               if (v) {
+                if (task.elapsedQueueSec !== v[1] || task.elapsedTransitSec !== v[2] || task.elapsedWorkSec !== v[3]) changed = true;
                 task.elapsedQueueSec = v[1];
                 task.elapsedTransitSec = v[2];
                 task.elapsedWorkSec = v[3];
@@ -245,22 +252,25 @@ export function useRemoteShift(session: Session | null, onWsMessage?: (m: Record
           }
 
           // 2. Троттлинг обновлений React state для UI панелей (таймеры, вызовы)
-          // Массивы workers и couriers не пересоздаются — нет нагрузки на GC
-          pendingRevRef.current = typeof m.rev === 'number' ? m.rev : null;
-          const now = Date.now();
-          if (now - lastTickUiTimeRef.current >= TICK_UI_THROTTLE_MS) {
-            if (tickTimerRef.current) {
-              clearTimeout(tickTimerRef.current);
-              tickTimerRef.current = null;
-            }
-            lastTickUiTimeRef.current = now;
-            flushTickUiUpdate();
-          } else if (!tickTimerRef.current) {
-            tickTimerRef.current = setTimeout(() => {
-              tickTimerRef.current = null;
-              lastTickUiTimeRef.current = Date.now();
+          // Массивы workers и couriers не пересоздаются — нет нагрузки на GC.
+          // Если такт ничего не изменил (пауза), не будим React и перерисовку карты.
+          if (changed) {
+            pendingRevRef.current = typeof m.rev === 'number' ? m.rev : null;
+            const now = Date.now();
+            if (now - lastTickUiTimeRef.current >= TICK_UI_THROTTLE_MS) {
+              if (tickTimerRef.current) {
+                clearTimeout(tickTimerRef.current);
+                tickTimerRef.current = null;
+              }
+              lastTickUiTimeRef.current = now;
               flushTickUiUpdate();
-            }, TICK_UI_THROTTLE_MS - (now - lastTickUiTimeRef.current));
+            } else if (!tickTimerRef.current) {
+              tickTimerRef.current = setTimeout(() => {
+                tickTimerRef.current = null;
+                lastTickUiTimeRef.current = Date.now();
+                flushTickUiUpdate();
+              }, TICK_UI_THROTTLE_MS - (now - lastTickUiTimeRef.current));
+            }
           }
         } else if (m.t === 'toast' && typeof m.message === 'string') {
           setToast({ message: m.message, durationMs: typeof m.durationMs === 'number' ? m.durationMs : 4000, id: ++toastSeq.current });

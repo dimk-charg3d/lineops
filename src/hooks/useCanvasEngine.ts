@@ -60,6 +60,10 @@ interface UseCanvasEngineProps {
   tasksRef: React.MutableRefObject<OtoTask[]>;
   /** Смена на сервере: часы последнего сообщения и их ход. Между сообщениями маркеры идут по маршруту сами */
   simClockRef?: React.MutableRefObject<{ sim: number; rate: number } | null>;
+  /** Растёт при изменении данных смены: по нему канвас перерисовывается на паузе */
+  visualRevRef?: React.MutableRefObject<number>;
+  /** Смена на паузе: постоянный цикл отрисовки выключен, кадр только по изменениям */
+  paused?: boolean;
   selectedStandId: string | null;
   onSelectStand: (standId: string) => void;
   onOpenStandContext?: (standId: string) => void;
@@ -126,12 +130,18 @@ const STATUS_RU: Record<string, string> = {
 const CATEGORY_RU: Record<string, string> = { B1: 'B1 · планер и двигатели', B2: 'B2 · авионика', A: 'A · линейный техник' };
 const EMPTY_OBSTACLES: any[] = [];
 const EMPTY_PHANTOMS: any[] = [];
+/** Кадры карты в обычной смене: 30 к/с достаточно для плавного движения и вдвое дешевле 60 */
+const SIM_FRAME_MS = 1000 / 30;
+/** Сколько держать полную частоту после сдвига/масштаба, чтобы фон перерисовался начисто */
+const VIEW_SETTLE_MS = 220;
 
 export function useCanvasEngine({
   workersRef,
   couriersRef,
   tasksRef,
   simClockRef,
+  visualRevRef,
+  paused = false,
   selectedStandId,
   onSelectStand,
   onOpenStandContext,
@@ -172,8 +182,12 @@ export function useCanvasEngine({
   const downAtRef = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [zoomScale, setZoomScale] = useState<number>(1.0);
-  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Вид карты живёт в ref: панорама/зум меняются каждый кадр при слежении и перетаскивании,
+  // и это не должно поднимать React-рендер. Перерисовку заказывает dirtyRef.
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const zoomRef = useRef<number>(1.0);
+  const dirtyRef = useRef(true);
+  const draggingWorkerRef = useRef(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -207,7 +221,7 @@ export function useCanvasEngine({
     img.src = underlay.src;
   }, [underlay?.src]);
   useEffect(() => {
-    void document.fonts?.load('700 10px "Montserrat Alternates"').then(() => { fontEpochRef.current++; }).catch(() => { /* остаётся запасной */ });
+    void document.fonts?.load('700 10px "Montserrat Alternates"').then(() => { fontEpochRef.current++; dirtyRef.current = true; }).catch(() => { /* остаётся запасной */ });
   }, []);
   /** Последний вид карты и когда он менялся: слой перерисовывается, когда вид успокоился */
   const viewRef = useRef({ zs: 0, x: 0, y: 0, at: 0 });
@@ -295,6 +309,7 @@ export function useCanvasEngine({
   /** После броска не открывать карточку: click приходит следом за mouseup */
   const suppressClickRef = useRef(false);
   const [isDraggingWorker, setIsDraggingWorker] = useState(false);
+  draggingWorkerRef.current = isDraggingWorker;
 
   // ---------------------------------------------------------------------------
   // Отрисовка кадра
@@ -339,7 +354,8 @@ export function useCanvasEngine({
     lastFrameTimeRef.current = now;
     const dashOffset = -(now / 26) % 20;
 
-    const zs = zoomScale;
+    const panOffset = panRef.current;
+    const zs = zoomRef.current;
     // На настоящем аэродроме объекты мелкие: линии маршрутов и подписи держат экранный размер, а не растут с картой
     const ks = (base: number, screen: number) => (scene.marked ? Math.min(base, screen / zs) : base);
     // Густая карта (сотни стоянок): значки сотрудников, баз и подписей мельче, в пропорции со стоянками
@@ -455,8 +471,16 @@ export function useCanvasEngine({
         const sp = smooth.get(tw.id) || workerClusterPos(tw, clusterIdx);
         const pos = pctToLogical(sp.x, sp.y);
         const targetZoom = 1.8;
-        setPanOffset({ x: width / 2 - pos.x * targetZoom, y: height / 2 - pos.y * targetZoom });
-        setZoomScale(targetZoom);
+        const nextPan = { x: width / 2 - pos.x * targetZoom, y: height / 2 - pos.y * targetZoom };
+        const curPan = panRef.current;
+        if (Math.abs(curPan.x - nextPan.x) > 0.01 || Math.abs(curPan.y - nextPan.y) > 0.01) {
+          panRef.current = nextPan;
+          dirtyRef.current = true;
+        }
+        if (zoomRef.current !== targetZoom) {
+          zoomRef.current = targetZoom;
+          dirtyRef.current = true;
+        }
       }
     }
 
@@ -464,7 +488,7 @@ export function useCanvasEngine({
     ctx.restore(); // dpr
 
     drawWeather(ctx, weatherMode, dayPart, now);
-  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, panOffset, zoomScale, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, standById, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer, underlay, underlayEpoch]);
+  }, [closedStandIds, closurePreview, emergencyZone, emergencyPreview, emergencyShelters, workersRef, tasksRef, couriersRef, selectedStandId, hoveredNodeId, isDragging, pctToLogical, theme, weatherMode, dayPart, trackedWorkerId, scene, standById, roadPaths, standPts, baseCenters, isCustomMode, showCoverageLayer, standCoverages, showAircraft, showHeatLayer, underlay, underlayEpoch]);
 
   // Колесо: обработчик не пассивный, иначе нельзя отменить прокрутку страницы
   useEffect(() => {
@@ -474,21 +498,22 @@ export function useCanvasEngine({
       e.preventDefault();
       setHoverTooltip(null);
       setHoveredNodeId(null);
+      const prevScale = zoomRef.current;
       const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-      setZoomScale(prevScale => {
-        userMovedViewRef.current = true;
-        const newScale = Math.max(0.3, Math.min(6.0, prevScale * zoomFactor));
-        if (containerRef.current) {
-          const rect = containerRef.current.getBoundingClientRect();
-          const mouseX = e.clientX - rect.left;
-          const mouseY = e.clientY - rect.top;
-          setPanOffset(prevPan => ({
-            x: mouseX - (mouseX - prevPan.x) * (newScale / prevScale),
-            y: mouseY - (mouseY - prevPan.y) * (newScale / prevScale)
-          }));
-        }
-        return newScale;
-      });
+      const newScale = Math.max(0.3, Math.min(6.0, prevScale * zoomFactor));
+      userMovedViewRef.current = true;
+      if (containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+        const prevPan = panRef.current;
+        panRef.current = {
+          x: mouseX - (mouseX - prevPan.x) * (newScale / prevScale),
+          y: mouseY - (mouseY - prevPan.y) * (newScale / prevScale)
+        };
+      }
+      zoomRef.current = newScale;
+      dirtyRef.current = true;
     };
     el.addEventListener('wheel', onNativeWheel, { passive: false });
     return () => el.removeEventListener('wheel', onNativeWheel);
@@ -497,16 +522,54 @@ export function useCanvasEngine({
   const renderCanvasRef = useRef(renderCanvas);
   renderCanvasRef.current = renderCanvas;
 
-  // Непрерывная анимация: rAF цикл не пересоздаётся при сдвиге карты или наведении
+  // Смена перерисовывает карту только когда есть что показать:
+  //  - взаимодействие (перетаскивание, слежение, зум) — каждый кадр;
+  //  - обычная смена — ~30 к/с;
+  //  - пауза — только по dirty-флагу или новому снимку данных;
+  //  - скрытая вкладка — кадры не рисуются.
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const draggingMapRef = useRef(isDragging);
+  draggingMapRef.current = isDragging;
+  const trackedWorkerRef = useRef(trackedWorkerId);
+  trackedWorkerRef.current = trackedWorkerId;
   useEffect(() => {
-    let animFrameId: number;
+    let animFrameId = 0;
+    let lastDraw = 0;
+    let lastRev = visualRevRef?.current ?? 0;
+    let lastWorkers = workersRef.current;
+    let lastTasks = tasksRef.current;
+    let lastCouriers = couriersRef?.current;
+    let lastSim = simClockRef?.current?.sim;
     const loop = () => {
-      renderCanvasRef.current();
       animFrameId = requestAnimationFrame(loop);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const rev = visualRevRef?.current ?? 0;
+      if (rev !== lastRev) { lastRev = rev; dirtyRef.current = true; }
+      // Страховка для источников без visualRevRef: подмена массивов или сдвиг часов смены
+      if (workersRef.current !== lastWorkers || tasksRef.current !== lastTasks || couriersRef?.current !== lastCouriers) {
+        lastWorkers = workersRef.current; lastTasks = tasksRef.current; lastCouriers = couriersRef?.current;
+        dirtyRef.current = true;
+      }
+      const simNow = simClockRef?.current?.sim;
+      if (simNow !== lastSim) { lastSim = simNow; dirtyRef.current = true; }
+      const now = performance.now();
+      const interactive = draggingMapRef.current || draggingWorkerRef.current || !!trackedWorkerRef.current;
+      const viewHot = now - viewRef.current.at < VIEW_SETTLE_MS;
+      let due = dirtyRef.current || viewHot;
+      if (!due && !pausedRef.current) due = interactive || now - lastDraw >= SIM_FRAME_MS;
+      else if (due && !pausedRef.current && !viewHot && !interactive && now - lastDraw < SIM_FRAME_MS) due = false;
+      if (!due) return;
+      dirtyRef.current = false;
+      lastDraw = now;
+      renderCanvasRef.current();
     };
     animFrameId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animFrameId);
-  }, []);
+  }, [visualRevRef, workersRef, tasksRef, couriersRef, simClockRef]);
+
+  // Любое изменение пропсов/состояния, попавшее в renderCanvas, требует нового кадра
+  useEffect(() => { dirtyRef.current = true; }, [renderCanvas]);
 
   // ---------------------------------------------------------------------------
   // Вписывание карты в свободную область экрана
@@ -525,11 +588,12 @@ export function useCanvasEngine({
     const availW = Math.max(240, el.clientWidth - insetLeft - insetRight - PAD * 2);
     const availH = Math.max(200, el.clientHeight - TOP - BOTTOM);
     const scale = Math.max(0.3, Math.min(6, Math.min(availW / r.w, availH / r.h)));
-    setZoomScale(scale);
-    setPanOffset({
+    zoomRef.current = scale;
+    panRef.current = {
       x: insetLeft + PAD + availW / 2 - (r.x + r.w / 2) * scale,
       y: TOP + availH / 2 - (r.y + r.h / 2) * scale
-    });
+    };
+    dirtyRef.current = true;
   }, [insetLeft, insetRight]);
 
   const fitView = useCallback(() => fitRect(scene.bounds), [fitRect, scene]);
@@ -545,11 +609,18 @@ export function useCanvasEngine({
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
+      dirtyRef.current = true;
       if (!userMovedViewRef.current) fitView();
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, [fitView]);
+
+  useEffect(() => {
+    const onWindowResize = () => { dirtyRef.current = true; };
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, []);
 
   /** Север / юг Шереметьево: вписать объекты своей половины */
   const handlePresetFocus = (preset: 'ALL' | 'NORTH' | 'SOUTH' | 'RESET') => {
@@ -594,18 +665,20 @@ export function useCanvasEngine({
       }
     }
     setIsDragging(true);
-    setDragStart({ x: e.clientX - panOffset.x, y: e.clientY - panOffset.y });
+    setDragStart({ x: e.clientX - panRef.current.x, y: e.clientY - panRef.current.y });
   };
 
   const toLogical = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = containerRef.current!.getBoundingClientRect();
-    return { lx: (e.clientX - rect.left - panOffset.x) / zoomScale, ly: (e.clientY - rect.top - panOffset.y) / zoomScale };
+    const pan = panRef.current;
+    const zs = zoomRef.current;
+    return { lx: (e.clientX - rect.left - pan.x) / zs, ly: (e.clientY - rect.top - pan.y) / zs };
   };
 
   /** Сотрудник под курсором — по тем же позициям, что на экране */
   const workerAt = (lx: number, ly: number, radius: number): Worker | null => {
     const clusterIdx = buildClusterIndexes(workersRef.current, standPts, baseCenters, markerDensity(scene.k));
-    const r = radius * markerScale(zoomScale) * markerDensity(scene.k);
+    const r = radius * markerScale(zoomRef.current) * markerDensity(scene.k);
     for (const worker of workersRef.current) {
       const sp = workerSmoothRef.current.get(worker.id) || workerClusterPos(worker, clusterIdx);
       const pos = pctToLogical(sp.x, sp.y);
@@ -617,7 +690,7 @@ export function useCanvasEngine({
   const standAt = (lx: number, ly: number): SceneStand | null => {
     if (scene.marked) {
       // ближайшая стоянка в радиусе (учитывает габариты ВС и разметку)
-      const reach = Math.max(14, 18 / zoomScale);
+      const reach = Math.max(14, 18 / zoomRef.current);
       let best: SceneStand | null = null, bd = reach;
       for (const s of scene.stands) { const d = Math.hypot(lx - s.x, ly - s.y); if (d <= bd) { bd = d; best = s; } }
       return best;
@@ -637,11 +710,13 @@ export function useCanvasEngine({
       wd.ly = Math.max(0, Math.min(FIELD_H, ly));
       if (!wd.moved) { wd.moved = true; setIsDraggingWorker(true); }
       setHoverTooltip(null);
+      dirtyRef.current = true;
       return;
     }
     if (isDragging) {
       userMovedViewRef.current = true;
-      setPanOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
+      panRef.current = { x: e.clientX - dragStart.x, y: e.clientY - dragStart.y };
+      dirtyRef.current = true;
       return;
     }
     if (!containerRef.current) return;
@@ -768,7 +843,7 @@ export function useCanvasEngine({
       return;
     }
     // Фантом (борт вне стоянки) — раньше стоянок: он поверх разметки
-    const reach = Math.max(10, 16 / zoomScale);
+    const reach = Math.max(10, 16 / zoomRef.current);
     const phantom = phantomsRef.current
       .map(p => ({ p, at: pctToLogical(p.x, p.y) }))
       .find(({ at }) => Math.hypot(lx - at.x, ly - at.y) <= reach);
@@ -795,7 +870,7 @@ export function useCanvasEngine({
     e.preventDefault();
     setHoverTooltip(null);
     const { lx, ly } = toLogical(e);
-    const reach = Math.max(10, 16 / zoomScale);
+    const reach = Math.max(10, 16 / zoomRef.current);
     const phantom = phantomsRef.current
       .map(p => ({ p, at: pctToLogical(p.x, p.y) }))
       .find(({ at }) => Math.hypot(lx - at.x, ly - at.y) <= reach);
