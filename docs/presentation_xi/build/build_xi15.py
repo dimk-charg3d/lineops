@@ -231,7 +231,7 @@ slide('night', 'LineOps сегодня', None, f"""
 {P(f'{TESTS_VITEST_FILES}+{TESTS_GO}', 'pa', 74, 140, 610)}{T(140, 740, 'Vitest файлов + Go-тестов', 28)}
 {P(f'~{TS_K}K', 'pw', 96, 600, 360)}{T(600, 500, 'строк TS + Go', 42)}
 {P('14', 'pa', 86, 600, 605)}{T(600, 720, 'контрольных<br>сценариев', 36, extra='line-height:1.15')}
-{P('Telegram-бот', 'po', 34, 140, 870)}{P('11 таблиц БД', 'po', 34, 520, 870)}{P('3 завис. сервера', 'po', 34, 860, 870)}
+{P('Telegram-бот', 'po', 34, 140, 870)}{P('11 таблиц БД', 'po', 34, 520, 870)}{P('Go-бинарник', 'po', 34, 860, 870)}
 <div class="a cap" style="left:140px;top:960px;width:1050px;font-size:20px">React 19, TS, Node, engine-go (Go-ядро и сервер). 142 стоянки SVO (713/803) · 149 дефектов (76 MEL) · 179 фраз Copilot</div>
 """)
 

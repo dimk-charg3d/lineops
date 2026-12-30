@@ -237,8 +237,8 @@ flowchart TD
 #### 6. Мобильный контур инженера (Engineer Edge PWA)
 - **Назначение**: Предоставление полевому персоналу на перроне автономного рабочего места с навигацией и фиксацией факта работ.
 - **Компоненты и модули**:
-  - `src/engineer/EngineerApp.tsx`, `LineTime`: Адаптивное мобильное PWA-приложение, Android APK (13 МБ) и сменный мессенджер LineTime (таблица `chat_messages`).
-  - `server/`, `engine-go/`: Сервер смены (11 таблиц БД, 47 маршрутов API, 3 зависимости, протокол LineProxy) и параллельное Go-ядро (`engine-go/`).
+  - `src/engineer/EngineerApp.tsx`, `LineTime`: Адаптивное мобильное PWA-приложение, Android APK (2,6 МБ) и сменный мессенджер LineTime (таблица `chat_messages`).
+  - `engine-go/`: сервер смены на Go (HTTP/WS, 11 таблиц БД, 41 маршрут `/api` + 94 маршрута `/api/v1`, SQLite/PostgreSQL); `server/` — Node-оракул для контрактных тестов; `src/lineproxy/` и `server/proxy/` — протокол LineProxy.
   - `src/services/gpsTracker.ts`, `src/engine/ShiftEngine.ts`: GPS-трекинг инженера и геозона прибытия к стоянке.
   - `src/components/RouteNavigator.tsx`: Визуальный и речевой навигатор (SpeechSynthesis).
 - **Соответствие критериям ТЗ**:
@@ -266,7 +266,7 @@ flowchart TD
 - **Соответствие критериям ТЗ**:
   - **Критерий 1 (3 б)**: Сквозная архитектура с полным описанием стека и связей.
   - **Критерий 2 (3 б)**: 100% подтверждение заявленного функционала 14 контрольными тестами без сбоев.
-  - **Критерий 3 (3 б)**: CI/CD пайплайн (GitHub Actions, 143 файла Vitest — 120 в `src` и 23 в `server`, 207 Go-тестов в `engine-go/`, Playwright E2E) и прозрачный журнал AI/Human авторства (`AI_LOG.md`).
+  - **Критерий 3 (3 б)**: CI/CD пайплайн (GitHub Actions, 143 файла Vitest — 120 в `src` и 23 в `server`, 244 Go-теста в `engine-go/`, Playwright E2E) и прозрачный журнал AI/Human авторства (`AI_LOG.md`).
   - **Критерий 22 (5 б)**: Журнал аудита с точностью до мс, фиксация времени расчета каждого назначения (`candidate_selection_computed`), экспорт в CSV/ODS по стандарту.
 
 ---

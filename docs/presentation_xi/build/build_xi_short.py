@@ -31,7 +31,7 @@ def STACK(x, y, items, size=28, right=False):
 STEP1 = STORY[0][1]; STEP2 = STORY[1][1]; STEP3 = STORY[2][1]; STEP4 = STORY[3][1]
 s1 = chips_api + ARROWS(['M960 236 V396'], FG_N)
 s1 += GLYPH(PLANE, 840, 405, 230, 'gray', ACC, rot=90, sw=1.4) + T(826, 650, P('сервер смены', 'pw', 34), 34)
-s1 += T(650, 710, M_('Node 22 + engine-go (Go-ядро и сервер)<br>142 стоянки · 713 вершин · 803 ребра · 149 дефектов (76 MEL)<br>очередь 200 заявок — ' + ru(MAX_MS) + ' мс'), 21, extra='line-height:1.5;width:620px;text-align:center')
+s1 += T(650, 710, M_('Go 1.26 (lineops-server)<br>142 стоянки · 713 вершин · 803 ребра · 149 дефектов (76 MEL)<br>очередь 200 заявок — ' + ru(MAX_MS) + ' мс'), 21, extra='line-height:1.5;width:620px;text-align:center')
 # четыре угла: чипы над словом, слово, строка с настоящими значениями
 s1 += STACK(140, 230, [('диспетчерская', 'pw'), ('Telegram-бот', 'pw'), ('голос · 179 фраз', 'pw')]) + T(140, 370, 'Вызов', 96, cls='w') + T(140, 500, M_(STEP1), 25, extra='width:390px;line-height:1.3')
 s1 += STACK(1380, 230, [('canServe', 'pw'), ('Дейкстра', 'pw'), ('венгерский', 'pa')]) + T(1380, 370, 'Решение', 96, cls='w') + T(1380, 500, M_(STEP2), 25, extra='width:470px;line-height:1.3')
@@ -41,7 +41,7 @@ s1 += ARROWS([f'!M830 {YB} H560', f'!M1090 {YB} H1300'], FG_N)
 s1 += ARROWS([f'M560 {YB} V430 H452', f'M1300 {YB} V430 H1368', f'M560 {YB} V760 H506', f'M1300 {YB} V760 H1368'], FG_N)
 s1 += N(537, 452, 1) + N(1277, 452, 2) + N(537, 617, 3) + N(1277, 617, 4)
 s1 += T(602, 960, P('приложение + уникальный алгоритм + бот', 'pw', 30), 30)
-s1 += T(560, 912, P(f'{LOC_TOTAL // 1000} тыс. строк', 'pa', 26) + ' ' + P('143 Vitest + 207 Go', 'pw', 26) + ' ' + P(f'{len(SERVER_DEPS)} зависимости', 'po', 26), 26)
+s1 += T(560, 912, P(f'{LOC_TOTAL // 1000} тыс. строк', 'pa', 26) + ' ' + P('143 Vitest + 244 Go', 'pw', 26) + ' ' + P(f'{len(SERVER_DEPS)} зависимости', 'po', 26), 26)
 D.slide('night', 'архитектура', 'как устроен LineOps', CLOUD(1, .22) + s1)
 
 # ================= 02 алгоритм =================
