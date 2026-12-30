@@ -60,7 +60,7 @@
     "javascript-obfuscator": "^5.12.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.1",
-    "typescript": "^5.2.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.1",
     "vitest": "^4.1.11"
   },
