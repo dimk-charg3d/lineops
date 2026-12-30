@@ -1,6 +1,6 @@
 @echo off
 rem ==========================================================================
-rem LineOps на своём компьютере - одна команда (Windows). Издатель: Фастовец Дмитрий.
+rem LineOps на своём компьютере - одна команда (Windows). Издатель: charg3d.
 rem
 rem   LineOps.bat                  меню с переключателями; последний выбор запоминается
 rem   LineOps.bat start            собрать и запустить: http://localhost/lineops/
@@ -24,7 +24,7 @@ rem Бот в Telegram - переменными LINEOPS_TELEGRAM_TOKEN и LINEOP
 rem ==========================================================================
 chcp 65001 >nul
 setlocal EnableExtensions EnableDelayedExpansion
-title LineOps - Фастовец Дмитрий
+title LineOps - charg3d
 cd /d "%~dp0"
 
 set "DEMO=https://charg3d.ru/lineops/"
@@ -124,7 +124,7 @@ echo   ████▌           ████▌   ████▌████�
 echo   ████████████▌██████████▌████▌   ████▌███████████▌    ████████▌  ████▌        ██████████▌  
 echo    ▀▀▀▀▀▀▀▀▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀ ▀▀▀▀    ▀▀▀▀ ▀▀▀▀▀▀▀▀▀▀▀      ▀▀▀▀▀▀▀▀   ▀▀▀▀         ▀▀▀▀▀▀▀▀▀▀   
 echo.
-echo   ──[ made by Фастовец Дмитрий ]───────────────────────────────────────────────────────────────────
+echo   ──[ made by charg3d ]───────────────────────────────────────────────────────────────────
 echo.
 echo   ДЕЙСТВИЯ:
 if defined SRV_RUNNING (
@@ -449,7 +449,7 @@ if exist "dist-apk\LineOps.apk" (
 exit /b 0
 
 :help
-echo LineOps на своём компьютере - одна команда (Windows). Издатель: Фастовец Дмитрий.
+echo LineOps на своём компьютере - одна команда (Windows). Издатель: charg3d.
 echo.
 echo   LineOps.bat                  меню с переключателями; последний выбор запоминается
 echo   LineOps.bat start            собрать и запустить: http://localhost/lineops/

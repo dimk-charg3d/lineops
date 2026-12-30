@@ -435,7 +435,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                   animation: 'lineopsGrayBlueFlow 4.5s ease infinite, lineopsGrayBlueGlow 4.5s ease infinite'
                 }}
               >
-                made by::Фастовец Дмитрий
+                made by::charg3d
               </span>
             </div>
           </div>

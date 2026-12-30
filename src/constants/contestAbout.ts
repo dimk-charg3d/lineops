@@ -31,7 +31,7 @@ export const CONTEST_INFO = {
 
   team: [
     {
-      name: 'Фастовец Дмитрий',
+      name: 'charg3d',
       role: 'Архитектура & Разработка',
       responsibility: 'Архитектура системы, TypeScript/Go-ядро, бэкенд, PWA/Android APK и UI.'
     }

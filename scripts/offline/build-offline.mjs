@@ -9,7 +9,7 @@
 //
 //   npm run build:offline
 //
-// Издатель: Фастовец Дмитрий.
+// Издатель: charg3d.
 import { build } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -71,7 +71,7 @@ html = html
   .replace(/\s*<link rel="apple-touch-icon"[^>]*>/, '')
   .replace(/\s*<link rel="icon" type="image\/png"[^>]*>/, '')
   .replace('href="./favicon.svg"', `href="${dataUri(pub('favicon.svg'), 'image/svg+xml')}"`)
-  .replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" />\n    <meta name="author" content="Фастовец Дмитрий" />\n    <meta name="generator" content="LineOps offline build" />')
+  .replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" />\n    <meta name="author" content="charg3d" />\n    <meta name="generator" content="LineOps offline build" />')
   // Заменитель-функция: в минифицированном коде встречаются «$&» и «$`», строка их бы подставила
   .replace('</head>', () => `  <style>\n${css}\n  </style>\n  </head>`)
   // «</script» внутри кода закрыл бы тег раньше времени

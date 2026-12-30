@@ -203,7 +203,7 @@ D.slide('night', '', '', f"""
 {T(260, 852, '0', 18, cls='mut')}{T(1600, 852, '15 мин', 18, cls='mut')}
 {T(140, 920, A('кого отправить к борту'), 56)}{T(140, 990, 'умная диспетчеризация ОТО на перроне SVO', 24, cls='mut')}
 {P('charg3d.ru/lineops', 'pa', 30, 1380, 925)}
-<div class="a cap" style="left:1280px;top:985px;width:560px;font-size:18px;text-align:right">Лицей № 27, Брянск · Фастовец Д.</div>
+<div class="a cap" style="left:1280px;top:985px;width:560px;font-size:18px;text-align:right">Лицей № 27, Брянск · charg3d</div>
 """)
 
 # 02 проблема: цифры + инженер у шасси на перроне
@@ -549,7 +549,7 @@ D.slide('paper', '', '', f"""
 {IMG('assets/logo_lineops_orig.png', _lg_x, _lg_y, _lg_w)}
 {T(_lg_x, _lg_y + int(_lg_h) + 30, 'диспетчер линейного ТО · Шереметьево', 32, cls='mut', extra='width:1380px;text-align:center;background:rgba(244,245,241,.88);padding:6px 0;border-radius:6px')}
 {P('автор', 'pa', 30, AX, 400)}
-{T(AX, 480, 'Дмитрий<br>Фастовец', 44, extra='line-height:1.1')}{T(AX, 585, 'архитектура и разработка', 22, cls='mut')}
+{T(AX, 480, 'charg3d', 44, extra='line-height:1.1')}{T(AX, 585, 'архитектура и разработка', 22, cls='mut')}
 """)
 
 # ================= приложение =================

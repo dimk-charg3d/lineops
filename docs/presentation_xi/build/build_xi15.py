@@ -40,7 +40,7 @@ slide('night', '', '', f"""
 {ASC(140, 380, 1640, LOGO, lc, lr, 'font-weight:600')}
 {T(140, 820, A('кого отправить к борту'), 64)}
 {P('Инженеры транспорта', 'w', 32, 140, 930)}{P('ОТО на перроне · SVO', 'po', 32, 520, 930)}{P('charg3d.ru/lineops', 'pa', 32, 930, 930)}
-<div class="a cap" style="left:1320px;top:936px;width:470px;font-size:20px;text-align:right">Лицей № 27, Брянск · Фастовец Д.</div>
+<div class="a cap" style="left:1320px;top:936px;width:470px;font-size:20px;text-align:right">Лицей № 27, Брянск · charg3d</div>
 """)
 
 # 02 проблема
@@ -245,8 +245,8 @@ slide('paper', 'проверьте за 30 секунд', None, f"""
 {C(790, 'видно, ' + P('почему', 'pa', 72) + ' выбран именно он', 60)}
 <img class="a" src="assets/qr.png" style="left:1380px;top:180px;width:420px;height:420px;border:2px solid #0A0A10;background:#fff;padding:20px">
 {P('charg3d.ru/lineops', 'pk', 30, 1380, 630)}
-{T(140, 920, 'Дмитрий Фастовец', 34)}
-<div class="a cap" style="left:140px;top:975px;font-size:22px">Лицей № 27, Брянск · Фастовец Дмитрий</div>
+{T(140, 920, 'charg3d', 34)}
+<div class="a cap" style="left:140px;top:975px;font-size:22px">Лицей № 27, Брянск · charg3d</div>
 """, fan=True)
 
 # ---------- сборка ----------

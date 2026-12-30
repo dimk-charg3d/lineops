@@ -3,7 +3,7 @@
   "private": true,
   "license": "UNLICENSED",
   "version": "1.0.0",
-  "author": "Фастовец Дмитрий",
+  "author": "charg3d",
   "description": "LineOps — диспетчеризация оперативного ТО воздушных судов на перроне",
   "main": "desktop/main.cjs",
   "type": "module",

@@ -539,7 +539,7 @@ function setupApplicationMenu() {
               type: 'info',
               title: 'LineOps Desktop',
               message: 'LineOps v1.0.0 — Диспетчеризация оперативного ТО ВС на перроне',
-              detail: `Издатель: Фастовец Дмитрий\nДата сборки: 2026-11-10\nЛокальный шлюз: ${appBaseUrl}\nElectron: ${process.versions.electron}\nNode: ${process.versions.node}`,
+              detail: `Издатель: charg3d\nДата сборки: 2026-11-10\nЛокальный шлюз: ${appBaseUrl}\nElectron: ${process.versions.electron}\nNode: ${process.versions.node}`,
               icon: getAppIcon()
             });
           }

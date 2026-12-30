@@ -42,7 +42,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('Презентация');
     expect(html).toContain('Перейти на карту перрона');
     expect(html).toContain('LineOps');
-    expect(html).toContain('made by::Фастовец Дмитрий');
+    expect(html).toContain('made by::charg3d');
     expect(html).toContain('АЛГОС КУН-МАНКРЕСА');
     expect(html).toContain('СВОЙ ПРОТОКОЛ СВЯЗИ');
     expect(html).toContain('МЕТРИКИ');

@@ -3,7 +3,7 @@
     python3 scripts/docs/build_manual_pdf.py
 
 Нужны пакет markdown (pip install markdown) и Chromium (путь — в CHROMIUM,
-по умолчанию chromium). Картинки берутся из docs/img/manual. Издатель: Фастовец Дмитрий.
+по умолчанию chromium). Картинки берутся из docs/img/manual. Издатель: charg3d.
 """
 import os
 import subprocess
@@ -42,7 +42,7 @@ text = open(SRC, encoding='utf-8').read()
 body = markdown.markdown(text, extensions=['tables', 'fenced_code', 'toc'],
                          extension_configs={'toc': {'slugify': slugify_unicode}})
 html = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta name="author" content="Фастовец Дмитрий"><title>LineOps — инструкция по эксплуатации</title>
+<meta name="author" content="charg3d"><title>LineOps — инструкция по эксплуатации</title>
 <base href="file://{os.path.dirname(SRC)}/"><style>{CSS}</style></head><body>{body}</body></html>"""
 
 with tempfile.NamedTemporaryFile('w', suffix='.html', delete=False, encoding='utf-8') as f:

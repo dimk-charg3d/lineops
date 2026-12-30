@@ -6,7 +6,7 @@
 // ошибок, шрифты встроены, сценарий отрабатывает, 14 контрольных тестов
 // проходят прямо в браузере, приложение инженера во второй вкладке видит
 // диспетчерскую. Нужен пакет playwright (в CI ставится отдельно) и Chromium;
-// путь к своему Chromium — в CHROMIUM. Издатель: Фастовец Дмитрий.
+// путь к своему Chromium — в CHROMIUM. Издатель: charg3d.
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';

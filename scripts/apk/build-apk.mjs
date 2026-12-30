@@ -14,7 +14,7 @@
 // (пароль рядом, в lineops-release.pass) и в репозиторий не попадает: одним
 // и тем же ключом подписываются все версии, иначе телефон не даст обновиться.
 //
-// Издатель: Фастовец Дмитрий.
+// Издатель: charg3d.
 import { build } from 'vite';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 import { execFileSync } from 'node:child_process';
