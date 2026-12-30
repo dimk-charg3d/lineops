@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "ru.charg3d.lineops",
   "productName": "LineOps",
-  "copyright": "Copyright © 2026 charg3d",
+  "copyright": "Copyright © 2026 Фастовец Дмитрий",
   "releaseInfo": {
     "releaseDate": "2026-11-10",
     "releaseNotes": "Официальный релиз LineOps Desktop v1.0.0 от 10 ноября 2026 года (2026-11-10). Нативные сборки для Linux (AppImage, deb, tar.gz) и Windows (portable exe, zip)."
@@ -55,7 +55,7 @@
     ],
     "category": "Utility",
     "executableName": "lineops",
-    "maintainer": "charg3d",
+    "maintainer": "Фастовец Дмитрий",
     "synopsis": "LineOps — диспетчеризация оперативного ТО воздушных судов на перроне",
     "description": "Автономная система диспетчеризации оперативного ТО ВС на перроне. LineOps Copilot, LineProxy, P2P синхронизация смены.",
     "icon": "build/icons",

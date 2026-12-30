@@ -2,7 +2,7 @@
   "name": "lineops-server",
   "private": true,
   "version": "1.0.0",
-  "author": "charg3d",
+  "author": "Фастовец Дмитрий",
   "description": "LineOps — сервер смены",
   "type": "module",
   "engines": {

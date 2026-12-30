@@ -112,7 +112,7 @@ def main():
       color: #64748b;
     }}
     @bottom-left {{
-      content: "LineOps · 500 стресс-вопросов экспертной защиты · charg3d";
+      content: "LineOps · 500 стресс-вопросов экспертной защиты · Фастовец Дмитрий";
       font-family: 'Helvetica Neue', Arial, sans-serif;
       font-size: 7.5pt;
       color: #94a3b8;
@@ -345,7 +345,7 @@ def main():
     </div>
     <div class="meta-col">
       <div class="meta-title">Автор / Разработка:</div>
-      charg3d (Дмитрий Фастовец)<br>
+      Фастовец Дмитрий<br>
       Команда LineOps · Ноябрь 2026
     </div>
   </div>

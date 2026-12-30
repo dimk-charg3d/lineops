@@ -9,7 +9,7 @@
 //   build/icons/${size}x${size}.png — Linux hicolor icons (16, 24, 32, 48, 64, 128, 256, 512)
 //   build/icon.ico             — Windows multi-resolution icon (16, 24, 32, 48, 64, 128, 256)
 //
-// Автор: charg3d.
+// Автор: Фастовец Дмитрий.
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

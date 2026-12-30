@@ -218,7 +218,7 @@ def make_html(questions):
     </div>
     <div class="meta-col">
       <div class="meta-title">Автор / Разработка:</div>
-      charg3d (Дмитрий Фастовец)<br>
+      Фастовец Дмитрий<br>
       Команда LineOps
     </div>
   </div>

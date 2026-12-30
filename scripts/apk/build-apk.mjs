@@ -14,7 +14,7 @@
 // (пароль рядом, в lineops-release.pass) и в репозиторий не попадает: одним
 // и тем же ключом подписываются все версии, иначе телефон не даст обновиться.
 //
-// Издатель: charg3d.
+// Издатель: Фастовец Дмитрий.
 import { build } from 'vite';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 import { execFileSync } from 'node:child_process';
@@ -55,7 +55,7 @@ function signingKey() {
     fs.mkdirSync(path.dirname(ks), { recursive: true });
     const pass = crypto.randomBytes(18).toString('base64url');
     run('keytool', ['-genkeypair', '-keystore', ks, '-storepass', pass, '-keypass', pass, '-alias', 'lineops',
-      '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000', '-dname', 'CN=charg3d, O=LineOps, C=RU']);
+      '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000', '-dname', 'CN=Fastovets Dmitry, O=LineOps, C=RU']);
     fs.writeFileSync(passFile, pass + '\n', { mode: 0o600 });
     console.log(`Создан ключ подписи ${ks} — храните его: без него не выпустить обновление`);
   }

@@ -1,6 +1,6 @@
 /**
  * DevTools Console Banner & Turbo Easter Egg for LineOps
- * Architect: charg3d
+ * Architect: Фастовец Дмитрий
  */
 
 declare global {
@@ -49,7 +49,7 @@ export function initDevtoolsBanner(): void {
  |_____|_|_| |_|\\___|  \\___/| .__/|___/  
                             |_|          
 %cLINEOPS DISPATCH CORE · UUEE / SVO
-Architect: charg3d
+Architect: Фастовец Дмитрий
 Algorithm: Hungarian O(V³) · Protocol: Custom Binary Socket · Mode: B2B SaaS
 ------------------------------------------------------------------------
 🚀 Включить форсаж инженеров: window.lineops.turbo()

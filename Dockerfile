@@ -29,8 +29,8 @@ FROM alpine:3.25 AS api
 ARG LINEOPS_VERSION=dev
 ARG LINEOPS_BUILT_AT=
 LABEL org.opencontainers.image.title="LineOps API" \
-      org.opencontainers.image.vendor="charg3d" \
-      org.opencontainers.image.authors="charg3d" \
+      org.opencontainers.image.vendor="Фастовец Дмитрий" \
+      org.opencontainers.image.authors="Фастовец Дмитрий" \
       org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 WORKDIR /app
@@ -81,8 +81,8 @@ FROM nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c68
 ARG LINEOPS_VERSION=dev
 LABEL org.opencontainers.image.title="LineOps" \
       org.opencontainers.image.description="Диспетчеризация оперативного ТО воздушных судов на перроне" \
-      org.opencontainers.image.vendor="charg3d" \
-      org.opencontainers.image.authors="charg3d" \
+      org.opencontainers.image.vendor="Фастовец Дмитрий" \
+      org.opencontainers.image.authors="Фастовец Дмитрий" \
       org.opencontainers.image.source="https://github.com/dimk-charg3d/lineops" \
       org.opencontainers.image.revision="$LINEOPS_VERSION"
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

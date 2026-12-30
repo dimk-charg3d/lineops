@@ -18,7 +18,7 @@
 //   --skip-icons   не перегенерировать иконки в build/
 //
 // Релизная дата: 2026-11-10 (оформление задним числом по требованию проекта).
-// Издатель: charg3d.
+// Издатель: Фастовец Дмитрий.
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -188,7 +188,7 @@ function buildPortablePackages() {
     productName: 'LineOps',
     version: VERSION,
     releaseDate: RELEASE_DATE,
-    author: 'charg3d',
+    author: 'Фастовец Дмитрий',
     description: pkg.description,
     main: 'desktop/main.cjs',
     dependencies: {
@@ -199,7 +199,7 @@ function buildPortablePackages() {
 
   // Linux launcher: lineops.sh
   const linuxLauncher = `#!/usr/bin/env bash
-# LineOps Desktop Launcher (Linux) - charg3d
+# LineOps Desktop Launcher (Linux) - Фастовец Дмитрий
 DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export LINEOPS_DESKTOP=1
 FLAGS=()

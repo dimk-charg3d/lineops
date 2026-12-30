@@ -205,7 +205,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
           <div className="relative z-10 flex items-center justify-between px-4 sm:px-5 py-2 sm:py-2.5 border-b border-[#8B9CFF]/20">
             <div className="flex items-center gap-2 min-w-0 max-w-[50%] sm:max-w-none">
               <span className="text-[#8B9CFF] font-bold text-sm sm:text-base md:text-lg lg:text-xl font-mono tracking-wide truncate">
-                /home/charg3d/lineops
+                /home/dmitrij/lineops
               </span>
             </div>
 
@@ -435,7 +435,7 @@ export const WelcomeBlueprintModal: React.FC<WelcomeBlueprintModalProps> = ({
                   animation: 'lineopsGrayBlueFlow 4.5s ease infinite, lineopsGrayBlueGlow 4.5s ease infinite'
                 }}
               >
-                made by::charg3d
+                made by::Фастовец Дмитрий
               </span>
             </div>
           </div>

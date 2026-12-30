@@ -16,7 +16,7 @@ D.slide('night', '', '', f"""
 {HLINE(0, 600, 1920, .25, FG_N)}
 {T(140, 680, 'LineOps:<br>' + A('кого отправить к борту') + '<br>' + A('за 15 минут'), 74, extra='line-height:1.14')}
 {P('Инженеры транспорта', 'w', 32, 1240, 702)}{P('ОТО на перроне · SVO', 'po', 32, 1240, 780)}{P('charg3d.ru/lineops', 'pa', 32, 1240, 858)}
-<div class="a cap" style="left:1240px;top:940px;width:560px;font-size:20px">Лицей № 27, Брянск · Фастовец Д., Глушенков М., Козлова М.</div>""")
+<div class="a cap" style="left:1240px;top:940px;width:560px;font-size:20px">Лицей № 27, Брянск · Фастовец Д.</div>""")
 
 # 2. проблема в цифрах
 D.slide('night', 'проблема', None, f"""

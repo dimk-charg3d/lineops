@@ -33,7 +33,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('logo_lineops.png');
     expect(html).toContain('plane_ascii.png');
     expect(html).toContain('art_ssj.png');
-    expect(html).toContain('/home/charg3d/lineops');
+    expect(html).toContain('/home/dmitrij/lineops');
     expect(html).toContain('прод жив');
     expect(html).toContain('b2b saas sixseven');
     expect(html).toContain('Открыть метрики');
@@ -42,7 +42,7 @@ describe('WelcomeBlueprintModal', () => {
     expect(html).toContain('Презентация');
     expect(html).toContain('Перейти на карту перрона');
     expect(html).toContain('LineOps');
-    expect(html).toContain('made by::charg3d');
+    expect(html).toContain('made by::Фастовец Дмитрий');
     expect(html).toContain('АЛГОС КУН-МАНКРЕСА');
     expect(html).toContain('СВОЙ ПРОТОКОЛ СВЯЗИ');
     expect(html).toContain('МЕТРИКИ');
