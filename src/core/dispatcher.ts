@@ -1010,7 +1010,7 @@ export function computeDispatchPlan(ctx: DispatcherContext): DispatcherOutput {
     const sev = task.priority === 'AOG' ? Math.max(2.5, defectSeverity(task)) : defectSeverity(task);
     return (aircraftWeight(task) * sev * 15) / minutesToDeparture;
   };
-  // Пороги каскада — см. dispatchTuning.ts и docs/economics/METRICS_RATIONALE.md
+  // Пороги каскада — см. dispatchTuning.ts и docs/economics/ECONOMICS.md
   const {
     preemptAogScore: PREEMPT_HIGH_MIN, preemptUrgentScore: PREEMPT_HIGH_MIN_URGENT,
     preemptLowMax: PREEMPT_LOW_MAX, preemptAlmostDone: PREEMPT_ALMOST_DONE

@@ -20,7 +20,7 @@
 #                                или фраза от 16 знаков. Потеряете ключ — зашифрованные данные не восстановить
 #   LINEOPS_JWT_SECRET           ключ подписи токенов входа (необязательно; без него ключ
 #                                генерируется при старте и токены не переживают перезапуск)
-#   PostgreSQL (по желанию; пошаговый перенос — docs/tech/DEPLOY_POSTGRES.md):
+#   PostgreSQL (по желанию; пошаговый перенос — docs/tech/DEPLOY.md):
 #     COMPOSE_PROFILES=pg        поднять сервис db рядом
 #     POSTGRES_PASSWORD          пароль базы (обязателен при профиле pg)
 #     DATABASE_URL               postgres://lineops:<пароль>@db:5432/lineops; без него api остаётся на SQLite

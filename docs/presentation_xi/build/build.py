@@ -1,5 +1,5 @@
 # LineOps в стиле «XI»: 15 слайдов + приложение A1–A5.
-# Числа берутся из проекта: docs/contest/Результаты_контрольных_тестов.md (npm run report), docs/economics/ECONOMICS_AND_BENCHMARKS.md,
+# Числа берутся из проекта: docs/contest/Результаты_контрольных_тестов.md (npm run report), docs/economics/ECONOMICS.md,
 # git, npm test. Карта перрона рисуется из графа в src/constants/index.ts.
 #   python3 make_art.py && python3 build.py && node ~/.claude/skills/xi-deck/shoot.mjs out ~/Downloads/LineOps_XI_15.pdf
 import sys, os, re, math, subprocess, json
@@ -139,7 +139,7 @@ TS_LOC = sum(open(os.path.join(REPO, f), encoding='utf8').read().count('\n') for
 FIRST = subprocess.check_output(['git', '-C', REPO, 'log', '--reverse', '--format=%ad', '--date=short']).decode().split()[0]
 print('ETA', ETA_INT, ETA_LO, '| faster', FASTER, SAME, SLOWER, '| bad', BAD, BADN, '| max ms', MAXMS, '| tests', TESTS_N, '| commits', COMMITS, FIRST)
 
-# ---------- экономика: та же формула и исходные данные, что в docs/economics/ECONOMICS_REAL.md ----------
+# ---------- экономика: та же формула и исходные данные, что в docs/economics/ECONOMICS.md ----------
 GAIN_PATH = round(float(ETA_INT) - float(ETA_LO), 2)          # выигрыш в пути на одиночный вызов, мин (измерено)
 # База выигрыша: 80% времени — очередь полной смены, 20% — дефицит (среднее трёх режимов); против выбора «по прямой»
 _gain = [float(r[3]) - float(r[1]) for r in LOAD]
@@ -474,7 +474,7 @@ D.slide('paper', 'польза и ценность', f'{int(FASTER)+int(SAME)+in
 {GB(f'Выигрыш в пути на вызов всего {ru(GAIN_PATH)} мин: в {SAME} случаях из {int(FASTER)+int(SAME)+int(SLOWER)} ближайший по прямой и так ближайший по дорогам. Эффект растёт с дефицитом: при 20 заявках на урезанную смену ETA −{ru(d_eta)} мин.')}
 """, fan=True)
 
-# 13 экономика: docs/economics/ECONOMICS_REAL.md, минимальный пилот в одном SVO
+# 13 экономика: docs/economics/ECONOMICS.md, минимальный пилот в одном SVO
 ECO_REAL = [(a_, b_, f'{v[1] / 1e6:.1f}'.replace('.', ',') + ' млн ₽', v[2], k) for a_, b_, v, k in ECO]
 ECO_HTML = ''.join(
     P(a_, k, 34, 140 + i * 560, 170) + T(140 + i * 560, 240, b_, 26, cls='mut')
@@ -600,7 +600,7 @@ D.slide('tint', 'приложение', 'методика экономики', I
 {P('измерено', 'pk', 24, 140, 780)}{T(470, 782, ECO_TXT[0], 24)}
 {P('+ рация', 'pa', 24, 140, 830)}{T(470, 832, ECO_TXT[1], 24)}
 {P('+ допуски', 'po', 24, 140, 880)}{T(470, 882, ECO_TXT[2], 24)}
-{SRC('[1] Годовой отчёт ПАО «Аэрофлот» за 2025 год, ir.aeroflot.ru · [2] Минтранс через «Коммерсантъ», 09.10.2026, kommersant.ru/doc/9009574 · [3] EUROCONTROL Standard Inputs, ed. 10. Расчёт — docs/economics/ECONOMICS_REAL.md; выигрыш в пути измерен (' + ru(BASE_GAIN) + ' мин), рация и допуски — гипотезы', 950)}
+{SRC('[1] Годовой отчёт ПАО «Аэрофлот» за 2025 год, ir.aeroflot.ru · [2] Минтранс через «Коммерсантъ», 09.10.2026, kommersant.ru/doc/9009574 · [3] EUROCONTROL Standard Inputs, ed. 10. Расчёт — docs/economics/ECONOMICS.md; выигрыш в пути измерен (' + ru(BASE_GAIN) + ' мин), рация и допуски — гипотезы', 950)}
 """, no='A3')
 
 # A4 допуски, геолокация, ПДн

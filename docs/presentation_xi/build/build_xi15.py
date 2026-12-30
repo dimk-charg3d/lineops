@@ -1,5 +1,5 @@
 # LineOps XI: сжатая колода из 15 слайдов. Запуск: python3 build_xi15.py  → index.html, затем node shoot.mjs → PDF
-# Цифры — из README, docs/economics/ECONOMICS_AND_BENCHMARKS.md и docs/contest/Результаты_контрольных_тестов.md (npm run report).
+# Цифры — из README, docs/economics/ECONOMICS.md и docs/contest/Результаты_контрольных_тестов.md (npm run report).
 import glob, html, json, os, re, subprocess
 from xi_lib import *
 import xi_lib

@@ -26,7 +26,7 @@ Playwright по умолчанию берётся из `~/Projects/SmartKIM/node
 ## Откуда числа
 Все цифры считаются при сборке из проекта: `docs/contest/Результаты_контрольных_тестов.md` (`npm run report`), `tests.txt` (`npx vitest run`),
 `tests_history.json` (прогон vitest на 6 версиях), `ci_runs.json` (`gh api …/actions/runs`), `git` (origin/main).
-Экономика — формула из `docs/economics/ECONOMICS_AND_BENCHMARKS.md`, допущения помечены на слайдах.
+Экономика — формула из `docs/economics/ECONOMICS.md`, допущения помечены на слайдах.
 
 ## Изображения и лицензии
 | Файл | Источник | Лицензия |
